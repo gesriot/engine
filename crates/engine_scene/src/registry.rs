@@ -108,15 +108,12 @@ impl ComponentEntry {
         (self.has)(scene, entity)
     }
 
-    fn plain<T>() -> Self
+    fn plain<T>(type_name: &'static str) -> Self
     where
         T: Component + Clone + Default + Serialize + DeserializeOwned,
     {
         Self {
-            type_name: std::any::type_name::<T>()
-                .rsplit("::")
-                .next()
-                .expect("a registered component type has a Rust type name"),
+            type_name,
             serialize: |scene, entity, _| {
                 scene
                     .component::<T>(entity)
@@ -164,11 +161,11 @@ impl ComponentRegistry {
     pub fn new() -> Self {
         Self {
             entries: [
-                ComponentEntry::plain::<Tag>(),
-                ComponentEntry::plain::<Transform>(),
-                ComponentEntry::plain::<CameraComponent>(),
+                ComponentEntry::plain::<Tag>("Tag"),
+                ComponentEntry::plain::<Transform>("Transform"),
+                ComponentEntry::plain::<CameraComponent>("CameraComponent"),
                 ComponentEntry::mesh(),
-                ComponentEntry::plain::<LightComponent>(),
+                ComponentEntry::plain::<LightComponent>("LightComponent"),
             ],
         }
     }
@@ -299,8 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_each_registered_component_through_ron_value() -> Result<(), SceneError> {
-        let mut assets = AssetServer::new()?;
+    fn registry_names_are_stable_scene_file_keys() {
         let registry = ComponentRegistry::new();
         assert_eq!(
             registry
@@ -316,6 +312,12 @@ mod tests {
                 "LightComponent"
             ],
         );
+    }
+
+    #[test]
+    fn round_trip_each_registered_component_through_ron_value() -> Result<(), SceneError> {
+        let mut assets = AssetServer::new()?;
+        let registry = ComponentRegistry::new();
         let mut scene = Scene::new();
         let src = scene.spawn()?;
         let dst = scene.spawn()?;

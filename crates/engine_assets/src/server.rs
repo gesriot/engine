@@ -4,7 +4,7 @@ use crate::{
     AssetError, AssetPath, AssetStorage, EnvironmentMapData, Handle, MaterialData, MeshData,
     TextureData, builtins, path::Builtin,
 };
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 
 struct Cache<T> {
     storage: AssetStorage<T>,
@@ -93,6 +93,7 @@ impl AssetServer {
         let missing_material = materials.insert(
             AssetPath::builtin(Builtin::MissingMaterial),
             MaterialData {
+                base_color: Vec4::new(1.0, 0.0, 1.0, 1.0),
                 emissive: Vec3::new(4.0, 0.0, 4.0),
                 ..MaterialData::default()
             },
@@ -202,7 +203,6 @@ impl AssetServer {
 mod tests {
     use super::*;
     use crate::{AlphaMode, ColorSpace};
-    use glam::Vec4;
 
     #[test]
     fn clearing_keeps_all_builtin_handles_and_removes_user_assets_from_both_maps()
@@ -290,6 +290,7 @@ mod tests {
             .expect("placeholder material remains loaded");
         assert!(placeholder.emissive.x > 1.0 && placeholder.emissive.x == placeholder.emissive.z);
         assert_eq!(placeholder.emissive.y, 0.0);
+        assert_eq!(placeholder.base_color, Vec4::new(1.0, 0.0, 1.0, 1.0));
         Ok(())
     }
 

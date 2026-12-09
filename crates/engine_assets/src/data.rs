@@ -3,8 +3,11 @@ use glam::{Vec2, Vec3, Vec4};
 
 use crate::AssetError;
 
-/// Triangle geometry. Attributes are indexed together: UV (0, 0) is top-left,
-/// tangent w is the sign in bitangent = w * (normal × tangent.xyz).
+/// Triangle geometry with shared indices and glTF UV origin (top left).
+/// Built-in charts are unmirrored from outside: U grows right, V down.
+/// Tangent space follows U for tangent.xyz and uses
+/// bitangent = tangent.w * (normal × tangent.xyz). On the built-ins w is +1,
+/// so the bitangent points toward decreasing V (normal map +Y points up).
 #[derive(Debug)]
 pub struct MeshData {
     positions: Vec<Vec3>,

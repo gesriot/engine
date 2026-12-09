@@ -39,7 +39,7 @@ impl Geometry {
                 .push(center + (u - 0.5) * tangent + (v - 0.5) * down);
             self.normals.push(normal);
             self.uvs.push(uv_min + Vec2::new(u, v) * (uv_max - uv_min));
-            self.tangents.push(tangent.extend(-1.0));
+            self.tangents.push(tangent.extend(1.0));
         }
         self.indices
             .extend([first, first + 2, first + 1, first, first + 3, first + 2]);
@@ -104,7 +104,7 @@ pub(crate) fn sphere() -> Result<MeshData, AssetError> {
         for segment in 0..=SEGMENTS {
             let u = segment as f32 / SEGMENTS as f32;
             // Duplicate both sides of the seam exactly; only U changes.
-            let azimuth = if segment == SEGMENTS { 0.0 } else { u * TAU };
+            let azimuth = if segment == SEGMENTS { 0.0 } else { -u * TAU };
             let (sin_lon, cos_lon) = azimuth.sin_cos();
             let normal = if ring == 0 {
                 Vec3::Y
@@ -118,7 +118,7 @@ pub(crate) fn sphere() -> Result<MeshData, AssetError> {
             geo.uvs.push(Vec2::new(u, v));
             // The longitude direction has a well-defined limit on each meridian at the pole.
             geo.tangents
-                .push(Vec3::new(-sin_lon, 0.0, cos_lon).extend(1.0));
+                .push(Vec3::new(sin_lon, 0.0, -cos_lon).extend(1.0));
         }
     }
     for ring in 0..RINGS {
@@ -128,10 +128,10 @@ pub(crate) fn sphere() -> Result<MeshData, AssetError> {
             let c = a + SEGMENTS + 1;
             let d = c + 1;
             if ring != 0 {
-                geo.indices.extend([a, b, c]);
+                geo.indices.extend([a, c, b]);
             }
             if ring + 1 != RINGS {
-                geo.indices.extend([b, d, c]);
+                geo.indices.extend([b, c, d]);
             }
         }
     }
@@ -177,7 +177,24 @@ mod tests {
             let p = mesh.positions();
             let n = mesh.normals();
             let cross = (p[b] - p[a]).cross(p[c] - p[a]);
-            assert!([a, b, c].into_iter().all(|i| cross.dot(n[i]) > 0.0));
+            let uv = mesh.uvs();
+            let (e1, e2) = (p[b] - p[a], p[c] - p[a]);
+            let (uv1, uv2) = (uv[b] - uv[a], uv[c] - uv[a]);
+            let det = uv1.perp_dot(uv2);
+            assert_ne!(
+                det, 0.0,
+                "every built-in triangle has a non-degenerate UV chart"
+            );
+            let du = (e1 * uv2.y - e2 * uv1.y) / det;
+            let dv = (e2 * uv1.x - e1 * uv2.x) / det;
+            for i in [a, b, c] {
+                let tangent = mesh.tangents()[i];
+                assert!(cross.dot(n[i]) > 0.0);
+                assert_eq!(tangent.w, 1.0);
+                assert!(tangent.truncate().dot(du) > 0.0);
+                assert!((n[i].cross(tangent.truncate()) * tangent.w).dot(dv) < 0.0);
+                assert!(du.cross(dv).dot(n[i]) < 0.0);
+            }
         }
     }
 
