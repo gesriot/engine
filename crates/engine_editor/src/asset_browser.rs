@@ -272,16 +272,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn non_utf8_entries_and_symlinks_are_not_listed() -> anyhow::Result<()> {
-        use std::{
-            ffi::OsStr,
-            os::unix::{ffi::OsStrExt, fs::symlink},
-        };
-
+    fn symlinks_are_not_listed() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
         let outside = tempfile::tempdir()?;
+        std::os::unix::fs::symlink(outside.path(), root.path().join("escape"))?;
+        let listing = list_directory(root.path(), Path::new(""))?;
+        assert!(listing.entries.is_empty());
+        assert!(listing.skipped.is_empty());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_entries_are_not_listed() -> anyhow::Result<()> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let root = tempfile::tempdir()?;
         fs::write(root.path().join(OsStr::from_bytes(b"invalid-\xff.ron")), "")?;
-        symlink(outside.path(), root.path().join("escape"))?;
         let listing = list_directory(root.path(), Path::new(""))?;
         assert!(listing.entries.is_empty());
         assert_eq!(listing.skipped.len(), 1);

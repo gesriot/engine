@@ -485,6 +485,20 @@ mod tests {
             pixel(32, 32),
             pixel(0, 0)
         );
+        let png_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/render-tests");
+        std::fs::create_dir_all(&png_dir)?;
+        let rgba: Vec<_> = pixels
+            .chunks_exact(row_pitch as usize)
+            .flat_map(|row| row[..(size.width * 4) as usize].iter().copied())
+            .collect();
+        image::save_buffer(
+            png_dir.join("preview_scene_draws_a_cube_into_a_gamma_viewport.png"),
+            &rgba,
+            size.width,
+            size.height,
+            image::ColorType::Rgba8,
+        )?;
         drop(pixels);
         readback.unmap();
         Ok(())

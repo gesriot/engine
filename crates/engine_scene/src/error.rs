@@ -24,7 +24,7 @@ pub enum SceneError {
     UnknownComponent(String),
     #[error("entity {entity} references unknown parent {parent}")]
     UnknownParent { entity: Uuid, parent: Uuid },
-    #[error("scene file I/O failed for {path:?}: {source}")]
+    #[error("scene file I/O failed for {path:?}")]
     SceneIo {
         path: PathBuf,
         #[source]
@@ -36,4 +36,25 @@ pub enum SceneError {
     Ron(#[from] ron::Error),
     #[error(transparent)]
     RonSyntax(#[from] ron::error::SpannedError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_io_displays_the_path_and_keeps_the_cause_in_the_chain() {
+        let error = SceneError::SceneIo {
+            path: PathBuf::from("example.ron"),
+            source: io::Error::other("filesystem cause"),
+        };
+        assert!(error.to_string().contains("example.ron"));
+        assert!(!error.to_string().contains("filesystem cause"));
+        assert_eq!(
+            std::error::Error::source(&error)
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("filesystem cause"),
+        );
+    }
 }
