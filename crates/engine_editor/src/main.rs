@@ -16,7 +16,9 @@ use anyhow::{Context, Result};
 use camera::{CameraInput, EditorCamera};
 use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Time, logging};
-use engine_render::{GpuContext, PreviewScene, ViewportTarget, WindowSurface};
+use engine_render::{
+    GpuContext, PbrFrame, PbrRenderer, ViewportCamera, ViewportTarget, WindowSurface,
+};
 use glam::{Vec2, Vec3};
 use state::EditorState;
 use winit::{
@@ -36,7 +38,8 @@ struct EditorWindow {
     // Release surface and render resources before dropping their device/window.
     surface: WindowSurface<Arc<Window>>,
     viewport: ViewportTarget,
-    preview: PreviewScene,
+    renderer: PbrRenderer,
+    asset_cache_revision: u64,
     egui_renderer: egui_wgpu::Renderer,
     gpu: GpuContext,
     window: Arc<Window>,
@@ -92,7 +95,7 @@ impl EditorWindow {
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
         let viewport = ViewportTarget::new(&gpu.device);
-        let preview = PreviewScene::new(&gpu.device);
+        let renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
         let mut egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
             surface.format(),
@@ -110,7 +113,8 @@ impl EditorWindow {
         Ok(Self {
             surface,
             viewport,
-            preview,
+            renderer,
+            asset_cache_revision: 0,
             egui_renderer,
             gpu,
             window,
@@ -268,7 +272,10 @@ impl EditorWindow {
         } else {
             self.stop_flight();
         }
-        self.preview.advance(self.time.delta());
+        if state.asset_cache_revision() != self.asset_cache_revision {
+            self.renderer.clear_non_builtin();
+            self.asset_cache_revision = state.asset_cache_revision();
+        }
 
         for (id, deltas) in output.textures_delta.set.drain() {
             for delta in deltas {
@@ -293,12 +300,21 @@ impl EditorWindow {
         if viewport_visible {
             let [width, height] = self.viewport.size();
             let projection = EditorCamera::projection(width as f32 / height as f32);
-            self.preview.encode(
+            self.renderer.encode(
+                &self.gpu.device,
                 &self.gpu.queue,
                 &mut encoder,
-                &self.viewport,
-                projection * self.camera.view(),
-            );
+                PbrFrame {
+                    target: &self.viewport,
+                    scene: state.scene(),
+                    assets: &state.assets,
+                    camera: ViewportCamera {
+                        view_projection: projection * self.camera.view(),
+                        position: self.camera.position,
+                    },
+                    settings: self.dock.viewport_settings(),
+                },
+            )?;
         }
         let callbacks = self.egui_renderer.update_buffers(
             &self.gpu.device,

@@ -8,10 +8,14 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
+engine_assets.workspace = true
+engine_scene.workspace = true
+thiserror.workspace = true
 glam.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
 image.workspace = true
+naga.workspace = true
 pollster.workspace = true

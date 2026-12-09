@@ -59,6 +59,7 @@ pub(crate) struct EditorState {
     runtime: Option<PlaySession>,
     scene_path: Option<AssetPath>,
     dirty: bool,
+    asset_cache_revision: u64,
     pub(crate) assets: AssetServer,
     pub(crate) components: ComponentRegistry,
     pub(crate) inspector: InspectorRegistry,
@@ -79,6 +80,7 @@ impl EditorState {
             runtime: None,
             scene_path: None,
             dirty: false,
+            asset_cache_revision: 0,
             assets: AssetServer::new()?,
             components: ComponentRegistry::new(),
             inspector: InspectorRegistry::default(),
@@ -217,7 +219,12 @@ impl EditorState {
         self.undo.clear();
         self.assets.clear_non_builtin();
         self.reset_inspector();
-        // TODO(Phase 5a): GpuAssetCache::clear_non_builtin.
+        // The window owns GPU resources and observes each successful reset.
+        self.asset_cache_revision = self.asset_cache_revision.wrapping_add(1);
+    }
+
+    pub(crate) fn asset_cache_revision(&self) -> u64 {
+        self.asset_cache_revision
     }
 
     fn reset_inspector(&mut self) {
@@ -506,6 +513,7 @@ mod tests {
         );
         assert!(state.scene().entity_by_uuid(child).is_some());
         assert_eq!(state.assets.material_handle(&path)?, material);
+        assert_eq!(state.asset_cache_revision(), 0);
         assert!(state.assets.material(material).is_some());
         // The last editor command is still creating the child, not any Play edit.
         state.undo_or_redo(false)?;
@@ -551,6 +559,7 @@ mod tests {
         assert!(state.is_dirty() && state.title().starts_with('*') && state.undo.can_undo());
         assert_eq!(state.assets.material_handle(&user_path)?, custom);
         assert!(state.scene_path().is_none());
+        assert_eq!(state.asset_cache_revision(), 0);
 
         let uuid = Uuid::new_v4();
         let mesh_addresses = [
@@ -570,6 +579,7 @@ mod tests {
         let placeholder = state.assets.missing_material();
         state.load_scene(address.clone(), file)?;
         assert_eq!(state.scene_path(), Some(&address));
+        assert_eq!(state.asset_cache_revision(), 1);
         assert_eq!(state.selected, None);
         assert!(!state.is_dirty() && !state.title().starts_with('*'));
         assert!(!state.undo.can_undo() && !state.undo.can_redo());
@@ -610,6 +620,7 @@ mod tests {
         assert_eq!(state.scene_path(), None);
         assert_eq!(state.selected, None);
         assert_eq!(state.title(), "Untitled | Engine Editor");
+        assert_eq!(state.asset_cache_revision(), 2);
         assert!(!state.undo.can_undo() && !state.undo.can_redo());
         assert!(state.assets.material(custom).is_none());
         assert_eq!(state.assets.missing_material(), placeholder);

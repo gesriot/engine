@@ -276,6 +276,49 @@ impl Scene {
         }
     }
 
+    /// Visit renderable meshes without exposing mutable ECS storage. Rendering
+    /// uses the render pose (which may differ from the simulation's global pose).
+    pub fn visit_render_meshes(
+        &self,
+        mut visit: impl FnMut(RenderGlobalTransform, &MeshComponent),
+    ) {
+        for (&pose, mesh) in self
+            .world
+            .query::<(&RenderGlobalTransform, &MeshComponent)>()
+            .iter()
+        {
+            visit(pose, mesh);
+        }
+    }
+
+    /// Lights are visited depth-first from the ordered roots, so the first
+    /// directional light is chosen independently of ECS archetype order.
+    pub fn visit_render_lights(
+        &self,
+        stack: &mut Vec<Entity>,
+        mut visit: impl FnMut(RenderGlobalTransform, &LightComponent),
+    ) {
+        self.visit_in_hierarchy(stack, |entity| {
+            if let Some(light) = self.component::<LightComponent>(entity) {
+                let pose = self
+                    .component::<RenderGlobalTransform>(entity)
+                    .expect("every scene entity with a light has a render pose");
+                visit(*pose, &light);
+            }
+        });
+    }
+
+    fn visit_in_hierarchy(&self, stack: &mut Vec<Entity>, mut visit: impl FnMut(Entity)) {
+        stack.clear();
+        stack.extend(self.roots.iter().rev().copied());
+        while let Some(entity) = stack.pop() {
+            visit(entity);
+            if let Some(children) = self.children(entity) {
+                stack.extend(children.0.iter().rev().copied());
+            }
+        }
+    }
+
     /// Clone registered components and hierarchy, but not derived world poses.
     pub fn clone_scene(&self, registry: &ComponentRegistry) -> Result<Self, SceneError> {
         let mut cloned = Self::new();
@@ -402,6 +445,36 @@ mod tests {
             read::<RenderGlobalTransform>(scene, entity).0,
         );
         assert!(!read::<TransformDirty>(scene, entity).0);
+    }
+
+    #[test]
+    fn render_lights_follow_hierarchy_and_use_the_render_pose() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let root = scene.spawn()?;
+        let another_root = scene.spawn()?;
+        let child = scene.spawn()?;
+        scene.set_parent(child, Some(root))?;
+        let light = LightComponent::default();
+        for (entity, intensity) in [(another_root, 3.0), (child, 2.0), (root, 1.0)] {
+            scene.set_light(entity, LightComponent { intensity, ..light })?;
+        }
+        let pose = Mat4::from_translation(glam::Vec3::Z);
+        scene
+            .world
+            .get::<&mut RenderGlobalTransform>(child)
+            .expect("the fixture child has a render pose")
+            .0 = pose;
+        let mut traversal = Vec::new();
+        let mut visits = Vec::new();
+        scene.visit_render_lights(&mut traversal, |pose, light| {
+            visits.push((pose.0, light.intensity))
+        });
+        assert_eq!(
+            visits,
+            [(Mat4::IDENTITY, 1.0), (pose, 2.0), (Mat4::IDENTITY, 3.0)]
+        );
+        assert!(traversal.is_empty());
+        Ok(())
     }
 
     #[test]

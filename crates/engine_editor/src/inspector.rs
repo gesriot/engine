@@ -326,15 +326,19 @@ fn draw_light(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> 
             if ui
                 .selectable_label(light.kind == LightKind::Directional, "Directional")
                 .clicked()
+                && light.kind != LightKind::Directional
             {
                 light.kind = LightKind::Directional;
+                light.intensity = LightComponent::directional().intensity;
             }
             if ui
                 .selectable_label(matches!(light.kind, LightKind::Point { .. }), "Point")
                 .clicked()
                 && light.kind == LightKind::Directional
             {
-                light.kind = LightKind::Point { range: 10.0 };
+                let point = LightComponent::point();
+                light.kind = point.kind;
+                light.intensity = point.intensity;
             }
         });
     let mut changed = before != light.kind;
@@ -342,7 +346,11 @@ fn draw_light(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> 
         LightKind::Directional => "Intensity (lx)",
         LightKind::Point { range } => {
             if drag_float(ui, "Range (m)", range, 0.1, &mut edit) {
-                *range = range.max(0.001);
+                *range = if range.is_finite() {
+                    range.max(0.001)
+                } else {
+                    20.0
+                };
                 changed = true;
             }
             "Intensity (cd)"

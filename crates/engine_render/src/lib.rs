@@ -10,8 +10,14 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
+mod cache;
+mod pbr;
+#[cfg(test)]
+mod render_tests;
 mod viewport;
-pub use viewport::{PreviewScene, ViewportTarget};
+
+pub use pbr::{PbrFrame, PbrRenderer, RenderError, ViewportCamera, ViewportSettings};
+pub use viewport::ViewportTarget;
 
 /// Owns the device independently of any individual swapchain.
 pub struct GpuContext {

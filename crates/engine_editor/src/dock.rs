@@ -1,5 +1,6 @@
 use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use engine_render::ViewportSettings;
 
 use crate::{
     hierarchy::Hierarchy,
@@ -33,6 +34,7 @@ pub struct EditorDock {
     state: DockState<Tab>,
     hierarchy: Hierarchy,
     toolbar: Toolbar,
+    viewport_settings: ViewportSettings,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -54,11 +56,16 @@ impl Default for EditorDock {
             state,
             hierarchy: Hierarchy::default(),
             toolbar: Toolbar::default(),
+            viewport_settings: ViewportSettings::default(),
         }
     }
 }
 
 impl EditorDock {
+    pub(crate) fn viewport_settings(&self) -> ViewportSettings {
+        self.viewport_settings
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -82,6 +89,7 @@ impl EditorDock {
             editor,
             hierarchy: &mut self.hierarchy,
             inspector_visible: false,
+            settings: &mut self.viewport_settings,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -110,6 +118,7 @@ struct Viewer<'a> {
     editor: &'a mut EditorState,
     hierarchy: &'a mut Hierarchy,
     inspector_visible: bool,
+    settings: &'a mut ViewportSettings,
     viewport_texture: TextureId,
     input: ViewportInput,
 }
@@ -149,6 +158,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Assets => return self.editor.asset_browser.show(ui),
         }
 
+        viewport_header(ui, self.settings);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::hover());
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
@@ -178,6 +188,40 @@ impl TabViewer for Viewer<'_> {
             self.input.scroll_points = scroll_points;
         }
     }
+}
+
+fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("MSAA");
+        ui.selectable_value(&mut settings.msaa, false, "1×");
+        ui.selectable_value(&mut settings.msaa, true, "4×");
+        ui.add(
+            egui::Slider::new(&mut settings.ev100, 0.0..=16.0)
+                .text("EV100")
+                .max_decimals(1),
+        );
+        ui.menu_button("Display", |ui| {
+            ui.checkbox(&mut settings.grid, "Grid");
+            ui.add(
+                egui::DragValue::new(&mut settings.ambient_luminance)
+                    .range(0.0..=100_000.0)
+                    .speed(10.0)
+                    .suffix(" cd/m²"),
+            );
+            for (label, color) in [
+                ("Sky", &mut settings.ambient_sky),
+                ("Ground", &mut settings.ambient_ground),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    let mut rgb = color.to_array();
+                    if ui.color_edit_button_rgb(&mut rgb).changed() {
+                        *color = glam::Vec3::from_array(rgb);
+                    }
+                });
+            }
+        });
+    });
 }
 
 fn history_shortcut(ctx: &egui::Context, flying: bool) -> Option<bool> {

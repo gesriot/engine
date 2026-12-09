@@ -682,9 +682,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "engine_assets",
+ "engine_scene",
  "glam",
  "image",
+ "naga",
  "pollster",
+ "thiserror 2.0.21",
  "tracing",
  "wgpu",
 ]

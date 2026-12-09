@@ -71,6 +71,7 @@ pub enum LightKind {
     #[default]
     Directional,
     Point {
+        #[serde(deserialize_with = "deserialize_positive_range")]
         range: f32,
     },
 }
@@ -85,14 +86,40 @@ pub struct LightComponent {
     pub intensity: f32,
 }
 
-impl Default for LightComponent {
-    fn default() -> Self {
+impl LightComponent {
+    pub fn directional() -> Self {
         Self {
             kind: LightKind::Directional,
             color: Vec3::ONE,
-            intensity: 1.0,
+            intensity: 10_000.0,
         }
     }
+
+    pub fn point() -> Self {
+        Self {
+            kind: LightKind::Point { range: 20.0 },
+            color: Vec3::ONE,
+            intensity: 80_000.0,
+        }
+    }
+}
+
+impl Default for LightComponent {
+    fn default() -> Self {
+        Self::directional()
+    }
+}
+
+fn deserialize_positive_range<'de, D: serde::Deserializer<'de>>(
+    source: D,
+) -> Result<f32, D::Error> {
+    let range = f32::deserialize(source)?;
+    if !range.is_finite() || range <= 0.0 {
+        return Err(serde::de::Error::custom(
+            "point light range must be finite and greater than zero",
+        ));
+    }
+    Ok(range)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,5 +140,32 @@ impl MeshComponent {
             source_mesh_path: None,
             source_material_path: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_lights_use_physical_values_for_editor_exposure() {
+        let sun = LightComponent::default();
+        assert_eq!(sun.kind, LightKind::Directional);
+        assert_eq!(sun.intensity, 10_000.0);
+        let point = LightComponent::point();
+        assert_eq!(point.kind, LightKind::Point { range: 20.0 });
+        assert_eq!(point.intensity, 80_000.0);
+    }
+
+    #[test]
+    fn point_light_range_must_be_positive_and_finite_during_deserialization()
+    -> Result<(), crate::SceneError> {
+        for range in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+            let invalid = LightKind::Point { range };
+            let text = ron::to_string(&invalid)?;
+            let value: ron::Value = ron::from_str(&text)?;
+            assert!(value.into_rust::<LightKind>().is_err());
+        }
+        Ok(())
     }
 }

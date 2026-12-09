@@ -1,0 +1,933 @@
+//! Scene rendering into a linear HDR attachment, then ACES into the gamma-coded viewport.
+
+use bytemuck::{Pod, Zeroable};
+use engine_assets::{AssetServer, Handle, MaterialData, MeshData};
+use engine_scene::{Entity, LightKind, Scene};
+use glam::{Mat3, Mat4, Vec3};
+use wgpu::util::DeviceExt;
+
+use crate::{
+    ViewportTarget,
+    cache::{GpuAssetCache, MaterialUniform, MeshVertex},
+};
+
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const PBR_SHADER: &str = include_str!("shaders/pbr.wgsl");
+const TONEMAP_SHADER: &str = concat!(
+    include_str!("shaders/color.wgsl"),
+    "\n",
+    include_str!("shaders/tonemap.wgsl")
+);
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("scene exceeds the GPU's {0} buffer limit")]
+    Capacity(&'static str),
+    #[error("a mesh or material could not be uploaded")]
+    AssetUpload,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewportCamera {
+    pub view_projection: Mat4,
+    pub position: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewportSettings {
+    pub msaa: bool,
+    pub grid: bool,
+    pub ev100: f32,
+    pub ambient_sky: Vec3,
+    pub ambient_ground: Vec3,
+    /// Scene-referred hemisphere brightness in cd/m².
+    pub ambient_luminance: f32,
+}
+
+impl Default for ViewportSettings {
+    fn default() -> Self {
+        Self {
+            msaa: true,
+            grid: true,
+            ev100: 9.7,
+            ambient_sky: Vec3::new(0.52, 0.66, 1.0),
+            ambient_ground: Vec3::new(0.29, 0.21, 0.14),
+            ambient_luminance: 100.0,
+        }
+    }
+}
+
+pub struct PbrFrame<'a> {
+    pub target: &'a ViewportTarget,
+    pub scene: &'a Scene,
+    pub assets: &'a AssetServer,
+    pub camera: ViewportCamera,
+    pub settings: ViewportSettings,
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Frame {
+    view_projection: [[f32; 4]; 4],
+    eye_exposure: [f32; 4],
+    sun_direction: [f32; 4],
+    sun_illuminance: [f32; 4],
+    sky_ambient: [f32; 4],
+    ground_ambient: [f32; 4],
+    counts: [u32; 4],
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ObjectData {
+    model: [[f32; 4]; 4],
+    normal_matrix: [[f32; 4]; 4],
+}
+
+impl ObjectData {
+    fn from_model(model: Mat4) -> Option<Self> {
+        let basis = Mat3::from_mat4(model);
+        let det = basis.determinant();
+        // A collapsed/singular transform has no well-defined normal transform.
+        if !model.is_finite() || !det.is_finite() || det == 0.0 {
+            return None;
+        }
+        let normal = basis.inverse().transpose();
+        if !normal.is_finite() {
+            return None;
+        }
+        Some(Self {
+            model: model.to_cols_array_2d(),
+            normal_matrix: Mat4::from_mat3(normal).to_cols_array_2d(),
+        })
+    }
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PointData {
+    position_range: [f32; 4],
+    intensity: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GridVertex {
+    position: [f32; 3],
+    color: [f32; 3],
+}
+
+struct Draw {
+    mesh: Handle<MeshData>,
+    material: Handle<MaterialData>,
+}
+
+/// Storage buffers have at least one slot so the binding is valid even in an
+/// empty scene; the frame uniform supplies the actual light count.
+struct StorageBuffer {
+    gpu: wgpu::Buffer,
+    stride: u64,
+    label: &'static str,
+}
+
+impl StorageBuffer {
+    fn new(device: &wgpu::Device, stride: u64, label: &'static str) -> Self {
+        Self {
+            gpu: Self::allocate(device, stride, label),
+            stride,
+            label,
+        }
+    }
+
+    fn allocate(device: &wgpu::Device, bytes: u64, label: &'static str) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn ensure_capacity(
+        &mut self,
+        device: &wgpu::Device,
+        count: usize,
+    ) -> Result<bool, RenderError> {
+        let count = u32::try_from(count).map_err(|_| RenderError::Capacity(self.label))? as u64;
+        if count <= self.gpu.size() / self.stride {
+            return Ok(false);
+        }
+        let limits = device.limits();
+        let max = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size)
+            / self.stride;
+        if count > max {
+            return Err(RenderError::Capacity(self.label));
+        }
+        let capacity = count.next_power_of_two().min(max);
+        self.gpu = Self::allocate(device, capacity * self.stride, self.label);
+        Ok(true)
+    }
+}
+
+struct HdrTarget {
+    size: [u32; 2],
+    samples: u32,
+    resolved: wgpu::TextureView,
+    multisampled: Option<wgpu::TextureView>,
+    depth: wgpu::TextureView,
+    tonemap_group: wgpu::BindGroup,
+}
+
+impl HdrTarget {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        size: [u32; 2],
+        samples: u32,
+    ) -> Self {
+        let view = |label, format, sample_count, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let resolved = view(
+            "linear HDR resolve",
+            HDR,
+            1,
+            attachment | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let multisampled =
+            (samples != 1).then(|| view("multisampled HDR", HDR, samples, attachment));
+        let depth = view("viewport depth", DEPTH, samples, attachment);
+        let tonemap_group = texture_group(device, layout, &resolved);
+        Self {
+            size,
+            samples,
+            resolved,
+            multisampled,
+            depth,
+            tonemap_group,
+        }
+    }
+}
+
+fn texture_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    source: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tone map input"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(source),
+        }],
+    })
+}
+
+struct ScenePipelines {
+    samples: u32,
+    opaque: wgpu::RenderPipeline,
+    grid: wgpu::RenderPipeline,
+}
+
+struct Shaders {
+    pbr: wgpu::ShaderModule,
+    grid: wgpu::ShaderModule,
+}
+
+struct Layouts {
+    frame: wgpu::BindGroupLayout,
+    material: wgpu::BindGroupLayout,
+    tone: wgpu::BindGroupLayout,
+    scene_pipeline: wgpu::PipelineLayout,
+    grid_pipeline: wgpu::PipelineLayout,
+}
+
+impl Layouts {
+    fn new(device: &wgpu::Device) -> Self {
+        use wgpu::ShaderStages as Stages;
+        let buffer = |binding, visibility, ty, size| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(size),
+            },
+            count: None,
+        };
+        let uniform = wgpu::BufferBindingType::Uniform;
+        let storage = wgpu::BufferBindingType::Storage { read_only: true };
+        let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene frame bindings"),
+            entries: &[
+                buffer(
+                    0,
+                    Stages::VERTEX_FRAGMENT,
+                    uniform,
+                    size_of::<Frame>() as u64,
+                ),
+                buffer(1, Stages::VERTEX, storage, size_of::<ObjectData>() as u64),
+                buffer(2, Stages::FRAGMENT, storage, size_of::<PointData>() as u64),
+            ],
+        });
+        let material = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene material bindings"),
+            entries: &[buffer(
+                0,
+                Stages::FRAGMENT,
+                uniform,
+                size_of::<MaterialUniform>() as u64,
+            )],
+        });
+        let tone = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tone map bindings"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: Stages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let scene_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("opaque scene pipeline layout"),
+            bind_group_layouts: &[Some(&frame), Some(&material)],
+            immediate_size: 0,
+        });
+        let grid_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("editor grid pipeline layout"),
+            bind_group_layouts: &[Some(&frame)],
+            immediate_size: 0,
+        });
+        Self {
+            frame,
+            material,
+            tone,
+            scene_pipeline,
+            grid_pipeline,
+        }
+    }
+}
+
+impl ScenePipelines {
+    fn new(device: &wgpu::Device, layouts: &Layouts, shaders: &Shaders, samples: u32) -> Self {
+        let make = |label,
+                    layout: &wgpu::PipelineLayout,
+                    shader: &wgpu::ShaderModule,
+                    geometry: wgpu::VertexBufferLayout<'_>,
+                    grid| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(geometry)],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: if grid {
+                        wgpu::PrimitiveTopology::LineList
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleList
+                    },
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: (!grid).then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(!grid),
+                    depth_compare: Some(if grid {
+                        wgpu::CompareFunction::LessEqual
+                    } else {
+                        wgpu::CompareFunction::Less
+                    }),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let opaque = make(
+            "opaque PBR",
+            &layouts.scene_pipeline,
+            &shaders.pbr,
+            MeshVertex::layout(),
+            false,
+        );
+        const GRID_ATTRS: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let grid = make(
+            "unlit editor grid",
+            &layouts.grid_pipeline,
+            &shaders.grid,
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<GridVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &GRID_ATTRS,
+            },
+            true,
+        );
+        Self {
+            samples,
+            opaque,
+            grid,
+        }
+    }
+}
+
+fn tone_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ACES fitted tone map"),
+        source: wgpu::ShaderSource::Wgsl(TONEMAP_SHADER.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("tone map pipeline layout"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("tone map to gamma-coded viewport"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn frame_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame: &wgpu::Buffer,
+    objects: &wgpu::Buffer,
+    points: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("scene frame bind group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: objects.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: points.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+fn grid_vertices() -> Vec<GridVertex> {
+    const EXTENT: i32 = 10;
+    let e = EXTENT as f32;
+    let gray = [0.125, 0.15, 0.205];
+    let x_axis = [0.82, 0.035, 0.045];
+    let z_axis = [0.035, 0.21, 0.9];
+    let mut grid = Vec::with_capacity(((2 * EXTENT + 1) * 4) as usize);
+    for i in -EXTENT..=EXTENT {
+        let n = i as f32;
+        let x_color = if i == 0 { x_axis } else { gray };
+        let z_color = if i == 0 { z_axis } else { gray };
+        for (position, color) in [
+            ([-e, 0.0, n], x_color),
+            ([e, 0.0, n], x_color),
+            ([n, 0.0, -e], z_color),
+            ([n, 0.0, e], z_color),
+        ] {
+            grid.push(GridVertex { position, color });
+        }
+    }
+    grid
+}
+
+pub struct PbrRenderer {
+    layouts: Layouts,
+    shaders: Shaders,
+    pipelines: ScenePipelines,
+    tonemap: wgpu::RenderPipeline,
+    hdr: Option<HdrTarget>,
+    four_samples_supported: bool,
+    warned_msaa: bool,
+    warned_directionals: bool,
+    frame_buffer: wgpu::Buffer,
+    object_buffer: StorageBuffer,
+    point_buffer: StorageBuffer,
+    frame_group: wgpu::BindGroup,
+    grid: wgpu::Buffer,
+    grid_vertices: u32,
+    cache: GpuAssetCache,
+    objects: Vec<ObjectData>,
+    points: Vec<PointData>,
+    draws: Vec<Draw>,
+    hierarchy_stack: Vec<Entity>,
+}
+
+impl PbrRenderer {
+    pub fn new(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Self {
+        use wgpu::TextureFormatFeatureFlags as Flags;
+        let hdr_features = adapter.get_texture_format_features(HDR);
+        let depth_features = adapter.get_texture_format_features(DEPTH);
+        let four_samples_supported = hdr_features
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            && depth_features
+                .allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            && hdr_features
+                .flags
+                .contains(Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE)
+            && depth_features.flags.contains(Flags::MULTISAMPLE_X4);
+
+        let layouts = Layouts::new(device);
+        let shader = |label, source: &'static str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        };
+        let shaders = Shaders {
+            pbr: shader("metallic-roughness PBR", PBR_SHADER),
+            grid: shader("unlit editor grid", include_str!("shaders/grid.wgsl")),
+        };
+        let pipelines = ScenePipelines::new(
+            device,
+            &layouts,
+            &shaders,
+            if four_samples_supported { 4 } else { 1 },
+        );
+        let tonemap = tone_pipeline(device, &layouts.tone);
+        let object_buffer =
+            StorageBuffer::new(device, size_of::<ObjectData>() as u64, "object transforms");
+        let point_buffer =
+            StorageBuffer::new(device, size_of::<PointData>() as u64, "point lights");
+        let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene frame uniform"),
+            size: size_of::<Frame>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frame_group = frame_group(
+            device,
+            &layouts.frame,
+            &frame_buffer,
+            &object_buffer.gpu,
+            &point_buffer.gpu,
+        );
+        let vertices = grid_vertices();
+        let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("editor grid vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Self {
+            layouts,
+            shaders,
+            pipelines,
+            tonemap,
+            hdr: None,
+            four_samples_supported,
+            warned_msaa: false,
+            warned_directionals: false,
+            frame_buffer,
+            object_buffer,
+            point_buffer,
+            frame_group,
+            grid,
+            grid_vertices: vertices.len() as u32,
+            cache: GpuAssetCache::default(),
+            objects: Vec::new(),
+            points: Vec::new(),
+            draws: Vec::new(),
+            hierarchy_stack: Vec::new(),
+        }
+    }
+
+    /// Call together with AssetServer::clear_non_builtin on a successful New/Load, never on Stop.
+    pub fn clear_non_builtin(&mut self) {
+        self.cache.clear_non_builtin();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_stats(&self) -> crate::cache::CacheStats {
+        self.cache.stats()
+    }
+
+    pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: PbrFrame<'_>,
+    ) -> Result<(), RenderError> {
+        let samples = if frame.settings.msaa && self.four_samples_supported {
+            4
+        } else {
+            1
+        };
+        if frame.settings.msaa && samples == 1 && !self.warned_msaa {
+            self.warned_msaa = true;
+            tracing::warn!("4x MSAA unavailable for the HDR/depth targets; using one sample");
+        }
+        if self.pipelines.samples != samples {
+            self.pipelines = ScenePipelines::new(device, &self.layouts, &self.shaders, samples);
+        }
+        let size = frame.target.size();
+        if self
+            .hdr
+            .as_ref()
+            .is_none_or(|target| target.size != size || target.samples != samples)
+        {
+            self.hdr = Some(HdrTarget::new(device, &self.layouts.tone, size, samples));
+        }
+
+        let uniforms = self.collect_scene(frame.scene, frame.camera, frame.settings)?;
+        for draw in &mut self.draws {
+            let (mesh, material) = self
+                .cache
+                .prepare(
+                    device,
+                    &self.layouts.material,
+                    frame.assets,
+                    draw.mesh,
+                    draw.material,
+                )
+                .ok_or(RenderError::AssetUpload)?;
+            draw.mesh = mesh;
+            draw.material = material;
+        }
+        let objects_grew = self
+            .object_buffer
+            .ensure_capacity(device, self.objects.len());
+        let points_grew = self.point_buffer.ensure_capacity(device, self.points.len());
+        if matches!(objects_grew, Ok(true)) || matches!(points_grew, Ok(true)) {
+            self.frame_group = frame_group(
+                device,
+                &self.layouts.frame,
+                &self.frame_buffer,
+                &self.object_buffer.gpu,
+                &self.point_buffer.gpu,
+            );
+        }
+        objects_grew?;
+        points_grew?;
+        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniforms));
+        if !self.objects.is_empty() {
+            queue.write_buffer(
+                &self.object_buffer.gpu,
+                0,
+                bytemuck::cast_slice(&self.objects),
+            );
+        }
+        if !self.points.is_empty() {
+            queue.write_buffer(
+                &self.point_buffer.gpu,
+                0,
+                bytemuck::cast_slice(&self.points),
+            );
+        }
+
+        let hdr = self
+            .hdr
+            .as_ref()
+            .expect("HDR targets were allocated for the current frame");
+        {
+            let resolve = hdr.multisampled.is_some();
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("linear HDR scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: hdr.multisampled.as_ref().unwrap_or(&hdr.resolved),
+                    depth_slice: None,
+                    resolve_target: resolve.then_some(&hdr.resolved),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: if resolve {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &hdr.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipelines.opaque);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            // TODO(Phase 6): separate Mask/Blend passes. All current draws are opaque.
+            for (i, draw) in self.draws.iter().enumerate() {
+                let mesh = self
+                    .cache
+                    .mesh(draw.mesh)
+                    .expect("prepared draw's mesh is in the GPU cache");
+                let material = self
+                    .cache
+                    .material(draw.material)
+                    .expect("prepared draw's material is in the GPU cache");
+                pass.set_bind_group(1, &material.bind_group, &[]);
+                pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                let instance = i as u32; // count validated by StorageBuffer before encoding
+                pass.draw_indexed(0..mesh.index_count, 0, instance..instance + 1);
+            }
+            if frame.settings.grid {
+                pass.set_pipeline(&self.pipelines.grid);
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_vertex_buffer(0, self.grid.slice(..));
+                pass.draw(0..self.grid_vertices, 0..1);
+            }
+        }
+        self.encode_tonemap(encoder, &hdr.tonemap_group, frame.target);
+        Ok(())
+    }
+
+    fn collect_scene(
+        &mut self,
+        scene: &Scene,
+        camera: ViewportCamera,
+        settings: ViewportSettings,
+    ) -> Result<Frame, RenderError> {
+        self.objects.clear();
+        self.draws.clear();
+        self.points.clear();
+        scene.visit_render_meshes(|pose, mesh| {
+            if let Some(object) = ObjectData::from_model(pose.0) {
+                self.objects.push(object);
+                self.draws.push(Draw {
+                    mesh: mesh.mesh,
+                    material: mesh.material,
+                });
+            }
+        });
+        let mut sun = None;
+        scene.visit_render_lights(&mut self.hierarchy_stack, |pose, light| match light.kind {
+            LightKind::Directional => {
+                if sun.is_none() {
+                    let direction = pose.0.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
+                    sun = Some((direction, light.color * light.intensity));
+                } else if !self.warned_directionals {
+                    self.warned_directionals = true;
+                    tracing::warn!(
+                        "Multiple directional lights; only the first in hierarchy order is used"
+                    );
+                }
+            }
+            LightKind::Point { range } if range.is_finite() && range > 0.0 => {
+                self.points.push(PointData {
+                    position_range: pose.0.w_axis.truncate().extend(range).to_array(),
+                    intensity: (light.color * light.intensity).extend(0.0).to_array(),
+                });
+            }
+            LightKind::Point { .. } => {}
+        });
+        let (direction, illuminance) = sun.unwrap_or((Vec3::NEG_Z, Vec3::ZERO));
+        let count =
+            u32::try_from(self.points.len()).map_err(|_| RenderError::Capacity("point lights"))?;
+        let exposure = 1.0 / (1.2 * settings.ev100.exp2());
+        Ok(Frame {
+            view_projection: camera.view_projection.to_cols_array_2d(),
+            eye_exposure: camera.position.extend(exposure).to_array(),
+            sun_direction: direction.extend(0.0).to_array(),
+            sun_illuminance: illuminance.extend(0.0).to_array(),
+            sky_ambient: (settings.ambient_sky * settings.ambient_luminance)
+                .extend(0.0)
+                .to_array(),
+            ground_ambient: (settings.ambient_ground * settings.ambient_luminance)
+                .extend(0.0)
+                .to_array(),
+            counts: [count, 0, 0, 0],
+        })
+    }
+
+    fn encode_tonemap(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        group: &wgpu::BindGroup,
+        target: &ViewportTarget,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ACES fitted + sRGB OETF"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.color_view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.tonemap);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tonemap_for_test(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::TextureView,
+        target: &ViewportTarget,
+    ) {
+        let group = texture_group(device, &self.layouts.tone, source);
+        self.encode_tonemap(encoder, &group, target);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+
+    use super::*;
+
+    #[test]
+    fn wgsl_uniform_and_storage_layouts_match_host_types() -> anyhow::Result<()> {
+        let module = naga::front::wgsl::parse_str(PBR_SHADER)?;
+        let mut layouter = naga::proc::Layouter::default();
+        layouter.update(module.to_ctx())?;
+
+        let verify = |name: &str,
+                      size: usize,
+                      alignment: usize,
+                      fields: &[(&str, usize)]|
+         -> anyhow::Result<()> {
+            let (handle, ty) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some(name))
+                .ok_or_else(|| anyhow::anyhow!("shader does not declare {name}"))?;
+            let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+                anyhow::bail!("{name} is not a WGSL struct");
+            };
+            let layout = layouter[handle];
+            assert_eq!(layout.size as usize, size, "{name} size");
+            assert_eq!(
+                Some(layout.alignment),
+                naga::proc::Alignment::new(alignment as u32),
+                "{name} alignment"
+            );
+            assert_eq!(members.len(), fields.len(), "{name} fields");
+            for (member, &(field, offset)) in members.iter().zip(fields) {
+                assert_eq!(member.name.as_deref(), Some(field));
+                assert_eq!(member.offset as usize, offset, "{name}.{field}");
+            }
+            Ok(())
+        };
+
+        macro_rules! verify_struct {
+            ($ty:ty, $($field:ident),+ $(,)?) => {
+                verify(stringify!($ty), size_of::<$ty>(), align_of::<$ty>(), &[
+                    $((stringify!($field), offset_of!($ty, $field))),+
+                ])?
+            };
+        }
+        verify_struct!(
+            Frame,
+            view_projection,
+            eye_exposure,
+            sun_direction,
+            sun_illuminance,
+            sky_ambient,
+            ground_ambient,
+            counts
+        );
+        verify_struct!(ObjectData, model, normal_matrix);
+        verify_struct!(PointData, position_range, intensity);
+        verify_struct!(
+            MaterialUniform,
+            base_color,
+            emissive_metallic,
+            roughness_unlit
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inverse_transpose_preserves_orthogonality_after_nonuniform_scaling() {
+        let linear = Mat4::from_scale_rotation_translation(
+            Vec3::new(1.0, 2.0, 5.0),
+            glam::Quat::from_rotation_y(0.37),
+            Vec3::ONE,
+        );
+        let data = ObjectData::from_model(linear)
+            .expect("nonzero scale has an invertible normal transform");
+        let transformed_normal = Mat4::from_cols_array_2d(&data.normal_matrix)
+            .transform_vector3(Vec3::new(1.0, -1.0, 0.0));
+        assert!(
+            transformed_normal
+                .dot(linear.transform_vector3(Vec3::new(1.0, 1.0, 0.0)))
+                .abs()
+                < 1e-5
+        );
+        assert!(ObjectData::from_model(Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0))).is_none());
+    }
+}

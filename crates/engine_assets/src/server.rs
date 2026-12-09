@@ -95,6 +95,7 @@ impl AssetServer {
             MaterialData {
                 base_color: Vec4::new(1.0, 0.0, 1.0, 1.0),
                 emissive: Vec3::new(4.0, 0.0, 4.0),
+                unlit: true,
                 ..MaterialData::default()
             },
         )?;
@@ -291,6 +292,8 @@ mod tests {
         assert!(placeholder.emissive.x > 1.0 && placeholder.emissive.x == placeholder.emissive.z);
         assert_eq!(placeholder.emissive.y, 0.0);
         assert_eq!(placeholder.base_color, Vec4::new(1.0, 0.0, 1.0, 1.0));
+        assert!(placeholder.unlit);
+        assert!(!default.unlit);
         Ok(())
     }
 

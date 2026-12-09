@@ -133,8 +133,10 @@ pub struct MaterialData {
     pub base_color: Vec4,
     pub metallic: f32,
     pub roughness: f32,
-    /// Linear RGB.
+    /// Linear RGB luminance, in cd/m².
     pub emissive: Vec3,
+    /// Bypass lighting and exposure; display base color directly.
+    pub unlit: bool,
     // TODO(Phase 6): texture slots.
 }
 
@@ -146,6 +148,7 @@ impl Default for MaterialData {
             metallic: 0.0,
             roughness: 0.5,
             emissive: Vec3::ZERO,
+            unlit: false,
         }
     }
 }
