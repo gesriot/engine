@@ -5,7 +5,7 @@ mod dock;
 
 use std::{process::ExitCode, sync::Arc, time::Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use camera::{CameraInput, EditorCamera};
 use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Time, logging};
@@ -21,16 +21,7 @@ use winit::{
 };
 
 fn choose_window_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat> {
-    let preferred = egui_wgpu::preferred_framebuffer_format(formats)?;
-    Ok(if preferred.is_srgb() {
-        formats
-            .iter()
-            .copied()
-            .find(|format| !format.is_srgb())
-            .unwrap_or(preferred)
-    } else {
-        preferred
-    })
+    Ok(egui_wgpu::preferred_framebuffer_format(formats)?)
 }
 
 struct EditorWindow {
@@ -298,9 +289,9 @@ impl EditorWindow {
             &jobs,
             &screen,
         );
-        ensure!(
+        debug_assert!(
             callbacks.is_empty(),
-            "the editor dock must not provide separate GPU command buffers"
+            "the editor dock does not register egui paint callbacks"
         );
         {
             let mut pass = encoder
@@ -487,7 +478,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefers_a_non_srgb_window_target_when_available() -> Result<()> {
+    fn prefers_gamma_8_bit_targets_and_otherwise_preserves_surface_order() -> Result<()> {
         use wgpu::TextureFormat::*;
         assert_eq!(
             choose_window_format(&[Bgra8UnormSrgb, Bgra8Unorm])?,
@@ -495,7 +486,7 @@ mod tests {
         );
         assert_eq!(
             choose_window_format(&[Rgba8UnormSrgb, Rgba16Float])?,
-            Rgba16Float
+            Rgba8UnormSrgb
         );
         assert_eq!(choose_window_format(&[Rgba8UnormSrgb])?, Rgba8UnormSrgb);
         assert!(choose_window_format(&[]).is_err());
