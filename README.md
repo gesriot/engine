@@ -33,6 +33,8 @@ From the repository root, run `cargo run -p engine_runtime` to open the mini-gam
 
 To regenerate the demo assets from source, run `cargo run --locked -p engine_assets --example write_demo_level`, then `cargo run --locked -p engine_game --example write_main_demo`.
 
+For the V1 rendering stress workload, run `cargo run --release -p engine_runtime -- --stress 50000 --frames 600`. See [BENCHMARKS.md](BENCHMARKS.md) for the CPU workload, measurement details, and results.
+
 ### Checks
 
 ```sh

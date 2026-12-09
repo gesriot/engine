@@ -4,7 +4,20 @@ use engine_core::{Aabb, Frustum};
 use glam::Mat4;
 use rayon::prelude::*;
 
-use crate::batch::DrawKey;
+use crate::{RenderError, batch::DrawKey};
+
+/// Register the actual calling render thread as Rayon worker zero before any
+/// Rayon work. Frames can then split work without injecting an external job
+/// into the allocating global queue. Honors Rayon worker-count configuration.
+///
+/// This configures the global pool once; an already configured pool is left
+/// unchanged and returned as an error. Serial culling remains available.
+pub fn initialize_culling_workers() -> Result<(), RenderError> {
+    rayon::ThreadPoolBuilder::new()
+        .use_current_thread()
+        .build_global()?;
+    Ok(())
+}
 
 const CHUNK_SIZE: usize = 256;
 

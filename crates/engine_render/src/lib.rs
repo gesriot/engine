@@ -11,6 +11,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 
 mod batch;
+mod benchmark_support;
 mod cache;
 #[cfg(test)]
 mod collider_tests;
@@ -36,6 +37,9 @@ mod shadow_tests;
 mod texture;
 mod viewport;
 
+#[doc(hidden)]
+pub use benchmark_support::{CullingFixture, CullingFixtureError, CullingSample};
+pub use culling::initialize_culling_workers;
 pub use pbr::{
     PbrFrame, PbrRenderer, PbrTarget, RenderError, RenderStats, RenderTimings, ViewportCamera,
     ViewportSettings,
@@ -195,6 +199,25 @@ where
         self.config.format
     }
 
+    pub fn present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
+    }
+
+    /// Choose an explicit low-latency mode when the window system exposes one.
+    /// Ordinary editor and runtime windows keep their default pacing.
+    pub fn prefer_low_latency(&mut self, gpu: &GpuContext) -> Result<wgpu::PresentMode> {
+        let caps = self.surface.get_capabilities(&gpu.adapter);
+        let preferred = [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
+            .into_iter()
+            .find(|mode| caps.present_modes.contains(mode))
+            .unwrap_or(self.config.present_mode);
+        if preferred != self.config.present_mode {
+            self.config.present_mode = preferred;
+            self.configure(gpu)?;
+        }
+        Ok(preferred)
+    }
+
     pub fn is_drawable(&self) -> bool {
         self.size.is_some()
     }
@@ -245,14 +268,15 @@ where
                 let mut config = surface
                     .get_default_config(&gpu.adapter, size.width.get(), size.height.get())
                     .context("graphics adapter does not support the recreated surface")?;
+                let caps = surface.get_capabilities(&gpu.adapter);
                 ensure!(
-                    surface
-                        .get_capabilities(&gpu.adapter)
-                        .formats
-                        .contains(&self.config.format),
+                    caps.formats.contains(&self.config.format),
                     "recreated surface no longer supports the chosen framebuffer format"
                 );
                 config.format = self.config.format;
+                if caps.present_modes.contains(&self.config.present_mode) {
+                    config.present_mode = self.config.present_mode;
+                }
                 self.config = config;
                 self.surface = surface;
                 self.configure(gpu)?;

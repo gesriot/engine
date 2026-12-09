@@ -37,6 +37,8 @@ const TONEMAP_SHADER: &str = concat!(
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
+    #[error(transparent)]
+    CullingWorkers(#[from] rayon::ThreadPoolBuildError),
     #[error("scene exceeds the GPU's {0} buffer limit")]
     Capacity(&'static str),
     #[error("a mesh or material could not be uploaded")]
@@ -911,6 +913,11 @@ impl PbrRenderer {
 
     pub fn stats(&self) -> RenderStats {
         self.stats
+    }
+
+    /// Scene render-pass sample count, including the fallback for unsupported 4× MSAA.
+    pub fn sample_count(&self) -> u32 {
+        self.pipelines.samples
     }
 
     pub fn cpu_timings(&self) -> RenderTimings {

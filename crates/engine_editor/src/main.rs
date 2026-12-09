@@ -441,6 +441,7 @@ struct EditorApp {
     state: EditorState,
     window: Option<EditorWindow>,
     error: Option<anyhow::Error>,
+    parallel_culling_ready: bool,
 }
 
 impl EditorApp {
@@ -458,7 +459,10 @@ impl ApplicationHandler for EditorApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             match EditorWindow::open(event_loop) {
-                Ok(window) => {
+                Ok(mut window) => {
+                    if !self.parallel_culling_ready {
+                        window.dock.start_with_serial_culling();
+                    }
                     window.window.request_redraw();
                     self.window = Some(window);
                 }
@@ -588,11 +592,19 @@ impl ApplicationHandler for EditorApp {
 
 fn run() -> Result<()> {
     let log_buffer = logging::install(512).context("installing tracing")?;
+    let parallel_culling_ready = match engine_render::initialize_culling_workers() {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "Could not register the editor thread as a Rayon worker; starting with serial culling");
+            false
+        }
+    };
     let event_loop = EventLoop::new().context("creating the window event loop")?;
     let mut app = EditorApp {
         state: EditorState::new(log_buffer)?,
         window: None,
         error: None,
+        parallel_culling_ready,
     };
     event_loop
         .run_app(&mut app)

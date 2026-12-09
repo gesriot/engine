@@ -6,19 +6,27 @@ mod game_camera;
 #[path = "../../shared/game_input.rs"]
 mod game_input;
 mod profile;
+mod stress;
 
-use std::{env, process::ExitCode, sync::Arc, time::Instant};
+use std::{
+    env,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
 use engine_core::{InputState, Key, Time, logging};
-use engine_game::Simulation;
-use engine_render::{GpuContext, PbrFrame, PbrRenderer, ViewportSettings, WindowSurface};
-use engine_scene::{ComponentRegistry, DeserializeContext, Entity, SceneFile};
+use engine_game::{Simulation, SimulationTimings};
+use engine_render::{
+    GpuContext, PbrFrame, PbrRenderer, ViewportSettings, WindowSurface, initialize_culling_workers,
+};
+use engine_scene::{ComponentRegistry, DeserializeContext, Entity, Scene, SceneFile};
 use glam::Vec2;
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalSize, Size},
     event::{DeviceEvent, DeviceId, ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
@@ -27,6 +35,48 @@ use winit::{
 
 use cli::Options;
 use profile::{FrameSample, Profile};
+use stress::StressScene;
+
+enum GameWorld {
+    Game(Box<Simulation>),
+    Stress(Box<StressScene>),
+}
+
+impl GameWorld {
+    fn scene(&self) -> &Scene {
+        match self {
+            Self::Game(simulation) => simulation.scene(),
+            Self::Stress(stress) => &stress.scene,
+        }
+    }
+
+    fn is_stress(&self) -> bool {
+        matches!(self, Self::Stress(_))
+    }
+
+    fn tick(
+        &mut self,
+        raw_dt: Duration,
+        assets: &AssetServer,
+        input: &mut InputState<Key>,
+    ) -> Result<SimulationTimings> {
+        match self {
+            Self::Game(simulation) => {
+                simulation
+                    .tick_with_input(raw_dt, assets, input)
+                    .context("advancing the game simulation")?;
+                Ok(simulation.timings())
+            }
+            Self::Stress(stress) => {
+                input.end_frame();
+                Ok(SimulationTimings {
+                    hierarchy: stress.advance().context("animating the stress scene")?,
+                    ..Default::default()
+                })
+            }
+        }
+    }
+}
 
 struct GameWindow {
     surface: WindowSurface<Arc<Window>>,
@@ -40,16 +90,33 @@ struct GameWindow {
     input: InputState<Key>,
     focused: bool,
     occluded: bool,
+    stress_reported: bool,
+    culling_workers_available: bool,
 }
 
 impl GameWindow {
-    fn open(event_loop: &ActiveEventLoop) -> Result<Self> {
+    fn open(
+        event_loop: &ActiveEventLoop,
+        stress: bool,
+        culling_workers_available: bool,
+    ) -> Result<Self> {
+        let (title, size) = if stress {
+            (
+                "Engine Stress",
+                Size::from(PhysicalSize::new(stress::WIDTH, stress::HEIGHT)),
+            )
+        } else {
+            (
+                "Engine Runtime",
+                Size::from(LogicalSize::new(1280.0, 720.0)),
+            )
+        };
         let window = Arc::new(
             event_loop
                 .create_window(
                     WindowAttributes::default()
-                        .with_title("Engine Runtime")
-                        .with_inner_size(LogicalSize::new(1280.0, 720.0)),
+                        .with_title(title)
+                        .with_inner_size(size),
                 )
                 .context("creating the runtime window")?,
         );
@@ -57,7 +124,7 @@ impl GameWindow {
         let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ));
-        let (gpu, surface) = pollster::block_on(GpuContext::for_window(
+        let (gpu, mut surface) = pollster::block_on(GpuContext::for_window(
             descriptor,
             window.clone(),
             size.width,
@@ -65,6 +132,11 @@ impl GameWindow {
             surface_format,
         ))
         .context("initializing the runtime GPU and surface")?;
+        if stress {
+            surface
+                .prefer_low_latency(&gpu)
+                .context("selecting a low-latency stress present mode")?;
+        }
         let renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
         let focused = window.has_focus();
         Ok(Self {
@@ -79,6 +151,8 @@ impl GameWindow {
             input: InputState::default(),
             focused,
             occluded: false,
+            stress_reported: false,
+            culling_workers_available,
         })
     }
 
@@ -122,7 +196,7 @@ impl GameWindow {
 
     fn redraw(
         &mut self,
-        simulation: &mut Simulation,
+        world: &mut GameWorld,
         assets: &AssetServer,
         profiling: bool,
     ) -> Result<Option<FrameSample>> {
@@ -136,15 +210,23 @@ impl GameWindow {
         // Skip time the window spent suspended, hidden, or at zero size.
         let time = self.time.get_or_insert_with(|| Time::new(begin));
         time.update(begin);
-        simulation
-            .tick_with_input(time.raw_delta(), assets, &mut self.input)
-            .context("advancing the game simulation")?;
+        let simulation = world.tick(time.raw_delta(), assets, &mut self.input)?;
         let [width, height] = surface_frame.size();
         let (camera, ev100) = game_camera::active_camera(
-            simulation.scene(),
+            world.scene(),
             &mut self.camera_walk,
             width as f32 / height as f32,
         )?;
+        let mut settings = ViewportSettings {
+            ev100,
+            grid: false,
+            ..Default::default()
+        };
+        settings.parallel_culling &= self.culling_workers_available;
+        if let GameWorld::Stress(stress) = &*world {
+            settings.msaa = true;
+            settings.shadow_distance = stress.shadow_distance;
+        }
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         self.renderer.encode(
             &self.gpu.device,
@@ -152,31 +234,48 @@ impl GameWindow {
             &mut encoder,
             PbrFrame {
                 target: (&surface_frame).into(),
-                scene: simulation.scene(),
+                scene: world.scene(),
                 assets,
                 camera,
-                settings: ViewportSettings {
-                    ev100,
-                    grid: false,
-                    ..Default::default()
-                },
+                settings,
             },
         )?;
         self.window.pre_present_notify();
         self.surface
             .present(&self.gpu, surface_frame, encoder.finish())
             .context("presenting the game frame")?;
+        let presented = Instant::now();
+        if !self.stress_reported
+            && let GameWorld::Stress(stress) = &*world
+        {
+            let info = self.gpu.adapter.get_info();
+            let culling = if settings.parallel_culling {
+                "rayon"
+            } else {
+                "single"
+            };
+            println!(
+                "Stress: {} instances | Actual surface: {width}×{height} | MSAA: {}x | Culling: {culling} | Present mode: {:?}",
+                stress.instances,
+                self.renderer.sample_count(),
+                self.surface.present_mode(),
+            );
+            println!(
+                "Adapter: {} | Backend: {:?} | Driver: {} ({})",
+                info.name, info.backend, info.driver, info.driver_info,
+            );
+            self.stress_reported = true;
+        }
         if !profiling {
             return Ok(None);
         }
-        let presented = Instant::now();
         let previous = self.previous_present.replace(presented).unwrap_or(begin);
         Ok(Some(FrameSample {
             interval: presented.saturating_duration_since(previous),
-            simulation: simulation.timings(),
+            simulation,
             rendering: self.renderer.cpu_timings(),
             counters: self.renderer.stats(),
-            entities: simulation.scene().entity_count(),
+            entities: world.scene().entity_count(),
         }))
     }
 }
@@ -192,9 +291,10 @@ fn surface_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat
 
 struct RuntimeApp {
     assets: AssetServer,
-    simulation: Simulation,
+    world: GameWorld,
     window: Option<GameWindow>,
     profile: Option<Profile>,
+    culling_workers_available: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -208,7 +308,11 @@ impl RuntimeApp {
 impl ApplicationHandler for RuntimeApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
-            match GameWindow::open(event_loop) {
+            match GameWindow::open(
+                event_loop,
+                self.world.is_stress(),
+                self.culling_workers_available,
+            ) {
                 Ok(window) => {
                     window.window.request_redraw();
                     self.window = Some(window);
@@ -266,7 +370,7 @@ impl ApplicationHandler for RuntimeApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                match window.redraw(&mut self.simulation, &self.assets, self.profile.is_some()) {
+                match window.redraw(&mut self.world, &self.assets, self.profile.is_some()) {
                     Ok(Some(sample)) => {
                         if self
                             .profile
@@ -318,23 +422,47 @@ fn run() -> Result<()> {
         return Ok(());
     };
     let _log_buffer = logging::install(0).context("initializing logging")?;
+    // The native main thread will also drive winit and submit culling.
+    let culling_workers_available = match initialize_culling_workers() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!(
+                "warning: culling worker initialization failed; using serial culling: {error}"
+            );
+            false
+        }
+    };
     let mut assets = AssetServer::with_root(options.assets.as_path())
         .with_context(|| format!("initializing assets at {}", options.assets.display()))?;
-    let scene = SceneFile::read(&options.scene)
-        .with_context(|| format!("reading scene {}", options.scene.display()))?
-        .into_scene(
-            &mut DeserializeContext::new(&mut assets),
-            &ComponentRegistry::new(),
+    let world = if let Some(count) = options.stress {
+        let stress = StressScene::new(count, &mut assets)
+            .with_context(|| format!("constructing stress scene with {count} instances"))?;
+        game_camera::active_camera(
+            &stress.scene,
+            &mut Vec::new(),
+            stress::WIDTH as f32 / stress::HEIGHT as f32,
         )
-        .with_context(|| format!("loading scene {}", options.scene.display()))?;
-    let simulation = Simulation::new(scene);
-    game_camera::active_camera(simulation.scene(), &mut Vec::new(), 1.0)
-        .with_context(|| format!("starting scene {}", options.scene.display()))?;
+        .context("validating the stress camera")?;
+        GameWorld::Stress(Box::new(stress))
+    } else {
+        let scene = SceneFile::read(&options.scene)
+            .with_context(|| format!("reading scene {}", options.scene.display()))?
+            .into_scene(
+                &mut DeserializeContext::new(&mut assets),
+                &ComponentRegistry::new(),
+            )
+            .with_context(|| format!("loading scene {}", options.scene.display()))?;
+        let simulation = Simulation::new(scene);
+        game_camera::active_camera(simulation.scene(), &mut Vec::new(), 1.0)
+            .with_context(|| format!("starting scene {}", options.scene.display()))?;
+        GameWorld::Game(Box::new(simulation))
+    };
     let mut app = RuntimeApp {
         assets,
-        simulation,
+        world,
         window: None,
         profile: options.frames.map(Profile::new).transpose()?,
+        culling_workers_available,
         error: None,
     };
 

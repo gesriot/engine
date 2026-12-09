@@ -19,3 +19,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "hierarchy"
+harness = false

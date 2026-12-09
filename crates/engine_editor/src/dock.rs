@@ -87,6 +87,10 @@ impl EditorDock {
         self.viewport_settings
     }
 
+    pub(crate) fn start_with_serial_culling(&mut self) {
+        self.viewport_settings.parallel_culling = false;
+    }
+
     pub(crate) fn record_stats(
         &mut self,
         frame: Duration,

@@ -2,8 +2,9 @@ use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron] [--assets DIR] [--frames N]\n\
+pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--assets DIR] [--frames N]\n\
     Defaults: assets/scenes/main.ron, --assets assets.\n\
+    --stress displays 1–1000000 procedural mesh instances at a requested 1920×1080.\n\
     With --frames, report timing statistics after N presented frames.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -11,6 +12,7 @@ pub(crate) struct Options {
     pub(crate) scene: PathBuf,
     pub(crate) assets: PathBuf,
     pub(crate) frames: Option<NonZeroUsize>,
+    pub(crate) stress: Option<NonZeroUsize>,
 }
 
 impl Options {
@@ -19,6 +21,7 @@ impl Options {
         let mut scene = None;
         let mut assets = None;
         let mut frames = None;
+        let mut stress = None;
         let mut flags = true;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -40,17 +43,20 @@ impl Options {
                     assets = Some(path.into());
                     continue;
                 }
+                if arg == "--stress" {
+                    ensure!(stress.is_none(), "--stress may be specified only once");
+                    let count = positive_count(args.next(), "--stress")?;
+                    ensure!(
+                        count.get() <= crate::stress::MAX_INSTANCES,
+                        "--stress must not exceed {} instances",
+                        crate::stress::MAX_INSTANCES
+                    );
+                    stress = Some(count);
+                    continue;
+                }
                 if arg == "--frames" {
                     ensure!(frames.is_none(), "--frames may be specified only once");
-                    let value = args
-                        .next()
-                        .context("--frames requires a positive integer")?;
-                    frames = Some(
-                        value
-                            .to_str()
-                            .and_then(|value| value.parse().ok())
-                            .context("--frames requires a positive integer")?,
-                    );
+                    frames = Some(positive_count(args.next(), "--frames")?);
                     continue;
                 }
                 if arg.to_string_lossy().starts_with('-') {
@@ -61,12 +67,25 @@ impl Options {
             ensure!(scene.is_none(), "expected at most one .ron scene path");
             scene = Some(arg.into());
         }
+        ensure!(
+            stress.is_none() || scene.is_none(),
+            "--stress cannot be combined with a .ron scene path"
+        );
         Ok(Some(Self {
             scene: scene.unwrap_or_else(|| PathBuf::from("assets/scenes/main.ron")),
             assets: assets.unwrap_or_else(|| PathBuf::from("assets")),
             frames,
+            stress,
         }))
     }
+}
+
+fn positive_count(value: Option<OsString>, option: &str) -> Result<NonZeroUsize> {
+    value
+        .as_deref()
+        .and_then(|value| value.to_str())
+        .and_then(|value| value.parse().ok())
+        .with_context(|| format!("{option} requires a positive integer"))
 }
 
 #[cfg(test)]
@@ -85,6 +104,7 @@ mod tests {
         assert_eq!(defaults.scene, Path::new("assets/scenes/main.ron"));
         assert_eq!(defaults.assets, Path::new("assets"));
         assert!(defaults.frames.is_none());
+        assert!(defaults.stress.is_none());
 
         let launch = options(&["--frames", "120", "world.ron", "--assets", "demo data"])?
             .context("no help flag")?;
@@ -94,6 +114,16 @@ mod tests {
         let positional = options(&["--", "-world.ron"])?.context("scene after flag delimiter")?;
         assert_eq!(positional.scene, Path::new("-world.ron"));
         assert!(options(&["--help"])?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn stress_composes_with_frames_and_asset_root() -> Result<()> {
+        let stress = options(&["--frames", "12", "--stress", "50000", "--assets", "data"])?
+            .context("stress options, not help")?;
+        assert_eq!(stress.stress.map(NonZeroUsize::get), Some(50_000));
+        assert_eq!(stress.frames.map(NonZeroUsize::get), Some(12));
+        assert_eq!(stress.assets, Path::new("data"));
         Ok(())
     }
 
@@ -108,7 +138,13 @@ mod tests {
             vec!["--assets", "--frames", "20"],
             vec!["--frames", "1", "--frames", "2"],
             vec!["--assets", "a", "--assets", "b"],
-            vec!["--stress", "50000"],
+            vec!["--stress", "0"],
+            vec!["--stress", "-1"],
+            vec!["--stress"],
+            vec!["--stress", "1000001"],
+            vec!["--stress", "9", "--stress", "2"],
+            vec!["--stress", "50000", "scene.ron"],
+            vec!["--csm"],
             vec!["one.ron", "two.ron"],
         ] {
             assert!(options(&invalid).is_err(), "{invalid:?}");
