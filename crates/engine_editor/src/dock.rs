@@ -1,0 +1,229 @@
+use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
+use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Viewport,
+    Hierarchy,
+    Inspector,
+    Console,
+    Assets,
+}
+
+impl Tab {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Viewport => "Viewport",
+            Self::Hierarchy => "Hierarchy",
+            Self::Inspector => "Inspector",
+            Self::Console => "Console",
+            Self::Assets => "Asset Browser",
+        }
+    }
+}
+
+pub struct EditorDock {
+    state: DockState<Tab>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct ViewportInput {
+    pub pixels: [u32; 2],
+    pub hovered: bool,
+    pub start_flight: bool,
+    pub scroll_points: f32,
+}
+
+impl Default for EditorDock {
+    fn default() -> Self {
+        let mut state = DockState::new(vec![Tab::Viewport]);
+        let tree = state.main_surface_mut();
+        let [top, _] = tree.split_below(NodeIndex::root(), 0.74, vec![Tab::Console, Tab::Assets]);
+        let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
+        tree.split_right(center, 0.75, vec![Tab::Inspector]);
+        Self { state }
+    }
+}
+
+impl EditorDock {
+    pub fn show(&mut self, ui: &mut Ui, viewport_texture: TextureId) -> ViewportInput {
+        // egui 0.36 uses Panel::top in place of TopBottomPanel::top.
+        egui::Panel::top(Id::new("toolbar")).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Toolbar");
+                for action in ["Play", "Pause", "Stop"] {
+                    ui.add_enabled(false, egui::Button::new(action));
+                }
+                ui.weak("TODO(Phase 4)");
+            });
+        });
+        let mut viewer = Viewer {
+            viewport_texture,
+            input: ViewportInput::default(),
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                DockArea::new(&mut self.state)
+                    .show_close_buttons(false)
+                    .show_leaf_close_all_buttons(false)
+                    .show_inside(ui, &mut viewer);
+            });
+        viewer.input
+    }
+}
+
+struct Viewer {
+    viewport_texture: TextureId,
+    input: ViewportInput,
+}
+
+impl TabViewer for Viewer {
+    type Tab = Tab;
+
+    fn id(&mut self, tab: &mut Tab) -> Id {
+        Id::new(tab.title())
+    }
+
+    fn title(&mut self, tab: &mut Tab) -> WidgetText {
+        tab.title().into()
+    }
+
+    fn is_closeable(&self, _tab: &Tab) -> bool {
+        false
+    }
+
+    fn allowed_in_windows(&self, _tab: &mut Tab) -> bool {
+        false
+    }
+
+    fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
+        [*tab != Tab::Viewport; 2]
+    }
+
+    fn ui(&mut self, ui: &mut Ui, tab: &mut Tab) {
+        if *tab != Tab::Viewport {
+            ui.label(tab.title());
+            ui.weak("TODO(Phase 3)");
+            return;
+        }
+
+        let (rect, response) =
+            ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::hover());
+        self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
+        if self.input.pixels.contains(&0) {
+            return;
+        }
+
+        ui.painter().image(
+            self.viewport_texture,
+            rect,
+            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        self.input.hovered = response.contains_pointer();
+        if self.input.hovered {
+            let (start_flight, scroll_points) = ui.input(|input| {
+                let secondary = PointerButton::Secondary;
+                let pressed_here = input.pointer.button_pressed(secondary)
+                    && input.pointer.button_down(secondary)
+                    && input
+                        .pointer
+                        .press_origin()
+                        .is_some_and(|pos| rect.contains(pos));
+                (pressed_here, input.smooth_scroll_delta().y)
+            });
+            self.input.start_flight = start_flight;
+            self.input.scroll_points = scroll_points;
+        }
+    }
+}
+
+fn pixel_size(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
+    [rect.width(), rect.height()].map(|n| (n * pixels_per_point).round().max(0.0) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_rect_rounds_actual_pixels_at_display_scale() {
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.25, 101.0));
+        assert_eq!(pixel_size(rect, 2.0), [401, 202]);
+        let zero = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.25, 0.0));
+        assert_eq!(pixel_size(zero, 2.0), [401, 0]);
+    }
+
+    #[test]
+    fn dock_layout_paints_one_initial_viewport() {
+        let mut dock = EditorDock::default();
+        let ctx = egui::Context::default();
+        let mut input = ViewportInput::default();
+        let viewport_id = TextureId::User(3);
+        let mut full = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(960.0, 540.0),
+                )),
+                ..Default::default()
+            },
+            |ui| input = dock.show(ui, viewport_id),
+        );
+        full.textures_delta.clear();
+        assert!((200..750).contains(&input.pixels[0]));
+        assert!((100..480).contains(&input.pixels[1]));
+        let texture_meshes = ctx
+            .tessellate(full.shapes, full.pixels_per_point)
+            .iter()
+            .filter(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == viewport_id))
+            .count();
+        assert_eq!(texture_meshes, 1);
+    }
+
+    #[test]
+    fn dock_only_routes_camera_gestures_over_the_viewport() {
+        use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, pos2, vec2};
+
+        let mut dock = EditorDock::default();
+        let ctx = egui::Context::default();
+        let mut step = |events| {
+            let mut captured = ViewportInput::default();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(960.0, 540.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| captured = dock.show(ui, TextureId::User(3)),
+            );
+            output.drop_without_applying_deltas();
+            captured
+        };
+        let outside = pos2(60.0, 150.0);
+        let inside = pos2(480.0, 230.0);
+        let secondary = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let wheel = |unit| Event::MouseWheel {
+            unit,
+            delta: vec2(0.0, 1.0),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        step(Vec::new());
+        step(vec![Event::PointerMoved(outside)]);
+        let other_panel = step(vec![wheel(MouseWheelUnit::Line), secondary(outside, true)]);
+        assert!(!other_panel.start_flight);
+        assert_eq!(other_panel.scroll_points, 0.0);
+        step(vec![secondary(outside, false), Event::PointerMoved(inside)]);
+        let over_viewport = step(vec![wheel(MouseWheelUnit::Point), secondary(inside, true)]);
+        assert!(over_viewport.start_flight);
+        assert!(over_viewport.scroll_points > 0.0);
+        assert!(!step(vec![secondary(inside, false)]).start_flight);
+    }
+}

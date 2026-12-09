@@ -565,7 +565,6 @@ dependencies = [
  "ahash",
  "bytemuck",
  "document-features",
- "egui",
  "epaint",
  "log",
  "profiling",
@@ -573,7 +572,6 @@ dependencies = [
  "type-map",
  "web-time",
  "wgpu",
- "winit",
 ]
 
 [[package]]
@@ -648,6 +646,7 @@ dependencies = [
  "egui_dock",
  "engine_core",
  "engine_render",
+ "glam",
  "pollster",
  "tracing",
  "transform-gizmo-egui",
@@ -668,6 +667,8 @@ name = "engine_render"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
+ "glam",
  "pollster",
  "tracing",
  "wgpu",

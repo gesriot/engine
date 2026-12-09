@@ -1,35 +1,60 @@
-//! Phase 0 window and clear pass. TODO(Phase 1): editor UI.
+//! Native editor window with one docked viewport.
+
+mod camera;
+mod dock;
 
 use std::{process::ExitCode, sync::Arc, time::Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use camera::{CameraInput, EditorCamera};
+use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Time, logging};
-use engine_render::{Color, FrameStatus, GpuContext, InstanceDescriptor, WindowSurface};
+use engine_render::{GpuContext, PreviewScene, ViewportTarget, WindowSurface};
+use glam::{Vec2, Vec3};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowAttributes, WindowId},
+    window::{CursorGrabMode, Window, WindowAttributes, WindowId},
 };
 
-const CLEAR_COLOR: Color = Color {
-    r: 0.045,
-    g: 0.07,
-    b: 0.125,
-    a: 1.0,
-};
+fn choose_window_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat> {
+    let preferred = egui_wgpu::preferred_framebuffer_format(formats)?;
+    Ok(if preferred.is_srgb() {
+        formats
+            .iter()
+            .copied()
+            .find(|format| !format.is_srgb())
+            .unwrap_or(preferred)
+    } else {
+        preferred
+    })
+}
 
 struct EditorWindow {
-    // Drop the surface before its device. Its owned handle keeps the window alive.
+    // Release surface and render resources before dropping their device/window.
     surface: WindowSurface<Arc<Window>>,
+    viewport: ViewportTarget,
+    preview: PreviewScene,
+    egui_renderer: egui_wgpu::Renderer,
     gpu: GpuContext,
     window: Arc<Window>,
+    egui_ctx: egui::Context,
+    egui_winit: egui_winit::State,
+    viewport_texture: egui::TextureId,
+    dock: EditorDock,
+    camera: EditorCamera,
     time: Time,
-    input: InputState<KeyCode>,
+    keys: InputState<KeyCode>,
+    motion: Vec2,
+    focused: bool,
     occluded: bool,
-    first_frame: bool,
+    flying: bool,
+    cursor_grabbed: bool,
+    warned_grab: bool,
+    zoom_scroll_active: bool,
 }
 
 impl EditorWindow {
@@ -39,12 +64,12 @@ impl EditorWindow {
                 .create_window(
                     WindowAttributes::default()
                         .with_title("Engine Editor")
-                        .with_inner_size(LogicalSize::new(960.0, 540.0)),
+                        .with_inner_size(LogicalSize::new(1100.0, 720.0)),
                 )
                 .context("creating the editor window")?,
         );
         let size = window.inner_size();
-        let descriptor = InstanceDescriptor::new_with_display_handle_from_env(Box::new(
+        let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ));
         let (gpu, surface) = pollster::block_on(GpuContext::for_window(
@@ -52,33 +77,254 @@ impl EditorWindow {
             window.clone(),
             size.width,
             size.height,
+            choose_window_format,
         ))
         .context("initializing wgpu for the editor")?;
+
+        tracing::info!(format = ?surface.format(), "Editor framebuffer selected");
+        let egui_ctx = egui::Context::default();
+        let egui_winit = egui_winit::State::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            event_loop,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            Some(gpu.device.limits().max_texture_dimension_2d as usize),
+        );
+        let viewport = ViewportTarget::new(&gpu.device);
+        let preview = PreviewScene::new(&gpu.device);
+        let mut egui_renderer = egui_wgpu::Renderer::new(
+            &gpu.device,
+            surface.format(),
+            egui_wgpu::RendererOptions {
+                dithering: false,
+                ..Default::default()
+            },
+        );
+        let viewport_texture = egui_renderer.register_native_texture(
+            &gpu.device,
+            viewport.color_view(),
+            wgpu::FilterMode::Linear,
+        );
+        let focused = window.has_focus();
         Ok(Self {
             surface,
+            viewport,
+            preview,
+            egui_renderer,
             gpu,
             window,
+            egui_ctx,
+            egui_winit,
+            viewport_texture,
+            dock: EditorDock::default(),
+            camera: EditorCamera::default(),
             time: Time::default(),
-            input: InputState::default(),
+            keys: InputState::default(),
+            motion: Vec2::ZERO,
+            focused,
             occluded: false,
-            first_frame: true,
+            flying: false,
+            cursor_grabbed: false,
+            warned_grab: false,
+            zoom_scroll_active: false,
         })
     }
 
     fn drawable(&self) -> bool {
-        !self.occluded && self.surface.is_drawable()
+        !self.occluded && self.window.is_minimized() != Some(true) && self.surface.is_drawable()
     }
 
-    fn redraw(&mut self) -> Result<()> {
+    fn start_flight(&mut self) {
+        if self.flying || !self.focused {
+            return;
+        }
+        self.flying = true;
+        self.motion = Vec2::ZERO;
+        self.egui_ctx.memory_mut(|memory| {
+            if let Some(id) = memory.focused() {
+                memory.surrender_focus(id);
+            }
+        });
+        let locked = self.window.set_cursor_grab(CursorGrabMode::Locked);
+        self.cursor_grabbed = if let Err(locked_error) = locked {
+            match self.window.set_cursor_grab(CursorGrabMode::Confined) {
+                Ok(()) => true,
+                Err(confined_error) => {
+                    if !self.warned_grab {
+                        tracing::warn!(%locked_error, %confined_error, "Camera flying without cursor grab");
+                        self.warned_grab = true;
+                    }
+                    false
+                }
+            }
+        } else {
+            true
+        };
+        self.window.set_cursor_visible(false);
+    }
+
+    fn stop_flight(&mut self) {
+        if !self.flying {
+            return;
+        }
+        self.flying = false;
+        self.motion = Vec2::ZERO;
+        if self.cursor_grabbed {
+            self.cursor_grabbed = false;
+            if let Err(error) = self.window.set_cursor_grab(CursorGrabMode::None) {
+                tracing::warn!(%error, "Could not release the camera cursor grab");
+            }
+        }
+        self.window.set_cursor_visible(true);
+    }
+
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         if !self.drawable() {
             return Ok(());
         }
+        let Some(frame) = self.surface.acquire(&self.gpu)? else {
+            return Ok(());
+        };
+
         self.time.update(Instant::now());
-        let submitted = self.surface.clear(&self.gpu, CLEAR_COLOR)?;
-        self.input.end_frame();
-        if self.first_frame && submitted == FrameStatus::Presented {
-            self.first_frame = false;
-            tracing::info!("First clear frame presented");
+        let raw = self.egui_winit.take_egui_input(&self.window);
+        let wheel_event = raw
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::MouseWheel { .. }));
+        let mut interaction = ViewportInput::default();
+        let mut first_pass = true;
+        let mut output = self.egui_ctx.run_ui(raw, |ui| {
+            let this_pass = self.dock.show(ui, self.viewport_texture);
+            interaction.pixels = this_pass.pixels;
+            interaction.hovered = this_pass.hovered;
+            if first_pass {
+                interaction.start_flight = this_pass.start_flight;
+                interaction.scroll_points = this_pass.scroll_points;
+                first_pass = false;
+            }
+        });
+        let viewport_visible = !interaction.pixels.contains(&0);
+        if viewport_visible && interaction.start_flight {
+            self.start_flight();
+        }
+        if self.flying {
+            // The integration must not re-show the cursor while it is grabbed.
+            output.platform_output.cursor_icon = egui::CursorIcon::None;
+        }
+        // Keep egui's normalized smoothing within the viewport that received the
+        // wheel event; moving in from a different panel cannot inherit its scroll.
+        if !interaction.hovered || !self.focused || self.flying {
+            self.zoom_scroll_active = false;
+        } else if wheel_event {
+            self.zoom_scroll_active = true;
+        }
+        self.egui_winit.handle_platform_output_with_event_loop(
+            &self.window,
+            event_loop,
+            output.platform_output,
+        );
+
+        if self.viewport.resize(&self.gpu.device, interaction.pixels) {
+            self.egui_renderer.update_egui_texture_from_wgpu_texture(
+                &self.gpu.device,
+                self.viewport.color_view(),
+                wgpu::FilterMode::Linear,
+                self.viewport_texture,
+            );
+        }
+
+        let motion = std::mem::take(&mut self.motion);
+        if viewport_visible {
+            let held = |key| if self.keys.is_down(key) { 1.0 } else { 0.0 };
+            self.camera = camera::advance(
+                self.camera,
+                CameraInput {
+                    flying: self.flying,
+                    movement: Vec3::new(
+                        held(KeyCode::KeyD) - held(KeyCode::KeyA),
+                        held(KeyCode::KeyE) - held(KeyCode::KeyQ),
+                        held(KeyCode::KeyW) - held(KeyCode::KeyS),
+                    ),
+                    mouse_motion: motion,
+                    scroll_points: if self.zoom_scroll_active {
+                        interaction.scroll_points
+                    } else {
+                        0.0
+                    },
+                },
+                self.time.delta(),
+            );
+        } else {
+            self.stop_flight();
+        }
+        self.preview.advance(self.time.delta());
+
+        for (id, deltas) in output.textures_delta.set.drain() {
+            for delta in deltas {
+                self.egui_renderer
+                    .update_texture(&self.gpu.device, &self.gpu.queue, id, &delta);
+            }
+        }
+        let free_after_present = std::mem::take(&mut output.textures_delta.free);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: frame.size(),
+            pixels_per_point: output.pixels_per_point,
+        };
+        let jobs = self
+            .egui_ctx
+            .tessellate(output.shapes, screen.pixels_per_point);
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("3D viewport then editor GUI"),
+            });
+        if viewport_visible {
+            let [width, height] = self.viewport.size();
+            let projection = EditorCamera::projection(width as f32 / height as f32);
+            self.preview.encode(
+                &self.gpu.queue,
+                &mut encoder,
+                &self.viewport,
+                projection * self.camera.view(),
+            );
+        }
+        let callbacks = self.egui_renderer.update_buffers(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &mut encoder,
+            &jobs,
+            &screen,
+        );
+        ensure!(
+            callbacks.is_empty(),
+            "the editor dock must not provide separate GPU command buffers"
+        );
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("editor GUI"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: frame.view(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            self.egui_renderer.render(&mut pass, &jobs, &screen);
+        }
+        self.window.pre_present_notify();
+        self.surface.present(&self.gpu, frame, encoder.finish())?;
+        self.keys.end_frame();
+        for id in &free_after_present {
+            self.egui_renderer.free_texture(id);
         }
         Ok(())
     }
@@ -92,6 +338,9 @@ struct EditorApp {
 
 impl EditorApp {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        if let Some(window) = &mut self.window {
+            window.stop_flight();
+        }
         tracing::error!(error = %format_args!("{error:#}"), "Editor stopped");
         self.error = Some(error);
         event_loop.exit();
@@ -112,7 +361,9 @@ impl ApplicationHandler for EditorApp {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.window = None;
+        if let Some(mut window) = self.window.take() {
+            window.stop_flight();
+        }
     }
 
     fn window_event(
@@ -128,40 +379,73 @@ impl ApplicationHandler for EditorApp {
             return;
         }
 
+        let _ = window.egui_winit.on_window_event(&window.window, &event);
         match event {
-            WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                window.stop_flight();
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
-                window.surface.resize(&window.gpu, size.width, size.height);
-                if window.drawable() {
+                if let Err(error) = window.surface.resize(&window.gpu, size.width, size.height) {
+                    self.fail(event_loop, error);
+                } else if window.drawable() {
                     window.window.request_redraw();
+                } else {
+                    window.stop_flight();
                 }
             }
             WindowEvent::Occluded(occluded) => {
                 window.occluded = occluded;
-                if window.drawable() {
+                if occluded {
+                    window.zoom_scroll_active = false;
+                    window.stop_flight();
+                } else if window.drawable() {
                     window.window.request_redraw();
                 }
             }
-            WindowEvent::Focused(false) => window.input.release_all(),
+            WindowEvent::Focused(focused) => {
+                window.focused = focused;
+                if !focused {
+                    window.keys.release_all();
+                    window.zoom_scroll_active = false;
+                    window.stop_flight();
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     match event.state {
-                        ElementState::Pressed => {
-                            window.input.press(key);
-                            if key == KeyCode::Escape {
-                                event_loop.exit();
-                            }
-                        }
-                        ElementState::Released => window.input.release(key),
+                        ElementState::Pressed => window.keys.press(key),
+                        ElementState::Released => window.keys.release(key),
                     }
                 }
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Right,
+                ..
+            } => {
+                window.stop_flight();
+            }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = window.redraw() {
+                if let Err(error) = window.redraw(event_loop) {
                     self.fail(event_loop, error);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if let Some(window) = &mut self.window
+            && window.flying
+            && let DeviceEvent::MouseMotion { delta } = event
+        {
+            window.motion += Vec2::new(delta.0 as f32, delta.1 as f32);
         }
     }
 
@@ -195,5 +479,26 @@ fn main() -> ExitCode {
             eprintln!("engine_editor: {error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_a_non_srgb_window_target_when_available() -> Result<()> {
+        use wgpu::TextureFormat::*;
+        assert_eq!(
+            choose_window_format(&[Bgra8UnormSrgb, Bgra8Unorm])?,
+            Bgra8Unorm
+        );
+        assert_eq!(
+            choose_window_format(&[Rgba8UnormSrgb, Rgba16Float])?,
+            Rgba16Float
+        );
+        assert_eq!(choose_window_format(&[Rgba8UnormSrgb])?, Rgba8UnormSrgb);
+        assert!(choose_window_format(&[]).is_err());
+        Ok(())
     }
 }
