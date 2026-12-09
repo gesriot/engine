@@ -226,12 +226,20 @@ fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings, stats: RenderSt
                 ui.selectable_value(&mut settings.parallel_culling, false, "Single thread");
                 ui.selectable_value(&mut settings.parallel_culling, true, "Rayon");
             });
+        ui.add(
+            egui::DragValue::new(&mut settings.shadow_distance)
+                .range(0.0..=250.0)
+                .speed(1.0)
+                .prefix("Shadows ")
+                .suffix(" m"),
+        )
+        .on_hover_text("Directional shadow distance. Set to 0 to disable.");
         ui.weak(format!(
-            "Visible: {}  ·  Draws: {}",
-            stats.visible_objects, stats.draw_calls
+            "Visible: {}  ·  Draws: {}  ·  Shadow: {}",
+            stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
         ))
         .on_hover_text(
-            "Scene mesh entities and indexed scene draws; excludes sky and editor grid.",
+            "Scene mesh entities and indexed scene/shadow draws; excludes sky and editor grid.",
         );
     });
 }

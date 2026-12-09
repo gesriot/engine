@@ -14,7 +14,7 @@ The dock opens on an empty scene with a reference grid. Drag the dock dividers t
 
 - Hold the right mouse button over **Viewport** to enter flight mode. Move the mouse to look around, use **W/A/S/D** to move relative to the view and **Q/E** to move down/up. Release the button to leave flight mode.
 - Hover over **Viewport** and scroll with the mouse wheel or trackpad to move along the viewing direction without entering flight mode.
-- The **Viewport** header provides **MSAA** and **EV100** controls.
+- The **Viewport** header provides **MSAA**, **EV100**, culling mode and directional shadow distance, plus draw counters.
 - Close the editor with the window controls. Escape does not exit the editor.
 
 ### Edit and save a scene

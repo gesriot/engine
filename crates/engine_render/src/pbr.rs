@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle};
 use engine_core::Frustum;
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -15,6 +15,8 @@ use crate::{
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
     culling::{CullCandidate, Visibility},
     ibl::{BakedEnvironment, IblBaker},
+    shadow::{self, ShadowMap},
+    shadow_math::fit_directional_shadow,
 };
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -51,6 +53,8 @@ pub struct ViewportSettings {
     pub grid: bool,
     pub ev100: f32,
     pub parallel_culling: bool,
+    /// Camera-space distance in meters covered by directional shadows; 0 disables them.
+    pub shadow_distance: f32,
 }
 
 impl Default for ViewportSettings {
@@ -60,6 +64,7 @@ impl Default for ViewportSettings {
             grid: true,
             ev100: 9.7,
             parallel_culling: true,
+            shadow_distance: 50.0,
         }
     }
 }
@@ -70,6 +75,10 @@ pub struct RenderStats {
     pub visible_objects: usize,
     /// Mesh draw calls in the color passes (not the sky, grid, or tone mapping).
     pub draw_calls: usize,
+    /// Opaque and masked instances independently visible to the directional light.
+    pub shadow_casters: usize,
+    /// Instanced geometry draw calls in the directional depth pass.
+    pub shadow_draw_calls: usize,
 }
 
 pub struct PbrFrame<'a> {
@@ -82,7 +91,7 @@ pub struct PbrFrame<'a> {
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Frame {
+pub(crate) struct Frame {
     view_projection: [[f32; 4]; 4],
     inverse_view_projection: [[f32; 4]; 4],
     eye_exposure: [f32; 4],
@@ -90,11 +99,13 @@ struct Frame {
     sun_illuminance: [f32; 4],
     environment: [f32; 4],
     counts: [u32; 4],
+    shadow_view_projection: [[f32; 4]; 4],
+    shadow_params: [f32; 4],
 }
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct ObjectData {
+pub(crate) struct ObjectData {
     model: [[f32; 4]; 4],
     normal_matrix: [[f32; 4]; 4],
 }
@@ -320,6 +331,22 @@ impl Layouts {
                 ),
                 buffer(1, Stages::VERTEX, storage, size_of::<ObjectData>() as u64),
                 buffer(2, Stages::FRAGMENT, storage, size_of::<PointData>() as u64),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: Stages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: Stages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
             ],
         });
         let material = material_layout(device);
@@ -508,6 +535,7 @@ fn frame_group(
     frame: &wgpu::Buffer,
     objects: &wgpu::Buffer,
     points: &wgpu::Buffer,
+    shadow: &ShadowMap,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene frame bind group"),
@@ -524,6 +552,14 @@ fn frame_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: points.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&shadow.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(&shadow.comparison),
             },
         ],
     })
@@ -574,11 +610,15 @@ pub struct PbrRenderer {
     object_buffer: StorageBuffer,
     point_buffer: StorageBuffer,
     frame_group: wgpu::BindGroup,
+    shadow: ShadowMap,
     grid: wgpu::Buffer,
     grid_vertices: u32,
     cache: GpuAssetCache,
     candidates: Vec<CullCandidate>,
     visibility: Visibility,
+    shadow_visibility: Visibility,
+    shadow_opaque: Vec<DrawItem>,
+    shadow_masked: Vec<DrawItem>,
     staged_objects: Vec<ObjectData>,
     objects: Vec<ObjectData>,
     points: Vec<PointData>,
@@ -635,12 +675,14 @@ impl PbrRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let shadow = ShadowMap::new(device, &layouts.material, &frame_buffer, &object_buffer.gpu);
         let frame_group = frame_group(
             device,
             &layouts.frame,
             &frame_buffer,
             &object_buffer.gpu,
             &point_buffer.gpu,
+            &shadow,
         );
         let vertices = grid_vertices();
         let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -664,11 +706,15 @@ impl PbrRenderer {
             object_buffer,
             point_buffer,
             frame_group,
+            shadow,
             grid,
             grid_vertices: vertices.len() as u32,
             cache: GpuAssetCache::new(device),
             candidates: Vec::new(),
             visibility: Visibility::default(),
+            shadow_visibility: Visibility::default(),
+            shadow_opaque: Vec::new(),
+            shadow_masked: Vec::new(),
             staged_objects: Vec::new(),
             objects: Vec::new(),
             points: Vec::new(),
@@ -731,7 +777,8 @@ impl PbrRenderer {
 
         let (environment_handle, intensity, map) =
             self.select_environment(frame.scene, frame.assets);
-        let uniforms = self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
+        let mut uniforms =
+            self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
         self.collect_candidates(frame.scene, frame.assets);
         let frustum = Frustum::from_view_projection(frame.camera.view_projection);
         self.visibility.cull(
@@ -796,6 +843,12 @@ impl PbrRenderer {
                 ),
         );
 
+        // Append light-visible instances after the camera-visible ranges, then
+        // upload exactly once. Queue writes cannot replace the object buffer
+        // contents between two passes in the same submit.
+        let visible_objects = self.objects.len();
+        let shadow_casters = self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
+
         let objects_grew = self
             .object_buffer
             .ensure_capacity(device, self.objects.len());
@@ -807,7 +860,12 @@ impl PbrRenderer {
                 &self.frame_buffer,
                 &self.object_buffer.gpu,
                 &self.point_buffer.gpu,
+                &self.shadow,
             );
+        }
+        if matches!(objects_grew, Ok(true)) {
+            self.shadow
+                .rebind(device, &self.frame_buffer, &self.object_buffer.gpu);
         }
         objects_grew?;
         points_grew?;
@@ -843,6 +901,18 @@ impl PbrRenderer {
                 bytemuck::cast_slice(&self.points),
             );
         }
+
+        let shadow_draw_calls = if shadow_casters == 0 {
+            0
+        } else {
+            self.shadow.encode(
+                encoder,
+                &self.shadow_opaque,
+                &self.shadow_masked,
+                visible_objects as u32,
+                &self.cache,
+            )
+        };
 
         let hdr = self
             .hdr
@@ -916,10 +986,111 @@ impl PbrRenderer {
         };
         self.encode_tonemap(encoder, &hdr.tonemap_group, frame.target);
         self.stats = RenderStats {
-            visible_objects: self.objects.len(),
+            visible_objects,
             draw_calls,
+            shadow_casters,
+            shadow_draw_calls,
         };
         Ok(())
+    }
+
+    fn prepare_shadows(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &PbrFrame<'_>,
+        uniforms: &mut Frame,
+    ) -> Result<usize, RenderError> {
+        self.shadow_opaque.clear();
+        self.shadow_masked.clear();
+        let distance = frame.settings.shadow_distance;
+        let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
+        let illuminance = Vec4::from_array(uniforms.sun_illuminance).truncate();
+        if !distance.is_finite() || distance <= 0.0 || illuminance.max_element() <= 0.0 {
+            return Ok(0);
+        }
+        let bounds = shadow::candidate_bounds(&self.candidates);
+        let Some(fit) = fit_directional_shadow(
+            frame.camera,
+            sun_direction,
+            distance,
+            bounds,
+            shadow::RESOLUTION,
+        ) else {
+            return Ok(0);
+        };
+
+        // The independent light cull must start from the full candidate set,
+        // never the camera-visible subsets already packed for color.
+        self.shadow_visibility.cull(
+            &self.candidates,
+            Some(&fit.frustum),
+            frame.settings.parallel_culling,
+        );
+        self.staged_objects.clear();
+        let mut upload = UploadContext {
+            device,
+            queue,
+            encoder,
+            material_layout: &self.layouts.material,
+        };
+        for visible in &self.shadow_visibility.items {
+            let candidate = self.candidates[visible.candidate];
+            // Blend never enters the depth-only pass, even if light-visible.
+            if frame
+                .assets
+                .material(candidate.key.material)
+                .is_some_and(|material| material.alpha_mode == AlphaMode::Blend)
+            {
+                continue;
+            }
+            let Some(data) = ObjectData::from_model(candidate.model) else {
+                continue;
+            };
+            let (mesh, material_handle) = self.cache.prepare(
+                &mut upload,
+                frame.assets,
+                candidate.key.mesh,
+                candidate.key.material,
+            )?;
+            let material = self
+                .cache
+                .material(material_handle)
+                .expect("prepared shadow caster material is in the GPU cache");
+            let items = match material.alpha_mode {
+                AlphaMode::Opaque => &mut self.shadow_opaque,
+                AlphaMode::Mask { .. } => &mut self.shadow_masked,
+                AlphaMode::Blend => continue,
+            };
+            items.push(DrawItem {
+                key: DrawKey {
+                    mesh,
+                    material: material_handle,
+                },
+                index: self.staged_objects.len(),
+            });
+            self.staged_objects.push(data);
+        }
+        batch::sort(&mut self.shadow_opaque);
+        batch::sort(&mut self.shadow_masked);
+        self.objects.extend(
+            self.shadow_opaque
+                .iter()
+                .chain(&self.shadow_masked)
+                .map(|item| self.staged_objects[item.index]),
+        );
+        let count = self.shadow_opaque.len() + self.shadow_masked.len();
+        if count > 0 {
+            uniforms.shadow_view_projection = fit.view_projection.to_cols_array_2d();
+            uniforms.shadow_params = [
+                1.0,
+                1.5 * fit.texel_world_size,
+                1.0 / shadow::RESOLUTION as f32,
+                distance,
+            ];
+        }
+        Ok(count)
     }
 
     fn draw_meshes(
@@ -1044,6 +1215,8 @@ impl PbrRenderer {
             sun_illuminance: illuminance.extend(0.0).to_array(),
             environment: [intensity, IblBaker::SPECULAR_MAX_LOD, 0.0, 0.0],
             counts: [count, 0, 0, 0],
+            shadow_view_projection: Mat4::IDENTITY.to_cols_array_2d(),
+            shadow_params: [0.0; 4],
         })
     }
 
@@ -1133,7 +1306,7 @@ pub(crate) mod tests {
                 ])?
             };
         }
-        for source in [PBR_SHADER, SKY_SHADER] {
+        for source in [PBR_SHADER, SKY_SHADER, shadow::SHADER] {
             verify_struct!(
                 source,
                 Frame,
@@ -1143,19 +1316,23 @@ pub(crate) mod tests {
                 sun_direction,
                 sun_illuminance,
                 environment,
-                counts
+                counts,
+                shadow_view_projection,
+                shadow_params
             );
         }
-        verify_struct!(PBR_SHADER, ObjectData, model, normal_matrix);
         verify_struct!(PBR_SHADER, PointData, position_range, intensity);
-        verify_struct!(
-            PBR_SHADER,
-            MaterialUniform,
-            base_color,
-            emissive_metallic,
-            roughness_unlit,
-            normal_occlusion_alpha
-        );
+        for source in [PBR_SHADER, shadow::SHADER] {
+            verify_struct!(source, ObjectData, model, normal_matrix);
+            verify_struct!(
+                source,
+                MaterialUniform,
+                base_color,
+                emissive_metallic,
+                roughness_unlit,
+                normal_occlusion_alpha
+            );
+        }
         Ok(())
     }
 

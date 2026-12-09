@@ -23,6 +23,10 @@ mod ibl_tests;
 mod pbr;
 #[cfg(test)]
 mod render_tests;
+mod shadow;
+mod shadow_math;
+#[cfg(test)]
+mod shadow_tests;
 mod texture;
 mod viewport;
 

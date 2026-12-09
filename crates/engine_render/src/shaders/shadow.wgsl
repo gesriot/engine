@@ -1,0 +1,56 @@
+struct Frame {
+    view_projection: mat4x4<f32>,
+    inverse_view_projection: mat4x4<f32>,
+    eye_exposure: vec4<f32>,
+    sun_direction: vec4<f32>,
+    sun_illuminance: vec4<f32>,
+    environment: vec4<f32>,
+    counts: vec4<u32>,
+    shadow_view_projection: mat4x4<f32>,
+    shadow_params: vec4<f32>,
+}
+
+struct ObjectData {
+    model: mat4x4<f32>,
+    normal_matrix: mat4x4<f32>,
+}
+
+struct MaterialUniform {
+    base_color: vec4<f32>,
+    emissive_metallic: vec4<f32>,
+    roughness_unlit: vec4<f32>,
+    normal_occlusion_alpha: vec4<f32>,
+}
+
+// The caster pass never binds the shadow texture while writing its depth.
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> objects: array<ObjectData>;
+@group(1) @binding(0) var<uniform> material: MaterialUniform;
+@group(1) @binding(1) var base_color_texture: texture_2d<f32>;
+@group(1) @binding(2) var base_color_sampler: sampler;
+
+struct CasterVertex {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(
+    @location(0) position: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @builtin(instance_index) object_index: u32,
+) -> CasterVertex {
+    let world = objects[object_index].model * vec4<f32>(position, 1.0);
+    return CasterVertex(frame.shadow_view_projection * world, uv);
+}
+
+// Opaque draws have no fragment stage. Mask uses the same product and cutoff
+// as the lit pass; sRGB sampling never transforms alpha.
+@fragment
+fn fs_mask(fragment: CasterVertex) {
+    let texture_alpha = textureSample(base_color_texture, base_color_sampler, fragment.uv).a;
+    let alpha = clamp(material.base_color.a * texture_alpha, 0.0, 1.0);
+    if alpha < material.normal_occlusion_alpha.z {
+        discard;
+    }
+}

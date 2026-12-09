@@ -6,6 +6,8 @@ struct Frame {
     sun_illuminance: vec4<f32>,
     environment: vec4<f32>,
     counts: vec4<u32>,
+    shadow_view_projection: mat4x4<f32>,
+    shadow_params: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
