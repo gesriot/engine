@@ -1,0 +1,5 @@
+[package]
+name = "engine_scripting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

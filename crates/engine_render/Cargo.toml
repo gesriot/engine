@@ -1,0 +1,13 @@
+[package]
+name = "engine_render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
