@@ -1,0 +1,158 @@
+use std::collections::HashSet;
+
+use egui::{Button, Sense, Ui};
+use engine_scene::{Tag, Uuid};
+
+use crate::state::{EditorState, Primitive};
+
+#[derive(Default)]
+pub(crate) struct Hierarchy {
+    collapsed: HashSet<Uuid>,
+}
+
+#[derive(Clone, Copy)]
+struct DraggedEntity(Uuid);
+
+enum Action {
+    Select(Uuid),
+    Create(Option<Uuid>, Option<Primitive>),
+    Delete(Uuid),
+    Move(Uuid, Option<Uuid>),
+}
+
+impl Hierarchy {
+    pub(crate) fn show(&mut self, ui: &mut Ui, state: &mut EditorState) {
+        if state.scene().roots().is_empty() {
+            ui.weak("Right-click to create an entity.");
+        }
+        let mut actions = Vec::new();
+        let mut nodes: Vec<_> = state
+            .scene()
+            .roots()
+            .iter()
+            .rev()
+            .map(|&entity| (entity, 0_u32))
+            .collect();
+        while let Some((entity, depth)) = nodes.pop() {
+            let Some(uuid) = state.scene().uuid(entity) else {
+                continue;
+            };
+            let children = state.scene().children(entity);
+            let tag = state.scene().component::<Tag>(entity);
+            let name = tag.as_ref().map_or("Entity", |tag| tag.0.as_str());
+            ui.push_id(uuid, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0 * depth.min(40) as f32);
+                    if children.is_some() {
+                        let icon = if self.collapsed.contains(&uuid) {
+                            "▸"
+                        } else {
+                            "▾"
+                        };
+                        if ui.small_button(icon).clicked() && !self.collapsed.remove(&uuid) {
+                            self.collapsed.insert(uuid);
+                        }
+                    } else {
+                        ui.add_space(18.0);
+                    }
+                    let response = ui.add(
+                        Button::selectable(state.selected == Some(uuid), name)
+                            .sense(Sense::click_and_drag())
+                            .min_size(egui::vec2(
+                                ui.available_width(),
+                                ui.spacing().interact_size.y,
+                            )),
+                    );
+                    response.dnd_set_drag_payload(DraggedEntity(uuid));
+                    if response.clicked() {
+                        actions.push(Action::Select(uuid));
+                    }
+                    if let Some(child) = response.dnd_release_payload::<DraggedEntity>() {
+                        actions.push(Action::Move(child.0, Some(uuid)));
+                        self.collapsed.remove(&uuid);
+                    }
+                    if response.dnd_hover_payload::<DraggedEntity>().is_some() {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            3.0,
+                            ui.visuals().selection.stroke,
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    response.context_menu(|ui| {
+                        create_menu(ui, &mut actions);
+                        ui.separator();
+                        if ui.button("Create Child").clicked() {
+                            actions.push(Action::Create(Some(uuid), None));
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                state.scene().parent(entity).is_some(),
+                                Button::new("Unparent"),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::Move(uuid, None));
+                            ui.close();
+                        }
+                        if ui.button("Delete").clicked() {
+                            actions.push(Action::Delete(uuid));
+                            ui.close();
+                        }
+                    });
+                });
+            });
+            if !self.collapsed.contains(&uuid)
+                && let Some(children) = children
+            {
+                nodes.extend(children.0.iter().rev().map(|&child| (child, depth + 1)));
+            }
+        }
+
+        let empty = ui.allocate_response(
+            egui::vec2(ui.available_width(), ui.available_height().max(26.0)),
+            Sense::click(),
+        );
+        empty.context_menu(|ui| create_menu(ui, &mut actions));
+        if let Some(child) = empty.dnd_release_payload::<DraggedEntity>() {
+            actions.push(Action::Move(child.0, None));
+        }
+
+        for action in actions {
+            let result = match action {
+                Action::Select(uuid) => state.select(uuid),
+                Action::Create(parent, primitive) => {
+                    if let Some(parent) = parent {
+                        self.collapsed.remove(&parent);
+                    }
+                    state.create_entity(parent, primitive)
+                }
+                Action::Delete(uuid) => state.delete_entity(uuid),
+                Action::Move(uuid, parent) => {
+                    if let Err(error) = state.reparent(uuid, parent) {
+                        tracing::warn!(%error, "Hierarchy move rejected");
+                    }
+                    continue;
+                }
+            };
+            if let Err(error) = result {
+                tracing::error!(%error, "Hierarchy edit failed");
+            }
+        }
+    }
+}
+
+fn create_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+    for (label, primitive) in [
+        ("Create Empty", None),
+        ("Create Cube", Some(Primitive::Cube)),
+        ("Create Sphere", Some(Primitive::Sphere)),
+        ("Create Plane", Some(Primitive::Plane)),
+    ] {
+        if ui.button(label).clicked() {
+            actions.push(Action::Create(None, primitive));
+            ui.close();
+        }
+    }
+}

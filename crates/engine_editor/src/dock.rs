@@ -1,6 +1,8 @@
 use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 
+use crate::{hierarchy::Hierarchy, inspector, state::EditorState};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Viewport,
@@ -24,6 +26,7 @@ impl Tab {
 
 pub struct EditorDock {
     state: DockState<Tab>,
+    hierarchy: Hierarchy,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -41,16 +44,29 @@ impl Default for EditorDock {
         let [top, _] = tree.split_below(NodeIndex::root(), 0.74, vec![Tab::Console, Tab::Assets]);
         let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
         tree.split_right(center, 0.75, vec![Tab::Inspector]);
-        Self { state }
+        Self {
+            state,
+            hierarchy: Hierarchy::default(),
+        }
     }
 }
 
 impl EditorDock {
-    pub fn show(&mut self, ui: &mut Ui, viewport_texture: TextureId) -> ViewportInput {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        viewport_texture: TextureId,
+        editor: &mut EditorState,
+        flying: bool,
+    ) -> ViewportInput {
+        editor.reconcile_selection();
+        if let Some(redo) = history_shortcut(ui.ctx(), flying) {
+            let _ = editor.undo_or_redo(redo);
+        }
         // egui 0.36 uses Panel::top in place of TopBottomPanel::top.
         egui::Panel::top(Id::new("toolbar")).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.strong("Toolbar");
+                ui.strong(editor.mode.label());
                 for action in ["Play", "Pause", "Stop"] {
                     ui.add_enabled(false, egui::Button::new(action));
                 }
@@ -60,6 +76,9 @@ impl EditorDock {
         let mut viewer = Viewer {
             viewport_texture,
             input: ViewportInput::default(),
+            editor,
+            hierarchy: &mut self.hierarchy,
+            inspector_visible: false,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -69,16 +88,24 @@ impl EditorDock {
                     .show_leaf_close_all_buttons(false)
                     .show_inside(ui, &mut viewer);
             });
+        if !viewer.inspector_visible
+            && let Err(error) = viewer.editor.finish_edit()
+        {
+            tracing::error!(%error, "Could not finish inspector edit");
+        }
         viewer.input
     }
 }
 
-struct Viewer {
+struct Viewer<'a> {
+    editor: &'a mut EditorState,
+    hierarchy: &'a mut Hierarchy,
+    inspector_visible: bool,
     viewport_texture: TextureId,
     input: ViewportInput,
 }
 
-impl TabViewer for Viewer {
+impl TabViewer for Viewer<'_> {
     type Tab = Tab;
 
     fn id(&mut self, tab: &mut Tab) -> Id {
@@ -98,14 +125,19 @@ impl TabViewer for Viewer {
     }
 
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
-        [*tab != Tab::Viewport; 2]
+        [!matches!(tab, Tab::Viewport | Tab::Console); 2]
     }
 
     fn ui(&mut self, ui: &mut Ui, tab: &mut Tab) {
-        if *tab != Tab::Viewport {
-            ui.label(tab.title());
-            ui.weak("TODO(Phase 3)");
-            return;
+        match tab {
+            Tab::Viewport => {}
+            Tab::Hierarchy => return self.hierarchy.show(ui, self.editor),
+            Tab::Inspector => {
+                self.inspector_visible = true;
+                return inspector::show(ui, self.editor);
+            }
+            Tab::Console => return self.editor.console.show(ui, &self.editor.logs),
+            Tab::Assets => return self.editor.asset_browser.show(ui),
         }
 
         let (rect, response) =
@@ -139,6 +171,24 @@ impl TabViewer for Viewer {
     }
 }
 
+fn history_shortcut(ctx: &egui::Context, flying: bool) -> Option<bool> {
+    if flying || ctx.text_edit_focused() {
+        return None;
+    }
+    use egui::{Key, Modifiers};
+    ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || input.consume_key(Modifiers::COMMAND, Key::Y)
+        {
+            Some(true)
+        } else if input.consume_key(Modifiers::COMMAND, Key::Z) {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+
 fn pixel_size(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
     [rect.width(), rect.height()].map(|n| (n * pixels_per_point).round().max(0.0) as u32)
 }
@@ -156,8 +206,58 @@ mod tests {
     }
 
     #[test]
-    fn dock_layout_paints_one_initial_viewport() {
+    fn undo_keys_route_to_history_except_when_flying_or_editing_text() {
+        use egui::{Event, Key, Modifiers};
+        let check = |key, modifiers, flying, focused| {
+            let ctx = egui::Context::default();
+            let mut draft = String::new();
+            let mut shortcut = None;
+            ctx.run_ui(
+                egui::RawInput {
+                    events: vec![Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    if focused {
+                        ui.text_edit_singleline(&mut draft).request_focus();
+                    }
+                    shortcut = history_shortcut(ui.ctx(), flying);
+                },
+            )
+            .drop_without_applying_deltas();
+            shortcut
+        };
+        assert_eq!(
+            check(Key::Z, Modifiers::CTRL | Modifiers::COMMAND, false, false),
+            Some(false)
+        );
+        assert_eq!(
+            check(
+                Key::Z,
+                Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::SHIFT,
+                false,
+                false
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            check(Key::Y, Modifiers::CTRL | Modifiers::COMMAND, false, false),
+            Some(true)
+        );
+        assert_eq!(check(Key::Z, Modifiers::COMMAND, true, false), None);
+        assert_eq!(check(Key::Z, Modifiers::COMMAND, false, true), None);
+    }
+
+    #[test]
+    fn dock_layout_paints_one_initial_viewport() -> anyhow::Result<()> {
         let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
         let ctx = egui::Context::default();
         let mut input = ViewportInput::default();
         let viewport_id = TextureId::User(3);
@@ -169,7 +269,7 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| input = dock.show(ui, viewport_id),
+            |ui| input = dock.show(ui, viewport_id, &mut state, false),
         );
         full.textures_delta.clear();
         assert!((200..750).contains(&input.pixels[0]));
@@ -180,13 +280,15 @@ mod tests {
             .filter(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == viewport_id))
             .count();
         assert_eq!(texture_meshes, 1);
+        Ok(())
     }
 
     #[test]
-    fn dock_only_routes_camera_gestures_over_the_viewport() {
+    fn dock_only_routes_camera_gestures_over_the_viewport() -> anyhow::Result<()> {
         use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, pos2, vec2};
 
         let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
         let ctx = egui::Context::default();
         let mut step = |events| {
             let mut captured = ViewportInput::default();
@@ -196,7 +298,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| captured = dock.show(ui, TextureId::User(3)),
+                |ui| captured = dock.show(ui, TextureId::User(3), &mut state, false),
             );
             output.drop_without_applying_deltas();
             captured
@@ -225,5 +327,6 @@ mod tests {
         assert!(over_viewport.start_flight);
         assert!(over_viewport.scroll_points > 0.0);
         assert!(!step(vec![secondary(inside, false)]).start_flight);
+        Ok(())
     }
 }

@@ -1,7 +1,13 @@
 //! Native editor window with one docked viewport.
 
+mod asset_browser;
 mod camera;
+mod console;
 mod dock;
+mod hierarchy;
+mod inspector;
+mod state;
+mod undo;
 
 use std::{process::ExitCode, sync::Arc, time::Instant};
 
@@ -11,6 +17,7 @@ use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Time, logging};
 use engine_render::{GpuContext, PreviewScene, ViewportTarget, WindowSurface};
 use glam::{Vec2, Vec3};
+use state::EditorState;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -170,7 +177,7 @@ impl EditorWindow {
         self.window.set_cursor_visible(true);
     }
 
-    fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+    fn redraw(&mut self, event_loop: &ActiveEventLoop, state: &mut EditorState) -> Result<()> {
         if !self.drawable() {
             return Ok(());
         }
@@ -187,7 +194,9 @@ impl EditorWindow {
         let mut interaction = ViewportInput::default();
         let mut first_pass = true;
         let mut output = self.egui_ctx.run_ui(raw, |ui| {
-            let this_pass = self.dock.show(ui, self.viewport_texture);
+            let this_pass = self
+                .dock
+                .show(ui, self.viewport_texture, state, self.flying);
             interaction.pixels = this_pass.pixels;
             interaction.hovered = this_pass.hovered;
             if first_pass {
@@ -196,6 +205,7 @@ impl EditorWindow {
                 first_pass = false;
             }
         });
+        state.scene_mut().propagate_transforms();
         let viewport_visible = !interaction.pixels.contains(&0);
         if viewport_visible && interaction.start_flight {
             self.start_flight();
@@ -321,8 +331,8 @@ impl EditorWindow {
     }
 }
 
-#[derive(Default)]
 struct EditorApp {
+    state: EditorState,
     window: Option<EditorWindow>,
     error: Option<anyhow::Error>,
 }
@@ -418,7 +428,7 @@ impl ApplicationHandler for EditorApp {
                 window.stop_flight();
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = window.redraw(event_loop) {
+                if let Err(error) = window.redraw(event_loop, &mut self.state) {
                     self.fail(event_loop, error);
                 }
             }
@@ -450,9 +460,13 @@ impl ApplicationHandler for EditorApp {
 }
 
 fn run() -> Result<()> {
-    let _log_buffer = logging::install(512).context("installing tracing")?;
+    let log_buffer = logging::install(512).context("installing tracing")?;
     let event_loop = EventLoop::new().context("creating the window event loop")?;
-    let mut app = EditorApp::default();
+    let mut app = EditorApp {
+        state: EditorState::new(log_buffer)?,
+        window: None,
+        error: None,
+    };
     event_loop
         .run_app(&mut app)
         .context("running the window loop")?;

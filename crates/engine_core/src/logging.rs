@@ -1,4 +1,4 @@
-//! Tracing to stdout and a bounded in-memory history for the future editor console.
+//! Tracing to stdout and a bounded, versioned in-memory history for the editor console.
 
 use std::{
     collections::VecDeque,
@@ -17,39 +17,62 @@ pub struct LogEntry {
     pub message: String,
 }
 
+#[derive(Debug, Default)]
+struct History {
+    entries: VecDeque<LogEntry>,
+    version: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct LogBuffer {
-    entries: Arc<Mutex<VecDeque<LogEntry>>>,
+    history: Arc<Mutex<History>>,
     capacity: usize,
 }
 
 impl LogBuffer {
     pub fn new(capacity: usize) -> Self {
         Self {
-            entries: Arc::new(Mutex::new(VecDeque::new())),
+            history: Arc::new(Mutex::new(History::default())),
             capacity,
         }
     }
 
     /// Oldest to newest. Formatting and UI drawing need not hold the buffer lock.
     pub fn snapshot(&self) -> Vec<LogEntry> {
-        self.entries
+        self.history
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .entries
             .iter()
             .cloned()
             .collect()
+    }
+
+    /// Returns a snapshot and its version when the caller's snapshot is stale.
+    /// Both come from the same lock acquisition, so concurrent events cannot
+    /// cause a snapshot to be recorded under the wrong version.
+    pub fn snapshot_if_changed(&self, version: Option<u64>) -> Option<(u64, Vec<LogEntry>)> {
+        let history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+        (version != Some(history.version))
+            .then(|| (history.version, history.entries.iter().cloned().collect()))
+    }
+
+    pub fn clear(&self) {
+        let mut history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+        history.entries.clear();
+        history.version = history.version.wrapping_add(1);
     }
 
     fn push(&self, entry: LogEntry) {
         if self.capacity == 0 {
             return;
         }
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if entries.len() == self.capacity {
-            entries.pop_front();
+        let mut history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+        if history.entries.len() == self.capacity {
+            history.entries.pop_front();
         }
-        entries.push_back(entry);
+        history.entries.push_back(entry);
+        history.version = history.version.wrapping_add(1);
     }
 }
 
@@ -140,5 +163,47 @@ mod tests {
         assert_eq!(entries[0].level, Level::WARN);
         assert_eq!(entries[0].message, "retry count=3");
         assert_eq!(entries[1].message, "done");
+    }
+
+    #[test]
+    fn snapshots_are_versioned_across_writes_eviction_and_clear() {
+        let buffer = LogBuffer::new(1);
+        let (initial, entries) = buffer
+            .snapshot_if_changed(None)
+            .expect("a reader without a version always gets an initial snapshot");
+        assert!(entries.is_empty());
+        assert!(buffer.snapshot_if_changed(Some(initial)).is_none());
+
+        let writer = buffer.clone();
+        writer.push(LogEntry {
+            level: Level::INFO,
+            target: "test",
+            message: "first".into(),
+        });
+        let (written, entries) = buffer
+            .snapshot_if_changed(Some(initial))
+            .expect("writing an entry advances the shared buffer version");
+        assert_eq!(written, initial + 1);
+        assert_eq!(entries[0].message, "first");
+
+        writer.push(LogEntry {
+            level: Level::WARN,
+            target: "test",
+            message: "second".into(),
+        });
+        let (evicted, entries) = buffer
+            .snapshot_if_changed(Some(written))
+            .expect("replacement at capacity advances the version");
+        assert_eq!(evicted, written + 1);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].message, "second");
+
+        writer.clear();
+        let (cleared, entries) = buffer
+            .snapshot_if_changed(Some(evicted))
+            .expect("clearing invalidates previously cached entries");
+        assert_eq!(cleared, evicted + 1);
+        assert!(entries.is_empty());
+        assert!(buffer.snapshot_if_changed(Some(cleared)).is_none());
     }
 }

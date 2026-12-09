@@ -1,0 +1,537 @@
+use anyhow::{Context, Result};
+use egui::{ComboBox, DragValue, Response, Ui};
+use engine_scene::{
+    CameraComponent, LightComponent, LightKind, MeshComponent, Tag, Transform, Uuid,
+};
+use glam::{EulerRot, Quat, Vec3};
+
+use crate::state::EditorState;
+
+#[derive(Clone, Copy)]
+struct InspectorEntry {
+    name: &'static str,
+    draw: fn(&mut Ui, &mut EditorState, Uuid) -> Result<Edit>,
+}
+
+pub(crate) struct InspectorRegistry {
+    entries: [InspectorEntry; 5],
+}
+
+impl Default for InspectorRegistry {
+    fn default() -> Self {
+        Self {
+            entries: [
+                InspectorEntry {
+                    name: "Tag",
+                    draw: draw_tag,
+                },
+                InspectorEntry {
+                    name: "Transform",
+                    draw: draw_transform,
+                },
+                InspectorEntry {
+                    name: "CameraComponent",
+                    draw: draw_camera,
+                },
+                InspectorEntry {
+                    name: "MeshComponent",
+                    draw: draw_mesh,
+                },
+                InspectorEntry {
+                    name: "LightComponent",
+                    draw: draw_light,
+                },
+            ],
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct InspectorSession {
+    euler: EulerCache,
+    mesh: Option<MeshFields>,
+}
+
+#[derive(Default)]
+struct EulerCache {
+    shown: Option<(Uuid, Quat, Vec3)>,
+}
+
+impl EulerCache {
+    fn angles(&mut self, uuid: Uuid, rotation: Quat) -> Vec3 {
+        if let Some((stored_uuid, stored_rotation, angles)) = self.shown
+            && uuid == stored_uuid
+            && rotation == stored_rotation
+        {
+            return angles;
+        }
+        let (yaw, pitch, roll) = rotation.to_euler(EulerRot::YXZ);
+        let angles = Vec3::new(pitch.to_degrees(), yaw.to_degrees(), roll.to_degrees());
+        self.shown = Some((uuid, rotation, angles));
+        angles
+    }
+
+    fn set_angles(&mut self, uuid: Uuid, angles: Vec3) -> Quat {
+        let rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            angles.y.to_radians(),
+            angles.x.to_radians(),
+            angles.z.to_radians(),
+        );
+        self.shown = Some((uuid, rotation, angles));
+        rotation
+    }
+}
+
+struct MeshFields {
+    uuid: Uuid,
+    shown: MeshComponent,
+    mesh: String,
+    material: String,
+}
+
+#[derive(Default)]
+struct Edit {
+    active: bool,
+    started: bool,
+    finished: bool,
+    update: Option<Update>,
+}
+
+impl Edit {
+    fn drag(&mut self, response: &Response) -> bool {
+        self.active |= response.dragged();
+        self.started |= response.drag_started();
+        self.finished |= response.drag_stopped();
+        // DragValue becomes a TextEdit when its value is typed.
+        if egui::TextEdit::load_state(&response.ctx, response.id).is_some() {
+            self.text(response);
+        }
+        response.changed()
+    }
+
+    fn text(&mut self, response: &Response) -> bool {
+        self.active |= response.has_focus();
+        self.started |= response.gained_focus();
+        self.finished |= response.lost_focus();
+        response.changed()
+    }
+}
+
+enum Update {
+    Tag(Tag),
+    Transform(Transform),
+    Camera(CameraComponent),
+    Light(LightComponent),
+    Mesh(ron::Value),
+}
+
+pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
+    let Some(uuid) = state.selected else {
+        ui.weak("Select an entity in Hierarchy.");
+        return;
+    };
+    if let Err(error) = show_entity(ui, state, uuid) {
+        tracing::error!(%error, "Inspector edit failed");
+    }
+}
+
+fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
+    let entity = state.resolve(uuid)?;
+    ui.push_id(uuid, |ui| -> Result<()> {
+        ui.weak(uuid.to_string());
+        let names = state
+            .components
+            .entries()
+            .iter()
+            .map(|entry| entry.type_name())
+            .collect::<Vec<_>>();
+        let mut add = None;
+        ui.menu_button("Add Component", |ui| {
+            for &name in &names {
+                if state
+                    .components
+                    .get(name)
+                    .is_some_and(|entry| entry.has_component(state.scene(), entity))
+                {
+                    continue;
+                }
+                if ui.button(name).clicked() {
+                    add = Some(name);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(name) = add {
+            state.add_component(uuid, name)?;
+        }
+
+        let mut visited_edit = false;
+        for entry in state.inspector.entries {
+            let has = state
+                .components
+                .get(entry.name)
+                .is_some_and(|component| component.has_component(state.scene(), entity));
+            if !has {
+                continue;
+            }
+            let mut remove = false;
+            let mut result = Ok(Edit::default());
+            ui.push_id(entry.name, |ui| {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.strong(entry.name);
+                    remove = ui
+                        .add_enabled(entry.name != "Transform", egui::Button::new("Remove"))
+                        .clicked();
+                });
+                if !remove {
+                    result = (entry.draw)(ui, state, uuid);
+                }
+            });
+            if remove {
+                state.remove_component(uuid, entry.name)?;
+                continue;
+            }
+            let edit = result?;
+            if edit.active || edit.started || edit.update.is_some() {
+                state.begin_edit(uuid, entry.name)?;
+            }
+            if let Some(update) = edit.update {
+                match update {
+                    Update::Tag(value) => state.scene_mut().set_tag(entity, value)?,
+                    Update::Transform(value) => {
+                        state.scene_mut().set_transform(entity, value)?;
+                        // TODO(Phase 8): signal PhysicsTeleport for dynamic bodies.
+                    }
+                    Update::Camera(value) => state.scene_mut().set_camera(entity, value)?,
+                    Update::Light(value) => state.scene_mut().set_light(entity, value)?,
+                    Update::Mesh(value) => state.deserialize(uuid, entry.name, &value)?,
+                }
+            }
+            if state.editing() == Some((uuid, entry.name)) {
+                visited_edit = true;
+                if edit.finished || !edit.active {
+                    state.finish_edit()?;
+                }
+            }
+        }
+        if !visited_edit {
+            state.finish_edit()?;
+        }
+        Ok(())
+    })
+    .inner
+}
+
+fn draw_tag(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let entity = state.resolve(uuid)?;
+    let mut tag = state
+        .scene()
+        .component::<Tag>(entity)
+        .context("registered Tag is present")?
+        .0
+        .clone();
+    let mut edit = Edit::default();
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        let response = ui.text_edit_singleline(&mut tag);
+        if edit.text(&response) {
+            edit.update = Some(Update::Tag(Tag(tag)));
+        }
+    });
+    Ok(edit)
+}
+
+fn drag_vec3(ui: &mut Ui, label: &str, value: &mut Vec3, speed: f32, edit: &mut Edit) -> bool {
+    let mut changed = false;
+    ui.label(label);
+    ui.horizontal(|ui| {
+        for (axis, component) in [
+            ("X ", &mut value.x),
+            ("Y ", &mut value.y),
+            ("Z ", &mut value.z),
+        ] {
+            changed |= edit.drag(&ui.add(DragValue::new(component).speed(speed).prefix(axis)));
+        }
+    });
+    changed
+}
+
+fn draw_transform(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let entity = state.resolve(uuid)?;
+    let mut transform = *state
+        .scene()
+        .component::<Transform>(entity)
+        .context("every entity has a Transform")?;
+    let mut angles = state
+        .inspector_session
+        .euler
+        .angles(uuid, transform.rotation);
+    let mut edit = Edit::default();
+    let mut changed = drag_vec3(ui, "Position (m)", &mut transform.position, 0.05, &mut edit);
+    if drag_vec3(ui, "Rotation (°)", &mut angles, 0.5, &mut edit) {
+        transform.rotation = state.inspector_session.euler.set_angles(uuid, angles);
+        changed = true;
+    }
+    changed |= drag_vec3(ui, "Scale", &mut transform.scale, 0.01, &mut edit);
+    if changed {
+        edit.update = Some(Update::Transform(transform));
+    }
+    Ok(edit)
+}
+
+fn drag_float(ui: &mut Ui, label: &str, value: &mut f32, speed: f32, edit: &mut Edit) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        edit.drag(&ui.add(DragValue::new(value).speed(speed)))
+    })
+    .inner
+}
+
+fn draw_camera(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut camera = *state
+        .scene()
+        .component::<CameraComponent>(state.resolve(uuid)?)
+        .context("registered CameraComponent is present")?;
+    let mut edit = Edit::default();
+    let mut fov = camera.vertical_fov.to_degrees();
+    let mut changed = drag_float(ui, "Vertical FOV (°)", &mut fov, 0.5, &mut edit);
+    if changed {
+        camera.vertical_fov = fov.clamp(1.0, 179.0).to_radians();
+    }
+    changed |= drag_float(ui, "Near (m)", &mut camera.near, 0.01, &mut edit);
+    changed |= drag_float(ui, "Far (m)", &mut camera.far, 1.0, &mut edit);
+    if changed {
+        camera.near = camera.near.max(0.001);
+        camera.far = camera.far.max(camera.near + 0.001);
+        edit.update = Some(Update::Camera(camera));
+    }
+    Ok(edit)
+}
+
+fn draw_light(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut light = *state
+        .scene()
+        .component::<LightComponent>(state.resolve(uuid)?)
+        .context("registered LightComponent is present")?;
+    let before = light.kind;
+    let mut edit = Edit::default();
+    ComboBox::from_id_salt("light-type")
+        .selected_text(match light.kind {
+            LightKind::Directional => "Directional",
+            LightKind::Point { .. } => "Point",
+        })
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(light.kind == LightKind::Directional, "Directional")
+                .clicked()
+            {
+                light.kind = LightKind::Directional;
+            }
+            if ui
+                .selectable_label(matches!(light.kind, LightKind::Point { .. }), "Point")
+                .clicked()
+                && light.kind == LightKind::Directional
+            {
+                light.kind = LightKind::Point { range: 10.0 };
+            }
+        });
+    let mut changed = before != light.kind;
+    let units = match &mut light.kind {
+        LightKind::Directional => "Intensity (lx)",
+        LightKind::Point { range } => {
+            if drag_float(ui, "Range (m)", range, 0.1, &mut edit) {
+                *range = range.max(0.001);
+                changed = true;
+            }
+            "Intensity (cd)"
+        }
+    };
+    changed |= drag_vec3(ui, "Linear color (RGB)", &mut light.color, 0.01, &mut edit);
+    changed |= drag_float(ui, units, &mut light.intensity, 0.1, &mut edit);
+    if changed {
+        light.color = light.color.max(Vec3::ZERO);
+        light.intensity = light.intensity.max(0.0);
+        edit.update = Some(Update::Light(light));
+    }
+    Ok(edit)
+}
+
+fn draw_mesh(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let current = (*state
+        .scene()
+        .component::<MeshComponent>(state.resolve(uuid)?)
+        .context("registered MeshComponent is present")?)
+    .clone();
+    if state
+        .inspector_session
+        .mesh
+        .as_ref()
+        .is_none_or(|fields| fields.uuid != uuid || fields.shown != current)
+    {
+        let mesh = current
+            .source_mesh_path
+            .clone()
+            .or_else(|| {
+                state
+                    .assets
+                    .mesh_path(current.mesh)
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_default();
+        let material = current
+            .source_material_path
+            .clone()
+            .or_else(|| {
+                state
+                    .assets
+                    .material_path(current.material)
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_default();
+        state.inspector_session.mesh = Some(MeshFields {
+            uuid,
+            shown: current,
+            mesh,
+            material,
+        });
+    }
+    let fields = state
+        .inspector_session
+        .mesh
+        .as_mut()
+        .expect("mesh path fields were initialized");
+    let browser = state.asset_browser.selected().map(ToString::to_string);
+    let mut edit = Edit::default();
+    let mesh_changed = mesh_path(
+        ui,
+        "Mesh",
+        &mut fields.mesh,
+        browser.as_deref(),
+        &[
+            "builtin://cube",
+            "builtin://sphere",
+            "builtin://plane",
+            "builtin://missing_mesh",
+        ],
+        &mut edit,
+    );
+    if let Some(source) = &fields.shown.source_mesh_path {
+        ui.weak(format!("Missing mesh: {source}"));
+    }
+    let material_changed = mesh_path(
+        ui,
+        "Material",
+        &mut fields.material,
+        browser.as_deref(),
+        &["builtin://default_material", "builtin://missing_material"],
+        &mut edit,
+    );
+    if let Some(source) = &fields.shown.source_material_path {
+        ui.weak(format!("Missing material: {source}"));
+    }
+    if mesh_changed || material_changed {
+        // Resolve text only on commit and leave an unfinished draft in the other field alone.
+        let current_path = |source: Option<&str>, path: Option<&engine_assets::AssetPath>| {
+            source
+                .map(str::to_owned)
+                .or_else(|| path.map(ToString::to_string))
+                .unwrap_or_default()
+        };
+        let saved_mesh = current_path(
+            fields.shown.source_mesh_path.as_deref(),
+            state.assets.mesh_path(fields.shown.mesh),
+        );
+        let saved_material = current_path(
+            fields.shown.source_material_path.as_deref(),
+            state.assets.material_path(fields.shown.material),
+        );
+        if (mesh_changed && fields.mesh != saved_mesh)
+            || (material_changed && fields.material != saved_material)
+        {
+            let mesh = if mesh_changed {
+                fields.mesh.clone()
+            } else {
+                saved_mesh
+            };
+            let material = if material_changed {
+                fields.material.clone()
+            } else {
+                saved_material
+            };
+            edit.update = Some(Update::Mesh(
+                [("mesh", mesh), ("material", material)]
+                    .into_iter()
+                    .collect(),
+            ));
+        }
+    }
+    Ok(edit)
+}
+
+fn mesh_path(
+    ui: &mut Ui,
+    label: &str,
+    path: &mut String,
+    browser: Option<&str>,
+    builtins: &[&str],
+    edit: &mut Edit,
+) -> bool {
+    let mut committed = false;
+    ui.push_id(label, |ui| {
+        ui.label(label);
+        ComboBox::from_id_salt("builtins")
+            .selected_text("Built-in")
+            .show_ui(ui, |ui| {
+                for &builtin in builtins {
+                    if ui.selectable_label(path == builtin, builtin).clicked() {
+                        *path = builtin.to_owned();
+                        committed = true;
+                    }
+                }
+            });
+        let response = ui.text_edit_singleline(path);
+        edit.text(&response);
+        let enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if enter {
+            response.surrender_focus();
+            edit.finished = true;
+        }
+        committed |= response.lost_focus() || enter;
+        if ui
+            .add_enabled(
+                browser.is_some(),
+                egui::Button::new("Use Asset Browser path"),
+            )
+            .clicked()
+            && let Some(browser) = browser
+        {
+            *path = browser.to_owned();
+            committed = true;
+        }
+    });
+    committed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn euler_cache_preserves_equivalent_angles_until_the_rotation_changes() {
+        let mut cache = EulerCache::default();
+        let entity = Uuid::new_v4();
+        let angles = Vec3::new(450.0, -240.0, 721.0);
+        let rotation = cache.set_angles(entity, angles);
+        assert_eq!(cache.angles(entity, rotation), angles);
+        assert_eq!(cache.angles(entity, rotation), angles);
+        let external = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        assert!(
+            cache
+                .angles(entity, external)
+                .abs_diff_eq(Vec3::new(0.0, 90.0, 0.0), 1e-4)
+        );
+        assert_eq!(cache.angles(Uuid::new_v4(), Quat::IDENTITY), Vec3::ZERO);
+    }
+}

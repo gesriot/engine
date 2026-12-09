@@ -1,0 +1,302 @@
+use std::{
+    fs::{self, DirEntry},
+    io,
+    path::{Component, Path, PathBuf},
+};
+
+use engine_assets::AssetPath;
+
+struct ListedEntry {
+    name: String,
+    kind: EntryKind,
+}
+
+enum EntryKind {
+    Directory(PathBuf),
+    File(AssetPath),
+}
+
+#[derive(Default)]
+struct DirectoryListing {
+    entries: Vec<ListedEntry>,
+    skipped: Vec<(PathBuf, &'static str)>,
+}
+
+pub(crate) struct AssetBrowser {
+    root: PathBuf,
+    directory: PathBuf,
+    listing: io::Result<DirectoryListing>,
+    selected: Option<AssetPath>,
+}
+
+impl Default for AssetBrowser {
+    fn default() -> Self {
+        let root = std::env::current_dir()
+            .map(|cwd| cwd.join("assets"))
+            .unwrap_or_else(|_| PathBuf::from("assets"));
+        let mut browser = Self {
+            root,
+            directory: PathBuf::new(),
+            listing: Ok(DirectoryListing::default()),
+            selected: None,
+        };
+        browser.refresh();
+        browser
+    }
+}
+
+impl AssetBrowser {
+    pub(crate) fn selected(&self) -> Option<&AssetPath> {
+        self.selected.as_ref()
+    }
+
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Asset Browser");
+        ui.label(self.root.display().to_string());
+        let mut next_directory = None;
+
+        ui.horizontal(|ui| {
+            if ui.button("Refresh").clicked() {
+                next_directory = Some(self.directory.clone());
+            }
+            if let Some(parent) = self.directory.parent()
+                && ui.button("Up").clicked()
+            {
+                next_directory = Some(parent.to_path_buf());
+            }
+            if !self.directory.as_os_str().is_empty() {
+                ui.label(self.directory.display().to_string());
+            }
+        });
+
+        match &self.listing {
+            Ok(listing) if listing.entries.is_empty() => {
+                ui.weak("No supported assets in this folder.");
+            }
+            Ok(listing) => {
+                for entry in &listing.entries {
+                    match &entry.kind {
+                        EntryKind::Directory(relative) => {
+                            if ui.button(format!("Folder: {}", entry.name)).clicked() {
+                                next_directory = Some(relative.clone());
+                            }
+                        }
+                        EntryKind::File(path) => {
+                            if ui
+                                .selectable_label(self.selected.as_ref() == Some(path), &entry.name)
+                                .on_hover_text(path.to_string())
+                                .clicked()
+                            {
+                                self.selected = Some(path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            Err(error)
+                if self.directory.as_os_str().is_empty()
+                    && error.kind() == io::ErrorKind::NotFound =>
+            {
+                ui.weak("The assets folder does not exist.");
+            }
+            Err(error) => {
+                ui.label(format!("Could not list this folder: {error}"));
+            }
+        }
+        if let Some(directory) = next_directory {
+            self.directory = directory;
+            self.refresh();
+        }
+        if let Some(path) = self.selected() {
+            ui.separator();
+            ui.weak(format!("Selected: {path}"));
+        }
+    }
+
+    fn refresh(&mut self) {
+        self.listing = list_directory(&self.root, &self.directory);
+        if let Ok(listing) = &self.listing {
+            for (path, reason) in &listing.skipped {
+                tracing::warn!(path = %path.display(), %reason, "Skipped asset browser entry");
+            }
+        }
+    }
+}
+
+/// Read one directory without UI or cached state. Directories sort before
+/// files; names sort case-insensitively with a case-sensitive tie breaker.
+fn list_directory(root: &Path, directory: &Path) -> io::Result<DirectoryListing> {
+    let mut listing = DirectoryListing::default();
+    for entry in fs::read_dir(root.join(directory))? {
+        let entry = entry?;
+        let filename = entry.file_name();
+        let Some(name) = filename.to_str() else {
+            listing.skipped.push((entry.path(), "name is not UTF-8"));
+            continue;
+        };
+        if is_hidden(&entry, name)? {
+            continue;
+        }
+        let file_type = entry.file_type()?;
+        if !file_type.is_dir() && !(file_type.is_file() && supported_extension(Path::new(name))) {
+            continue;
+        }
+
+        let relative = directory.join(name);
+        let Some(path) = to_asset_path(&relative) else {
+            listing
+                .skipped
+                .push((entry.path(), "name cannot be represented as an AssetPath"));
+            continue;
+        };
+        let kind = if file_type.is_dir() {
+            EntryKind::Directory(relative)
+        } else {
+            EntryKind::File(path)
+        };
+        listing.entries.push(ListedEntry {
+            name: name.to_owned(),
+            kind,
+        });
+    }
+    listing.entries.sort_by_cached_key(|entry| {
+        (
+            matches!(entry.kind, EntryKind::File(_)),
+            entry.name.to_lowercase(),
+            entry.name.clone(),
+        )
+    });
+    Ok(listing)
+}
+
+fn supported_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["ron", "luau", "glb", "gltf", "hdr"]
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+}
+
+fn is_hidden(entry: &DirEntry, name: &str) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        Ok(name.starts_with('.')
+            || (entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = entry;
+        Ok(name.starts_with('.'))
+    }
+}
+
+fn to_asset_path(relative: &Path) -> Option<AssetPath> {
+    let mut path = String::new();
+    for component in relative.components() {
+        let Component::Normal(component) = component else {
+            return None;
+        };
+        let component = component.to_str()?;
+        // On platforms that allow these characters in filenames, they still
+        // cannot be encoded unambiguously as AssetPath components.
+        if component.contains(['#', '\\']) {
+            return None;
+        }
+        if !path.is_empty() {
+            path.push('/');
+        }
+        path.push_str(component);
+    }
+    path.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listing_sorts_folders_then_supported_visible_files_and_produces_relative_paths()
+    -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        for path in ["z-folder", "Alpha", ".hidden-folder"] {
+            fs::create_dir(root.path().join(path))?;
+        }
+        for path in [
+            "b.LUAU",
+            "C.glb",
+            "a.ron",
+            "z.hdr",
+            "D.gltf",
+            "readme.txt",
+            "Hidden.ron.bak",
+            ".hidden.ron",
+            "Alpha/Nested.GLTF",
+            "asset#label.glb",
+        ] {
+            fs::write(root.path().join(path), "")?;
+        }
+
+        let listing = list_directory(root.path(), Path::new(""))?;
+        assert_eq!(
+            listing
+                .entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Alpha", "z-folder", "a.ron", "b.LUAU", "C.glb", "D.gltf", "z.hdr"
+            ]
+        );
+        assert_eq!(listing.skipped.len(), 1);
+
+        let nested = list_directory(root.path(), Path::new("Alpha"))?;
+        let paths: Vec<_> = nested
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                EntryKind::File(path) => Some(path.to_string()),
+                EntryKind::Directory(_) => None,
+            })
+            .collect();
+        assert_eq!(paths, ["Alpha/Nested.GLTF"]);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_entries_and_symlinks_are_not_listed() -> anyhow::Result<()> {
+        use std::{
+            ffi::OsStr,
+            os::unix::{ffi::OsStrExt, fs::symlink},
+        };
+
+        let root = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        fs::write(root.path().join(OsStr::from_bytes(b"invalid-\xff.ron")), "")?;
+        symlink(outside.path(), root.path().join("escape"))?;
+        let listing = list_directory(root.path(), Path::new(""))?;
+        assert!(listing.entries.is_empty());
+        assert_eq!(listing.skipped.len(), 1);
+        assert_eq!(listing.skipped[0].1, "name is not UTF-8");
+        Ok(())
+    }
+
+    #[test]
+    fn missing_root_is_distinguished_from_an_empty_folder() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        assert!(
+            list_directory(root.path(), Path::new(""))?
+                .entries
+                .is_empty()
+        );
+        assert!(matches!(
+            list_directory(&root.path().join("missing"), Path::new("")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        ));
+        Ok(())
+    }
+}
