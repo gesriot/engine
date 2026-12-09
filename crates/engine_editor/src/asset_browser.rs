@@ -6,6 +6,8 @@ use std::{
 
 use engine_assets::AssetPath;
 
+use crate::hierarchy::HierarchyDrag;
+
 struct ListedEntry {
     name: String,
     kind: EntryKind,
@@ -54,7 +56,7 @@ impl AssetBrowser {
         self.selected.as_ref()
     }
 
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> Option<AssetPath> {
         ui.heading("Asset Browser");
         ui.label(self.root.display().to_string());
         let mut next_directory = None;
@@ -86,11 +88,19 @@ impl AssetBrowser {
                             }
                         }
                         EntryKind::File(path) => {
-                            if ui
-                                .selectable_label(self.selected.as_ref() == Some(path), &entry.name)
-                                .on_hover_text(path.to_string())
-                                .clicked()
-                            {
+                            let mut row = egui::Button::selectable(
+                                self.selected.as_ref() == Some(path),
+                                &entry.name,
+                            );
+                            let importable = is_gltf(path);
+                            if importable {
+                                row = row.sense(egui::Sense::click_and_drag());
+                            }
+                            let response = ui.add(row).on_hover_text(path.to_string());
+                            if importable && response.drag_started() {
+                                response.dnd_set_drag_payload(HierarchyDrag::Gltf(path.clone()));
+                            }
+                            if response.clicked() {
                                 self.selected = Some(path.clone());
                             }
                         }
@@ -115,6 +125,15 @@ impl AssetBrowser {
             ui.separator();
             ui.weak(format!("Selected: {path}"));
         }
+        let selection = self.selected().filter(|path| is_gltf(path));
+        if ui
+            .add_enabled(selection.is_some(), egui::Button::new("Import into Scene"))
+            .on_disabled_hover_text("Select a .glb or .gltf file.")
+            .clicked()
+        {
+            return selection.cloned();
+        }
+        None
     }
 
     pub(crate) fn refresh(&mut self) {
@@ -125,6 +144,13 @@ impl AssetBrowser {
             }
         }
     }
+}
+
+fn is_gltf(path: &AssetPath) -> bool {
+    let text = path.to_string();
+    Path::new(&text)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gltf") || ext.eq_ignore_ascii_case("glb"))
 }
 
 /// Read one directory without UI or cached state. Directories sort before

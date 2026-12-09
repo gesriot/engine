@@ -32,6 +32,28 @@ pub enum AssetError {
         #[source]
         source: image::ImageError,
     },
+    #[error("glTF asset path {0} must name a .gltf or .glb")]
+    InvalidGltfPath(AssetPath),
+    #[error("glTF sub-asset not found: {0}")]
+    MissingGltfSubAsset(AssetPath),
+    #[error("glTF file or dependency points outside assets root: {0:?}")]
+    GltfOutsideRoot(PathBuf),
+    #[error("could not read glTF file or dependency {path:?}")]
+    GltfIo {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("glTF requires unsupported extension {0}")]
+    GltfRequiredExtension(String),
+    #[error("invalid glTF data: {0}")]
+    GltfData(String),
+    #[error(transparent)]
+    GltfParse(#[from] gltf::Error),
+    #[error(transparent)]
+    GltfImage(#[from] image::ImageError),
+    #[error(transparent)]
+    GltfBase64(#[from] base64::DecodeError),
     #[error("asset storage ran out of slot indices")]
     StorageFull,
     #[error("a mesh must have at least one vertex")]

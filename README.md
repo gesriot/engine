@@ -19,7 +19,7 @@ The dock opens on an empty scene with a reference grid. Drag the dock dividers t
 
 ### Edit and save a scene
 
-- Right-click **Hierarchy** to create an entity or primitive. Select a row to edit its components in **Inspector**, and drag it onto another row or the empty area to reparent it.
+- Right-click **Hierarchy** to create an entity or primitive. To import glTF, select a `.glb` or `.gltf` in **Asset Browser** and click **Import into Scene** or drag it into **Hierarchy**. See the [FerriteCAD conversion guide](docs/ferritecad.md). Select a row to edit its components in **Inspector**, and drag it onto another row or the empty area to reparent it.
 - Undo with Ctrl+Z (Cmd+Z on macOS). Redo with Ctrl+Y or Ctrl+Shift+Z (Cmd equivalents on macOS).
 - **Save As** takes a path under `assets/`, such as `scenes/untitled.ron`. To reopen it, select the file in **Asset Browser** and click **Load**.
 - Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.

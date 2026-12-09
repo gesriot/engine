@@ -2,6 +2,7 @@
 
 mod components;
 mod error;
+mod gltf_scene;
 mod registry;
 mod scene;
 mod scene_file;

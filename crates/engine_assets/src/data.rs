@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use engine_core::Aabb;
 use glam::{Vec2, Vec3, Vec4};
 
-use crate::AssetError;
+use crate::{AssetError, Handle};
 
 /// Triangle geometry with shared indices and glTF UV origin (top left).
 /// Built-in charts are unmirrored from outside: U grows right, V down.
@@ -79,44 +81,74 @@ impl MeshData {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColorSpace {
-    Srgb,
-    Linear,
-}
-
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TextureData {
     size: [u32; 2],
-    pixels: Vec<u8>,
-    color_space: ColorSpace,
+    pixels: Arc<[u8]>,
 }
 
 impl TextureData {
-    /// Pixels are tightly packed RGBA8 bytes. Alpha is always linear.
-    pub fn new(
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
-        color_space: ColorSpace,
-    ) -> Result<Self, AssetError> {
+    /// Tightly packed RGBA8. The material slot determines whether the GPU
+    /// interprets RGB as sRGB or linear. Alpha is always linear.
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, AssetError> {
         validate_size("RGBA8 texture", width, height, 4, pixels.len())?;
         Ok(Self {
             size: [width, height],
-            pixels,
-            color_space,
+            pixels: pixels.into(),
         })
     }
 
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
+
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
-    pub fn color_space(&self) -> ColorSpace {
-        self.color_space
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextureWrap {
+    ClampToEdge,
+    MirrorRepeat,
+    #[default]
+    Repeat,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextureFilter {
+    Nearest,
+    #[default]
+    Linear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureSampler {
+    pub wrap_u: TextureWrap,
+    pub wrap_v: TextureWrap,
+    pub mag_filter: TextureFilter,
+    pub min_filter: TextureFilter,
+    pub mipmap_filter: TextureFilter,
+    pub mipmaps: bool,
+}
+
+impl Default for TextureSampler {
+    fn default() -> Self {
+        Self {
+            wrap_u: TextureWrap::default(),
+            wrap_v: TextureWrap::default(),
+            mag_filter: TextureFilter::default(),
+            min_filter: TextureFilter::default(),
+            mipmap_filter: TextureFilter::default(),
+            mipmaps: true,
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureSlot {
+    pub texture: Handle<TextureData>,
+    pub sampler: TextureSampler,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,7 +169,14 @@ pub struct MaterialData {
     pub emissive: Vec3,
     /// Bypass lighting and exposure; display base color directly.
     pub unlit: bool,
-    // TODO(Phase 6): texture slots.
+    pub base_color_texture: Option<TextureSlot>,
+    pub metallic_roughness_texture: Option<TextureSlot>,
+    pub normal_texture: Option<TextureSlot>,
+    pub occlusion_texture: Option<TextureSlot>,
+    pub emissive_texture: Option<TextureSlot>,
+    pub normal_scale: f32,
+    pub occlusion_strength: f32,
+    pub double_sided: bool,
 }
 
 impl Default for MaterialData {
@@ -149,6 +188,14 @@ impl Default for MaterialData {
             roughness: 0.5,
             emissive: Vec3::ZERO,
             unlit: false,
+            base_color_texture: None,
+            metallic_roughness_texture: None,
+            normal_texture: None,
+            occlusion_texture: None,
+            emissive_texture: None,
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
+            double_sided: false,
         }
     }
 }
@@ -267,10 +314,9 @@ mod tests {
 
     #[test]
     fn rgba8_requires_positive_dimensions_and_exact_checked_byte_count() -> Result<(), AssetError> {
-        let valid = TextureData::new(2, 1, vec![0; 8], ColorSpace::Srgb)?;
+        let valid = TextureData::new(2, 1, vec![0; 8])?;
         assert_eq!(valid.size(), [2, 1]);
         assert_eq!(valid.pixels().len(), 8);
-        assert_eq!(valid.color_space(), ColorSpace::Srgb);
         for (w, h, len) in [
             (0, 1, 0),
             (1, 0, 0),
@@ -279,7 +325,7 @@ mod tests {
             (u32::MAX, u32::MAX, 4),
         ] {
             assert!(matches!(
-                TextureData::new(w, h, vec![0; len], ColorSpace::Linear),
+                TextureData::new(w, h, vec![0; len]),
                 Err(AssetError::ImageSize { .. })
             ));
         }

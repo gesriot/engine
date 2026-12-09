@@ -1,11 +1,12 @@
 use std::{
     collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 use crate::{
-    AssetError, AssetPath, AssetStorage, EnvironmentMapData, Handle, MaterialData, MeshData,
-    TextureData, builtins, hdr, path::Builtin,
+    AssetError, AssetPath, AssetStorage, EnvironmentMapData, GltfPrimitive, GltfSceneBlueprint,
+    Handle, MaterialData, MeshData, TextureData, builtins, gltf_loader, hdr, path::Builtin,
 };
 use glam::{Vec3, Vec4};
 
@@ -43,11 +44,19 @@ impl<T> Cache<T> {
     }
 
     fn handle(&self, path: &AssetPath) -> Result<Handle<T>, AssetError> {
-        // TODO(Phase 6): resolve unloaded paths using glTF loaders.
         self.by_path
             .get(path)
             .copied()
             .ok_or_else(|| AssetError::NotLoaded(path.clone()))
+    }
+
+    fn rollback(&mut self, handles: Vec<Handle<T>>) {
+        for handle in handles {
+            if let Some(path) = self.by_handle.remove(&handle) {
+                self.by_path.remove(&path);
+                self.storage.remove(handle);
+            }
+        }
     }
 
     fn clear_non_builtin(&mut self) {
@@ -71,6 +80,8 @@ pub struct AssetServer {
     textures: Cache<TextureData>,
     materials: Cache<MaterialData>,
     environments: Cache<EnvironmentMapData>,
+    gltf_scenes: Cache<GltfSceneBlueprint>,
+    gltf_documents: HashMap<String, Option<Handle<GltfSceneBlueprint>>>,
     missing_mesh: Handle<MeshData>,
     missing_material: Handle<MaterialData>,
     procedural_sky: Handle<EnvironmentMapData>,
@@ -120,6 +131,8 @@ impl AssetServer {
             textures: Cache::new(),
             materials,
             environments,
+            gltf_scenes: Cache::new(),
+            gltf_documents: HashMap::new(),
             missing_mesh,
             missing_material,
             procedural_sky,
@@ -192,6 +205,166 @@ impl AssetServer {
         self.environments.insert(path.clone(), map)
     }
 
+    /// Resolve a glTF mesh label, loading all of the document's assets if needed.
+    pub fn load_mesh(&mut self, path: &AssetPath) -> Result<Handle<MeshData>, AssetError> {
+        if let Some(&handle) = self.meshes.by_path.get(path) {
+            return Ok(handle);
+        }
+        self.load_gltf_document(gltf_file(path)?.0)?;
+        self.meshes
+            .by_path
+            .get(path)
+            .copied()
+            .ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
+    }
+
+    pub fn load_material(&mut self, path: &AssetPath) -> Result<Handle<MaterialData>, AssetError> {
+        if let Some(&handle) = self.materials.by_path.get(path) {
+            return Ok(handle);
+        }
+        self.load_gltf_document(gltf_file(path)?.0)?;
+        self.materials
+            .by_path
+            .get(path)
+            .copied()
+            .ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
+    }
+
+    pub fn load_texture(&mut self, path: &AssetPath) -> Result<Handle<TextureData>, AssetError> {
+        if let Some(&handle) = self.textures.by_path.get(path) {
+            return Ok(handle);
+        }
+        self.load_gltf_document(gltf_file(path)?.0)?;
+        self.textures
+            .by_path
+            .get(path)
+            .copied()
+            .ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
+    }
+
+    /// A bare document path aliases its default scene (or scene zero).
+    /// Explicit `#sceneN` paths can select any scene in that document.
+    pub fn load_gltf_scene(
+        &mut self,
+        path: &AssetPath,
+    ) -> Result<Handle<GltfSceneBlueprint>, AssetError> {
+        if let Some(&handle) = self.gltf_scenes.by_path.get(path) {
+            return Ok(handle);
+        }
+        let (file, label) = gltf_file(path)?;
+        self.load_gltf_document(file)?;
+        let handle = if label.is_some() {
+            self.gltf_scenes.by_path.get(path).copied()
+        } else {
+            self.gltf_documents.get(file).copied().flatten()
+        };
+        handle.ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
+    }
+
+    pub fn gltf_scene(&self, handle: Handle<GltfSceneBlueprint>) -> Option<&GltfSceneBlueprint> {
+        self.gltf_scenes.storage.get(handle)
+    }
+
+    fn load_gltf_document(&mut self, file: &str) -> Result<(), AssetError> {
+        if self.gltf_documents.contains_key(file) {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let data = gltf_loader::prepare(&self.root, file)?;
+        let mut inserted = GltfRegistration::default();
+        match self.register_gltf(file, data, &mut inserted) {
+            Ok(default_scene) => {
+                self.gltf_documents.insert(file.to_owned(), default_scene);
+                tracing::info!(
+                    path = file,
+                    elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                    "Loaded glTF"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.gltf_scenes.rollback(inserted.scenes);
+                self.meshes.rollback(inserted.meshes);
+                self.materials.rollback(inserted.materials);
+                self.textures.rollback(inserted.textures);
+                Err(error)
+            }
+        }
+    }
+
+    fn register_gltf(
+        &mut self,
+        file: &str,
+        data: gltf_loader::PreparedDocument,
+        inserted: &mut GltfRegistration,
+    ) -> Result<Option<Handle<GltfSceneBlueprint>>, AssetError> {
+        let default_material =
+            self.material_handle(&AssetPath::builtin(Builtin::DefaultMaterial))?;
+        let textures = data
+            .textures
+            .into_iter()
+            .enumerate()
+            .map(|(idx, texture)| {
+                let Some(texture) = texture else {
+                    return Ok(None);
+                };
+                let handle = self
+                    .textures
+                    .insert(format!("{file}#tex{idx}").parse()?, texture)?;
+                inserted.textures.push(handle);
+                Ok(Some(handle))
+            })
+            .collect::<Result<Vec<_>, AssetError>>()?;
+        for (idx, material) in data.materials.into_iter().enumerate() {
+            let handle = self.materials.insert(
+                format!("{file}#mat{idx}").parse()?,
+                material.with_handles(&textures),
+            )?;
+            inserted.materials.push(handle);
+        }
+        let meshes = data
+            .meshes
+            .into_iter()
+            .enumerate()
+            .map(|(mesh_idx, primitives)| {
+                let mut loaded = Vec::new();
+                for (prim_idx, primitive) in primitives.into_iter().enumerate() {
+                    let Some(primitive) = primitive else {
+                        continue;
+                    };
+                    let material = primitive
+                        .material
+                        .map_or(default_material, |idx| inserted.materials[idx]);
+                    let mesh = self.meshes.insert(
+                        format!("{file}#mesh{mesh_idx}.{prim_idx}").parse()?,
+                        primitive.mesh,
+                    )?;
+                    inserted.meshes.push(mesh);
+                    loaded.push(GltfPrimitive { mesh, material });
+                }
+                Ok(loaded)
+            })
+            .collect::<Result<Vec<_>, AssetError>>()?;
+
+        for (idx, roots) in data.scenes.into_iter().enumerate() {
+            let blueprint = GltfSceneBlueprint {
+                name: data.name.clone(),
+                roots: roots
+                    .into_iter()
+                    .map(|node| node.with_handles(&meshes))
+                    .collect(),
+            };
+            let handle = self
+                .gltf_scenes
+                .insert(format!("{file}#scene{idx}").parse()?, blueprint)?;
+            inserted.scenes.push(handle);
+        }
+        if !data.warnings.is_empty() {
+            tracing::warn!(path = file, ignored = ?data.warnings, "glTF loaded with unsupported or approximated features");
+        }
+        Ok(data.default_scene.map(|idx| inserted.scenes[idx]))
+    }
+
     pub fn mesh_path(&self, handle: Handle<MeshData>) -> Option<&AssetPath> {
         self.meshes.by_handle.get(&handle)
     }
@@ -239,13 +412,34 @@ impl AssetServer {
         self.textures.clear_non_builtin();
         self.materials.clear_non_builtin();
         self.environments.clear_non_builtin();
+        self.gltf_scenes.clear_non_builtin();
+        self.gltf_documents.clear();
     }
+}
+
+#[derive(Default)]
+struct GltfRegistration {
+    meshes: Vec<Handle<MeshData>>,
+    materials: Vec<Handle<MaterialData>>,
+    textures: Vec<Handle<TextureData>>,
+    scenes: Vec<Handle<GltfSceneBlueprint>>,
+}
+
+fn gltf_file(path: &AssetPath) -> Result<(&str, Option<&str>), AssetError> {
+    path.relative()
+        .filter(|(file, _)| {
+            !file.contains([':', '\0'])
+                && Path::new(file).extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf")
+                })
+        })
+        .ok_or_else(|| AssetError::InvalidGltfPath(path.clone()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AlphaMode, ColorSpace};
+    use crate::AlphaMode;
 
     #[test]
     fn builtin_handles_are_identical_across_servers() -> Result<(), AssetError> {
@@ -398,10 +592,7 @@ mod tests {
         let path: AssetPath = "file.glb#primitive".parse()?;
         let mesh = server.add_mesh(path.clone(), builtins::plane()?)?;
         let material = server.add_material(path.clone(), MaterialData::default())?;
-        let texture = server.add_texture(
-            path.clone(),
-            TextureData::new(1, 1, vec![255; 4], ColorSpace::Srgb)?,
-        )?;
+        let texture = server.add_texture(path.clone(), TextureData::new(1, 1, vec![255; 4])?)?;
         let environment = server
             .add_environment_map(path.clone(), EnvironmentMapData::new(1, 1, vec![[1.0; 4]])?)?;
         assert_eq!(server.mesh_handle(&path)?, mesh);

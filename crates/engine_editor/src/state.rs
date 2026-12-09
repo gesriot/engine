@@ -204,7 +204,7 @@ impl EditorState {
 
     pub(crate) fn load_scene(&mut self, address: AssetPath, file: SceneFile) -> Result<()> {
         self.require_edit()?;
-        // Decode HDRs into a fresh server. Old user assets (and their GPU
+        // Decode assets into a fresh server. Old user assets (and their GPU
         // bindings) stay valid unless every part of the new scene validates.
         let mut incoming = AssetServer::with_root(self.assets.root())?;
         let scene = file.into_scene(
@@ -376,6 +376,40 @@ impl EditorState {
         Ok(())
     }
 
+    pub(crate) fn import_gltf(&mut self, path: &AssetPath, parent: Option<Uuid>) -> Result<()> {
+        self.finish_edit()?;
+        let parent = parent.map(|parent| self.resolve(parent)).transpose()?;
+        let blueprint = self.assets.load_gltf_scene(path)?;
+        let blueprint = self
+            .assets
+            .gltf_scene(blueprint)
+            .context("the loaded glTF blueprint is in the asset cache")?;
+        let scene = match &mut self.runtime {
+            Some(session) => &mut session.scene,
+            None => &mut self.editor_scene,
+        };
+        let entity = scene.instantiate_blueprint(blueprint)?;
+        let uuid = scene
+            .uuid(entity)
+            .expect("a freshly instantiated root has a UUID");
+        let prepared = (|| {
+            if let Some(parent) = parent {
+                scene.set_parent(entity, Some(parent))?;
+            }
+            SubtreeSnapshot::capture(scene, &self.assets, &self.components, uuid)
+        })();
+        let subtree = match prepared {
+            Ok(subtree) => subtree,
+            Err(error) => {
+                scene.despawn_recursive(entity)?;
+                return Err(error);
+            }
+        };
+        self.push(EditorCommand::CreateEntity { subtree });
+        self.selected = Some(uuid);
+        Ok(())
+    }
+
     pub(crate) fn delete_entity(&mut self, uuid: Uuid) -> Result<()> {
         self.finish_edit()?;
         let entity = self.resolve(uuid)?;
@@ -458,6 +492,46 @@ mod tests {
     use engine_scene::{GlobalTransform, SerializedEntity, Transform};
     use glam::Vec3;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn importing_glb_is_one_undoable_subtree() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        state.assets =
+            AssetServer::with_root(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))?;
+        let path = "models/test_assembly.glb".parse()?;
+        state.create_entity(None, None)?;
+        let parent = state.selected.context("parent selected")?;
+        state.import_gltf(&path, Some(parent))?;
+        let imported = state.selected.context("import selected the subtree root")?;
+        let parent_entity = state.resolve(parent)?;
+        let snapshot = SceneFile::from_scene(
+            state.scene(),
+            &SerializeContext {
+                assets: &state.assets,
+            },
+            &state.components,
+        )?
+        .to_ron()?;
+        assert!(snapshot.contains("test_assembly.glb#mesh0.0"));
+        state.undo_or_redo(false)?;
+        assert!(state.scene().entity_by_uuid(imported).is_none());
+        assert!(state.scene().children(parent_entity).is_none());
+        assert_eq!(state.scene().roots(), &[parent_entity]);
+        state.undo_or_redo(true)?;
+        let restored = SceneFile::from_scene(
+            state.scene(),
+            &SerializeContext {
+                assets: &state.assets,
+            },
+            &state.components,
+        )?
+        .to_ron()?;
+        assert_eq!(restored, snapshot);
+        state.undo_or_redo(false)?;
+        state.undo_or_redo(false)?;
+        assert!(state.scene().roots().is_empty());
+        Ok(())
+    }
 
     #[test]
     fn play_pause_and_stop_isolate_edits_without_resetting_assets_or_history() -> Result<()> {

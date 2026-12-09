@@ -3,20 +3,27 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AssetServer, Handle, MaterialData, MeshData};
+use engine_assets::{
+    AlphaMode, AssetServer, Handle, MaterialData, MeshData, TextureData, TextureFilter,
+    TextureSampler, TextureSlot, TextureWrap,
+};
+use glam::Vec3;
 use wgpu::util::DeviceExt;
+
+use crate::{RenderError, texture::MipGenerator};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct MeshVertex {
     position: [f32; 3],
     normal: [f32; 3],
+    uv: [f32; 2],
+    tangent: [f32; 4],
 }
 
 impl MeshVertex {
     pub(crate) fn layout() -> wgpu::VertexBufferLayout<'static> {
-        const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
         wgpu::VertexBufferLayout {
             array_stride: size_of::<Self>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -31,14 +38,25 @@ pub(crate) struct MaterialUniform {
     pub(crate) base_color: [f32; 4],
     pub(crate) emissive_metallic: [f32; 4],
     pub(crate) roughness_unlit: [f32; 4],
+    pub(crate) normal_occlusion_alpha: [f32; 4],
 }
 
 impl MaterialUniform {
-    fn from_data(material: &MaterialData) -> Self {
+    fn from_data(material: &MaterialData, has_normal: bool) -> Self {
         Self {
             base_color: material.base_color.to_array(),
             emissive_metallic: material.emissive.extend(material.metallic).to_array(),
             roughness_unlit: [material.roughness, f32::from(material.unlit), 0.0, 0.0],
+            normal_occlusion_alpha: [
+                material.normal_scale,
+                material.occlusion_strength,
+                if let AlphaMode::Mask { cutoff } = material.alpha_mode {
+                    cutoff
+                } else {
+                    0.0
+                },
+                f32::from(has_normal),
+            ],
         }
     }
 }
@@ -47,6 +65,7 @@ pub(crate) struct GpuMesh {
     pub(crate) vertex_buffer: wgpu::Buffer,
     pub(crate) index_buffer: wgpu::Buffer,
     pub(crate) index_count: u32,
+    pub(crate) bounds_center: Vec3,
     builtin: bool,
 }
 
@@ -67,13 +86,17 @@ impl GpuMesh {
             .positions()
             .iter()
             .zip(mesh.normals())
-            .map(|(position, normal)| MeshVertex {
+            .zip(mesh.uvs())
+            .zip(mesh.tangents())
+            .map(|(((position, normal), uv), tangent)| MeshVertex {
                 position: position.to_array(),
                 normal: normal.to_array(),
+                uv: uv.to_array(),
+                tangent: tangent.to_array(),
             })
             .collect();
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mesh positions and normals"),
+            label: Some("mesh vertices"),
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
@@ -93,6 +116,7 @@ impl GpuMesh {
             vertex_buffer,
             index_buffer,
             index_count,
+            bounds_center: mesh.bounds().center(),
             builtin,
         })
     }
@@ -100,44 +124,294 @@ impl GpuMesh {
 
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) alpha_mode: AlphaMode,
+    pub(crate) double_sided: bool,
     builtin: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ColorSpace {
+    Linear,
+    Srgb,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TextureKey {
+    handle: Handle<TextureData>,
+    color_space: ColorSpace,
+}
+
+struct GpuTexture {
+    view: wgpu::TextureView,
+    builtin: bool,
+}
+
+struct TextureCache {
+    textures: HashMap<TextureKey, GpuTexture>,
+    samplers: HashMap<TextureSampler, wgpu::Sampler>,
+    fallback_view: wgpu::TextureView,
+    fallback_sampler: wgpu::Sampler,
+    mips: MipGenerator,
+    initialized: bool,
+    #[cfg(test)]
+    uploads: usize,
+}
+
+pub(crate) struct UploadContext<'a> {
+    pub(crate) device: &'a wgpu::Device,
+    pub(crate) queue: &'a wgpu::Queue,
+    pub(crate) encoder: &'a mut wgpu::CommandEncoder,
+    pub(crate) material_layout: &'a wgpu::BindGroupLayout,
+}
+
+impl TextureCache {
+    fn new(device: &wgpu::Device) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("neutral white material texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        Self {
+            textures: HashMap::new(),
+            samplers: HashMap::new(),
+            fallback_view: texture.create_view(&Default::default()),
+            fallback_sampler: device.create_sampler(&wgpu::SamplerDescriptor::default()),
+            mips: MipGenerator::new(device),
+            initialized: false,
+            #[cfg(test)]
+            uploads: 0,
+        }
+    }
+
+    fn fallback_init(&mut self, queue: &wgpu::Queue) {
+        if !self.initialized {
+            self.initialized = true;
+            queue.write_texture(
+                self.fallback_view.texture().as_image_copy(),
+                &[255; 4],
+                wgpu::TexelCopyBufferLayout::default(),
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        gpu: &mut UploadContext<'_>,
+        assets: &AssetServer,
+        slot: TextureSlot,
+        color_space: ColorSpace,
+    ) -> Result<Option<(TextureKey, TextureSampler)>, RenderError> {
+        let Some(data) = assets.texture(slot.texture) else {
+            return Ok(None);
+        };
+        let key = TextureKey {
+            handle: slot.texture,
+            color_space,
+        };
+        if let Entry::Vacant(entry) = self.textures.entry(key) {
+            let [width, height] = data.size();
+            let limit = gpu.device.limits().max_texture_dimension_2d;
+            if width > limit || height > limit {
+                return Err(RenderError::TextureSize {
+                    width,
+                    height,
+                    limit,
+                });
+            }
+            let texture = self.mips.upload(
+                gpu.device,
+                gpu.queue,
+                gpu.encoder,
+                data,
+                color_space == ColorSpace::Srgb,
+            );
+            let path = assets.texture_path(key.handle);
+            entry.insert(GpuTexture {
+                view: texture.create_view(&Default::default()),
+                builtin: path.is_some_and(|path| path.is_builtin()),
+            });
+            #[cfg(test)]
+            {
+                self.uploads += 1;
+            }
+        }
+        self.samplers
+            .entry(slot.sampler)
+            .or_insert_with(|| gpu.device.create_sampler(&sampler_descriptor(slot.sampler)));
+        Ok(Some((key, slot.sampler)))
+    }
+
+    fn bindings(
+        &self,
+        prepared: Option<(TextureKey, TextureSampler)>,
+    ) -> (&wgpu::TextureView, &wgpu::Sampler) {
+        match prepared {
+            None => (&self.fallback_view, &self.fallback_sampler),
+            Some((key, sampler)) => (
+                &self
+                    .textures
+                    .get(&key)
+                    .expect("prepared texture is resident")
+                    .view,
+                self.samplers
+                    .get(&sampler)
+                    .expect("prepared sampler is resident"),
+            ),
+        }
+    }
+}
+
+fn sampler_descriptor(sampler: TextureSampler) -> wgpu::SamplerDescriptor<'static> {
+    let address = |wrap| match wrap {
+        TextureWrap::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+        TextureWrap::MirrorRepeat => wgpu::AddressMode::MirrorRepeat,
+        TextureWrap::Repeat => wgpu::AddressMode::Repeat,
+    };
+    let filter = |value| match value {
+        TextureFilter::Nearest => wgpu::FilterMode::Nearest,
+        TextureFilter::Linear => wgpu::FilterMode::Linear,
+    };
+    let mag_filter = filter(sampler.mag_filter);
+    let min_filter = filter(sampler.min_filter);
+    let mipmap_filter = match sampler.mipmap_filter {
+        TextureFilter::Nearest => wgpu::MipmapFilterMode::Nearest,
+        TextureFilter::Linear => wgpu::MipmapFilterMode::Linear,
+    };
+    let anisotropy_clamp = if mag_filter == wgpu::FilterMode::Linear
+        && min_filter == wgpu::FilterMode::Linear
+        && mipmap_filter == wgpu::MipmapFilterMode::Linear
+    {
+        16
+    } else {
+        1
+    };
+    wgpu::SamplerDescriptor {
+        label: Some("material texture sampler"),
+        address_mode_u: address(sampler.wrap_u),
+        address_mode_v: address(sampler.wrap_v),
+        mag_filter,
+        min_filter,
+        mipmap_filter,
+        anisotropy_clamp,
+        lod_max_clamp: if sampler.mipmaps { 32.0 } else { 0.0 },
+        ..Default::default()
+    }
+}
+
+const MATERIAL_SLOTS: usize = 5;
+
+pub(crate) fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let stages = wgpu::ShaderStages::FRAGMENT;
+    let mut entries = [wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: stages,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(size_of::<MaterialUniform>() as u64),
+        },
+        count: None,
+    }; 1 + MATERIAL_SLOTS * 2];
+    for i in 0..MATERIAL_SLOTS {
+        let texture = 1 + 2 * i;
+        entries[texture].binding = texture as u32;
+        entries[texture].ty = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        entries[texture + 1].binding = (texture + 1) as u32;
+        entries[texture + 1].ty = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    }
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("scene material bindings"),
+        entries: &entries,
+    })
 }
 
 impl GpuMaterial {
     fn upload(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
+        gpu: &mut UploadContext<'_>,
+        assets: &AssetServer,
+        textures: &mut TextureCache,
         material: &MaterialData,
         builtin: bool,
-    ) -> Self {
-        // TODO(Phase 6): Mask/Blend and material textures. Stage 5a draws opaque.
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("material factors"),
-            contents: bytemuck::bytes_of(&MaterialUniform::from_data(material)),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mesh material"),
-            layout,
-            entries: &[wgpu::BindGroupEntry {
+    ) -> Result<Self, RenderError> {
+        let mut prepared = [None; MATERIAL_SLOTS];
+        for (entry, (slot, color_space)) in prepared.iter_mut().zip([
+            (material.base_color_texture, ColorSpace::Srgb),
+            (material.metallic_roughness_texture, ColorSpace::Linear),
+            (material.normal_texture, ColorSpace::Linear),
+            (material.occlusion_texture, ColorSpace::Linear),
+            (material.emissive_texture, ColorSpace::Srgb),
+        ]) {
+            if let Some(slot) = slot {
+                *entry = textures.prepare(gpu, assets, slot, color_space)?;
+            }
+        }
+        textures.fallback_init(gpu.queue);
+        let buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("material factors"),
+                contents: bytemuck::bytes_of(&MaterialUniform::from_data(
+                    material,
+                    prepared[2].is_some(),
+                )),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let mut entries =
+            std::array::from_fn::<_, { 1 + MATERIAL_SLOTS * 2 }, _>(|_| wgpu::BindGroupEntry {
                 binding: 0,
                 resource: buffer.as_entire_binding(),
-            }],
-        });
-        Self {
-            bind_group,
-            builtin,
+            });
+        for (i, entry) in prepared.into_iter().enumerate() {
+            let (view, sampler) = textures.bindings(entry);
+            let binding = 1 + 2 * i;
+            entries[binding] = wgpu::BindGroupEntry {
+                binding: binding as u32,
+                resource: wgpu::BindingResource::TextureView(view),
+            };
+            entries[binding + 1] = wgpu::BindGroupEntry {
+                binding: (binding + 1) as u32,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            };
         }
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mesh material"),
+            layout: gpu.material_layout,
+            entries: &entries,
+        });
+        Ok(Self {
+            bind_group,
+            alpha_mode: material.alpha_mode,
+            double_sided: material.double_sided,
+            builtin,
+        })
     }
 }
 
 /// Resident resources for a device and an AssetServer. Clear the user entries
 /// before rendering a scene with a replacement server: handle identity is
 /// local to that server.
-#[derive(Default)]
 pub(crate) struct GpuAssetCache {
     meshes: HashMap<Handle<MeshData>, GpuMesh>,
     materials: HashMap<Handle<MaterialData>, GpuMaterial>,
+    textures: TextureCache,
     #[cfg(test)]
     mesh_uploads: usize,
     #[cfg(test)]
@@ -145,33 +419,52 @@ pub(crate) struct GpuAssetCache {
 }
 
 impl GpuAssetCache {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Self {
+            meshes: HashMap::new(),
+            materials: HashMap::new(),
+            textures: TextureCache::new(device),
+            #[cfg(test)]
+            mesh_uploads: 0,
+            #[cfg(test)]
+            material_uploads: 0,
+        }
+    }
+
     /// Resolve stale handles through the CPU server before looking in the GPU
     /// cache. All stale handles share the same placeholder uploads. The only
     /// allocations are on the first upload of a valid key.
     pub(crate) fn prepare(
         &mut self,
-        device: &wgpu::Device,
-        material_layout: &wgpu::BindGroupLayout,
+        gpu: &mut UploadContext<'_>,
         assets: &AssetServer,
         mesh: Handle<MeshData>,
         material: Handle<MaterialData>,
-    ) -> Option<(Handle<MeshData>, Handle<MaterialData>)> {
+    ) -> Result<(Handle<MeshData>, Handle<MaterialData>), RenderError> {
         let (mesh, mesh_data) = if let Some(data) = assets.mesh(mesh) {
             (mesh, data)
         } else {
             let missing = assets.missing_mesh();
-            (missing, assets.mesh(missing)?)
+            (
+                missing,
+                assets.mesh(missing).ok_or(RenderError::AssetUpload)?,
+            )
         };
         let (material, material_data) = if let Some(data) = assets.material(material) {
             (material, data)
         } else {
             let missing = assets.missing_material();
-            (missing, assets.material(missing)?)
+            (
+                missing,
+                assets.material(missing).ok_or(RenderError::AssetUpload)?,
+            )
         };
 
         if let Entry::Vacant(entry) = self.meshes.entry(mesh) {
             let builtin = assets.mesh_path(mesh).is_some_and(|path| path.is_builtin());
-            entry.insert(GpuMesh::upload(device, mesh_data, builtin)?);
+            entry.insert(
+                GpuMesh::upload(gpu.device, mesh_data, builtin).ok_or(RenderError::AssetUpload)?,
+            );
             #[cfg(test)]
             {
                 self.mesh_uploads += 1;
@@ -182,17 +475,18 @@ impl GpuAssetCache {
                 .material_path(material)
                 .is_some_and(|path| path.is_builtin());
             entry.insert(GpuMaterial::upload(
-                device,
-                material_layout,
+                gpu,
+                assets,
+                &mut self.textures,
                 material_data,
                 builtin,
-            ));
+            )?);
             #[cfg(test)]
             {
                 self.material_uploads += 1;
             }
         }
-        Some((mesh, material))
+        Ok((mesh, material))
     }
 
     pub(crate) fn mesh(&self, handle: Handle<MeshData>) -> Option<&GpuMesh> {
@@ -206,6 +500,7 @@ impl GpuAssetCache {
     pub(crate) fn clear_non_builtin(&mut self) {
         self.meshes.retain(|_, mesh| mesh.builtin);
         self.materials.retain(|_, material| material.builtin);
+        self.textures.textures.retain(|_, texture| texture.builtin);
     }
 
     #[cfg(test)]
@@ -215,6 +510,8 @@ impl GpuAssetCache {
             material_uploads: self.material_uploads,
             resident_meshes: self.meshes.len(),
             resident_materials: self.materials.len(),
+            texture_uploads: self.textures.uploads,
+            resident_textures: self.textures.textures.len(),
         }
     }
 }
@@ -226,17 +523,19 @@ pub(crate) struct CacheStats {
     pub(crate) material_uploads: usize,
     pub(crate) resident_meshes: usize,
     pub(crate) resident_materials: usize,
+    pub(crate) texture_uploads: usize,
+    pub(crate) resident_textures: usize,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Vec3, Vec4};
+    use glam::Vec4;
 
     #[test]
     fn vertex_buffer_layout_matches_interleaved_positions_and_normals() {
         let layout = MeshVertex::layout();
-        assert_eq!(layout.array_stride, 2 * size_of::<[f32; 3]>() as u64);
+        assert_eq!(layout.array_stride, size_of::<[f32; 12]>() as u64);
         assert_eq!(
             layout.attributes[0].offset,
             std::mem::offset_of!(MeshVertex, position) as u64
@@ -244,6 +543,14 @@ mod tests {
         assert_eq!(
             layout.attributes[1].offset,
             std::mem::offset_of!(MeshVertex, normal) as u64
+        );
+        assert_eq!(
+            layout.attributes[2].offset,
+            std::mem::offset_of!(MeshVertex, uv) as u64
+        );
+        assert_eq!(
+            layout.attributes[3].offset,
+            std::mem::offset_of!(MeshVertex, tangent) as u64
         );
     }
 
@@ -255,11 +562,47 @@ mod tests {
             metallic: 0.25,
             roughness: 0.6,
             unlit: true,
+            alpha_mode: AlphaMode::Mask { cutoff: 0.4 },
+            normal_scale: 2.0,
+            occlusion_strength: 0.75,
             ..MaterialData::default()
         };
-        let uniform = MaterialUniform::from_data(&material);
+        let uniform = MaterialUniform::from_data(&material, true);
         assert_eq!(uniform.base_color, material.base_color.to_array());
         assert_eq!(uniform.emissive_metallic, [2.0, 4.0, 8.0, 0.25]);
         assert_eq!(uniform.roughness_unlit, [0.6, 1.0, 0.0, 0.0]);
+        assert_eq!(uniform.normal_occlusion_alpha, [2.0, 0.75, 0.4, 1.0]);
+    }
+
+    #[test]
+    fn anisotropy_requires_all_three_linear_filters() {
+        let all_linear = TextureSampler {
+            wrap_u: TextureWrap::MirrorRepeat,
+            wrap_v: TextureWrap::ClampToEdge,
+            mag_filter: TextureFilter::Linear,
+            min_filter: TextureFilter::Linear,
+            mipmap_filter: TextureFilter::Linear,
+            mipmaps: true,
+        };
+        let desc = sampler_descriptor(all_linear);
+        assert_eq!(desc.address_mode_u, wgpu::AddressMode::MirrorRepeat);
+        assert_eq!(desc.address_mode_v, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(desc.anisotropy_clamp, 16);
+        for sampler in [
+            TextureSampler {
+                mag_filter: TextureFilter::Nearest,
+                ..all_linear
+            },
+            TextureSampler {
+                min_filter: TextureFilter::Nearest,
+                ..all_linear
+            },
+            TextureSampler {
+                mipmap_filter: TextureFilter::Nearest,
+                ..all_linear
+            },
+        ] {
+            assert_eq!(sampler_descriptor(sampler).anisotropy_clamp, 1);
+        }
     }
 }

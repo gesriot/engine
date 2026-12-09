@@ -11,12 +11,15 @@ use std::{
 use anyhow::{Context, Result, ensure};
 
 mod cache;
+#[cfg(test)]
+mod gltf_tests;
 mod ibl;
 #[cfg(test)]
 mod ibl_tests;
 mod pbr;
 #[cfg(test)]
 mod render_tests;
+mod texture;
 mod viewport;
 
 pub use pbr::{PbrFrame, PbrRenderer, RenderError, ViewportCamera, ViewportSettings};

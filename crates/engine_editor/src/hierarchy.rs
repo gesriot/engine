@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use egui::{Button, Sense, Ui};
+use engine_assets::AssetPath;
 use engine_scene::{Tag, Uuid};
 
 use crate::state::{EditorState, Primitive};
@@ -10,14 +11,26 @@ pub(crate) struct Hierarchy {
     collapsed: HashSet<Uuid>,
 }
 
-#[derive(Clone, Copy)]
-struct DraggedEntity(Uuid);
+pub(crate) enum HierarchyDrag {
+    Entity(Uuid),
+    Gltf(AssetPath),
+}
+
+impl HierarchyDrag {
+    fn drop_action(&self, parent: Option<Uuid>) -> Action {
+        match self {
+            Self::Entity(entity) => Action::Move(*entity, parent),
+            Self::Gltf(path) => Action::Import(path.clone(), parent),
+        }
+    }
+}
 
 enum Action {
     Select(Uuid),
     Create(Option<Uuid>, Option<Primitive>),
     Delete(Uuid),
     Move(Uuid, Option<Uuid>),
+    Import(AssetPath, Option<Uuid>),
 }
 
 impl Hierarchy {
@@ -63,15 +76,15 @@ impl Hierarchy {
                                 ui.spacing().interact_size.y,
                             )),
                     );
-                    response.dnd_set_drag_payload(DraggedEntity(uuid));
+                    response.dnd_set_drag_payload(HierarchyDrag::Entity(uuid));
                     if response.clicked() {
                         actions.push(Action::Select(uuid));
                     }
-                    if let Some(child) = response.dnd_release_payload::<DraggedEntity>() {
-                        actions.push(Action::Move(child.0, Some(uuid)));
+                    if let Some(child) = response.dnd_release_payload::<HierarchyDrag>() {
+                        actions.push(child.drop_action(Some(uuid)));
                         self.collapsed.remove(&uuid);
                     }
-                    if response.dnd_hover_payload::<DraggedEntity>().is_some() {
+                    if response.dnd_hover_payload::<HierarchyDrag>().is_some() {
                         ui.painter().rect_stroke(
                             response.rect,
                             3.0,
@@ -115,8 +128,8 @@ impl Hierarchy {
             Sense::click(),
         );
         empty.context_menu(|ui| create_menu(ui, &mut actions));
-        if let Some(child) = empty.dnd_release_payload::<DraggedEntity>() {
-            actions.push(Action::Move(child.0, None));
+        if let Some(child) = empty.dnd_release_payload::<HierarchyDrag>() {
+            actions.push(child.drop_action(None));
         }
 
         for action in actions {
@@ -129,6 +142,7 @@ impl Hierarchy {
                     state.create_entity(parent, primitive)
                 }
                 Action::Delete(uuid) => state.delete_entity(uuid),
+                Action::Import(path, parent) => state.import_gltf(&path, parent),
                 Action::Move(uuid, parent) => {
                     if let Err(error) = state.reparent(uuid, parent) {
                         tracing::warn!(%error, "Hierarchy move rejected");

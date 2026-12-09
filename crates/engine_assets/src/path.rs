@@ -47,6 +47,13 @@ impl AssetPath {
         matches!(self.0, PathKind::Builtin(_))
     }
 
+    pub(crate) fn relative(&self) -> Option<(&str, Option<&str>)> {
+        match &self.0 {
+            PathKind::Relative { path, label } => Some((path, label.as_deref())),
+            PathKind::Builtin(_) => None,
+        }
+    }
+
     pub(crate) fn relative_file(&self) -> Option<&str> {
         match &self.0 {
             PathKind::Relative { path, label: None } => Some(path),

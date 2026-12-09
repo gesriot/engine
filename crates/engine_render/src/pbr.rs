@@ -1,14 +1,14 @@
 //! Scene rendering into a linear HDR attachment, then ACES into the gamma-coded viewport.
 
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AssetServer, EnvironmentMapData, Handle, MaterialData, MeshData};
+use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle, MaterialData, MeshData};
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::{
     ViewportTarget,
-    cache::{GpuAssetCache, MaterialUniform, MeshVertex},
+    cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
     ibl::{BakedEnvironment, IblBaker},
 };
 
@@ -28,6 +28,8 @@ pub enum RenderError {
     Capacity(&'static str),
     #[error("a mesh or material could not be uploaded")]
     AssetUpload,
+    #[error("material texture {width}×{height} exceeds the GPU texture limit {limit}")]
+    TextureSize { width: u32, height: u32, limit: u32 },
     #[error("equirectangular environment {width}×{height} exceeds the GPU texture limit {limit}")]
     EnvironmentSize { width: u32, height: u32, limit: u32 },
 }
@@ -118,6 +120,26 @@ struct GridVertex {
 struct Draw {
     mesh: Handle<MeshData>,
     material: Handle<MaterialData>,
+}
+
+struct BlendDraw {
+    index: usize,
+    distance_squared: f32,
+}
+
+impl BlendDraw {
+    fn new(index: usize, model: Mat4, local_center: Vec3, eye: Vec3) -> Self {
+        // The center of the transformed AABB is the transformed local center.
+        // Its half-extents don't affect ordering and need not be calculated.
+        Self {
+            index,
+            distance_squared: model.transform_point3(local_center).distance_squared(eye),
+        }
+    }
+}
+
+fn sort_blends(draws: &mut [BlendDraw]) {
+    draws.sort_unstable_by(|a, b| b.distance_squared.total_cmp(&a.distance_squared));
 }
 
 /// Storage buffers have at least one slot so the binding is valid even in an
@@ -242,7 +264,9 @@ fn texture_group(
 
 struct ScenePipelines {
     samples: u32,
-    opaque: wgpu::RenderPipeline,
+    opaque: [wgpu::RenderPipeline; 2],
+    mask: [wgpu::RenderPipeline; 2],
+    blend: [wgpu::RenderPipeline; 2],
     sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
 }
@@ -290,15 +314,7 @@ impl Layouts {
                 buffer(2, Stages::FRAGMENT, storage, size_of::<PointData>() as u64),
             ],
         });
-        let material = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("scene material bindings"),
-            entries: &[buffer(
-                0,
-                Stages::FRAGMENT,
-                uniform,
-                size_of::<MaterialUniform>() as u64,
-            )],
-        });
+        let material = material_layout(device);
         let tone = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tone map bindings"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -313,7 +329,7 @@ impl Layouts {
             }],
         });
         let scene_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("opaque scene pipeline layout"),
+            label: Some("PBR material pipeline layout"),
             bind_group_layouts: &[Some(&frame), Some(&material), Some(ibl)],
             immediate_size: 0,
         });
@@ -340,14 +356,16 @@ impl Layouts {
 
 impl ScenePipelines {
     fn new(device: &wgpu::Device, layouts: &Layouts, shaders: &Shaders, samples: u32) -> Self {
-        let make = |label,
+        let make = |fragment,
                     layout: &wgpu::PipelineLayout,
                     shader: &wgpu::ShaderModule,
                     geometry: &[Option<wgpu::VertexBufferLayout<'_>>],
-                    grid,
-                    overlay: bool| {
+                    primitive,
+                    depth_write,
+                    depth_compare,
+                    blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
+                label: Some(fragment),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: shader,
@@ -355,24 +373,11 @@ impl ScenePipelines {
                     compilation_options: Default::default(),
                     buffers: geometry,
                 },
-                primitive: wgpu::PrimitiveState {
-                    topology: if grid {
-                        wgpu::PrimitiveTopology::LineList
-                    } else {
-                        wgpu::PrimitiveTopology::TriangleList
-                    },
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: (!overlay).then_some(wgpu::Face::Back),
-                    ..Default::default()
-                },
+                primitive,
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: Some(!overlay),
-                    depth_compare: Some(if overlay {
-                        wgpu::CompareFunction::LessEqual
-                    } else {
-                        wgpu::CompareFunction::Less
-                    }),
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(depth_compare),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -382,11 +387,11 @@ impl ScenePipelines {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: HDR,
-                        blend: None,
+                        blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -394,26 +399,38 @@ impl ScenePipelines {
                 cache: None,
             })
         };
-        let opaque = make(
-            "opaque PBR",
-            &layouts.scene_pipeline,
-            &shaders.pbr,
-            &[Some(MeshVertex::layout())],
-            false,
-            false,
-        );
+        let mesh_pipelines = |fragment, blend: Option<wgpu::BlendState>| {
+            [Some(wgpu::Face::Back), None].map(|cull_mode| {
+                make(
+                    fragment,
+                    &layouts.scene_pipeline,
+                    &shaders.pbr,
+                    &[Some(MeshVertex::layout())],
+                    wgpu::PrimitiveState {
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode,
+                        ..Default::default()
+                    },
+                    blend.is_none(),
+                    wgpu::CompareFunction::Less,
+                    blend,
+                )
+            })
+        };
         let sky = make(
-            "HDR environment skybox",
+            "fs_main",
             &layouts.sky_pipeline,
             &shaders.sky,
             &[],
+            wgpu::PrimitiveState::default(),
             false,
-            true,
+            wgpu::CompareFunction::LessEqual,
+            None,
         );
         const GRID_ATTRS: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let grid = make(
-            "unlit editor grid",
+            "fs_main",
             &layouts.grid_pipeline,
             &shaders.grid,
             &[Some(wgpu::VertexBufferLayout {
@@ -421,12 +438,19 @@ impl ScenePipelines {
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &GRID_ATTRS,
             })],
-            true,
-            true,
+            wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            false,
+            wgpu::CompareFunction::LessEqual,
+            None,
         );
         Self {
             samples,
-            opaque,
+            opaque: mesh_pipelines("fs_opaque", None),
+            mask: mesh_pipelines("fs_mask", None),
+            blend: mesh_pipelines("fs_blend", Some(wgpu::BlendState::ALPHA_BLENDING)),
             sky,
             grid,
         }
@@ -548,6 +572,9 @@ pub struct PbrRenderer {
     objects: Vec<ObjectData>,
     points: Vec<PointData>,
     draws: Vec<Draw>,
+    opaque_draws: Vec<usize>,
+    masked_draws: Vec<usize>,
+    blended_draws: Vec<BlendDraw>,
     hierarchy_stack: Vec<Entity>,
 }
 
@@ -628,10 +655,13 @@ impl PbrRenderer {
             frame_group,
             grid,
             grid_vertices: vertices.len() as u32,
-            cache: GpuAssetCache::default(),
+            cache: GpuAssetCache::new(device),
             objects: Vec::new(),
             points: Vec::new(),
             draws: Vec::new(),
+            opaque_draws: Vec::new(),
+            masked_draws: Vec::new(),
+            blended_draws: Vec::new(),
             hierarchy_stack: Vec::new(),
         }
     }
@@ -684,20 +714,41 @@ impl PbrRenderer {
         let (environment_handle, intensity, map) =
             self.select_environment(frame.scene, frame.assets);
         let uniforms = self.collect_scene(frame.scene, frame.camera, frame.settings, intensity)?;
-        for draw in &mut self.draws {
-            let (mesh, material) = self
+        self.opaque_draws.clear();
+        self.masked_draws.clear();
+        self.blended_draws.clear();
+        let mut upload = UploadContext {
+            device,
+            queue,
+            encoder,
+            material_layout: &self.layouts.material,
+        };
+        for (index, draw) in self.draws.iter_mut().enumerate() {
+            (draw.mesh, draw.material) =
+                self.cache
+                    .prepare(&mut upload, frame.assets, draw.mesh, draw.material)?;
+            let material = self
                 .cache
-                .prepare(
-                    device,
-                    &self.layouts.material,
-                    frame.assets,
-                    draw.mesh,
-                    draw.material,
-                )
-                .ok_or(RenderError::AssetUpload)?;
-            draw.mesh = mesh;
-            draw.material = material;
+                .material(draw.material)
+                .expect("prepared draw's material is in the GPU cache");
+            match material.alpha_mode {
+                AlphaMode::Opaque => self.opaque_draws.push(index),
+                AlphaMode::Mask { .. } => self.masked_draws.push(index),
+                AlphaMode::Blend => {
+                    let mesh = self
+                        .cache
+                        .mesh(draw.mesh)
+                        .expect("prepared draw's mesh is in the GPU cache");
+                    self.blended_draws.push(BlendDraw::new(
+                        index,
+                        Mat4::from_cols_array_2d(&self.objects[index].model),
+                        mesh.bounds_center,
+                        frame.camera.position,
+                    ));
+                }
+            }
         }
+        sort_blends(&mut self.blended_draws);
         let objects_grew = self
             .object_buffer
             .ensure_capacity(device, self.objects.len());
@@ -777,25 +828,20 @@ impl PbrRenderer {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipelines.opaque);
+            // The three logical geometry passes share these HDR attachments so MSAA
+            // resolves only once, after transparency has been composited in linear space.
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(2, &environment.baked.bind_group, &[]);
-            // TODO(Phase 6): separate Mask/Blend passes. All current draws are opaque.
-            for (i, draw) in self.draws.iter().enumerate() {
-                let mesh = self
-                    .cache
-                    .mesh(draw.mesh)
-                    .expect("prepared draw's mesh is in the GPU cache");
-                let material = self
-                    .cache
-                    .material(draw.material)
-                    .expect("prepared draw's material is in the GPU cache");
-                pass.set_bind_group(1, &material.bind_group, &[]);
-                pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                let instance = i as u32; // count validated by StorageBuffer before encoding
-                pass.draw_indexed(0..mesh.index_count, 0, instance..instance + 1);
-            }
+            self.draw_meshes(
+                &mut pass,
+                &self.pipelines.opaque,
+                self.opaque_draws.iter().copied(),
+            );
+            self.draw_meshes(
+                &mut pass,
+                &self.pipelines.mask,
+                self.masked_draws.iter().copied(),
+            );
             pass.set_pipeline(&self.pipelines.sky);
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(2, &environment.baked.bind_group, &[]);
@@ -806,9 +852,45 @@ impl PbrRenderer {
                 pass.set_vertex_buffer(0, self.grid.slice(..));
                 pass.draw(0..self.grid_vertices, 0..1);
             }
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_bind_group(2, &environment.baked.bind_group, &[]);
+            self.draw_meshes(
+                &mut pass,
+                &self.pipelines.blend,
+                self.blended_draws.iter().map(|draw| draw.index),
+            );
         }
         self.encode_tonemap(encoder, &hdr.tonemap_group, frame.target);
         Ok(())
+    }
+
+    fn draw_meshes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &[wgpu::RenderPipeline; 2],
+        draws: impl Iterator<Item = usize>,
+    ) {
+        let mut previous_side_mode = None;
+        for index in draws {
+            let draw = &self.draws[index];
+            let mesh = self
+                .cache
+                .mesh(draw.mesh)
+                .expect("prepared draw's mesh is in the GPU cache");
+            let material = self
+                .cache
+                .material(draw.material)
+                .expect("prepared draw's material is in the GPU cache");
+            if previous_side_mode != Some(material.double_sided) {
+                pass.set_pipeline(&pipelines[usize::from(material.double_sided)]);
+                previous_side_mode = Some(material.double_sided);
+            }
+            pass.set_bind_group(1, &material.bind_group, &[]);
+            pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+            pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            let instance = index as u32; // count validated by StorageBuffer before encoding
+            pass.draw_indexed(0..mesh.index_count, 0, instance..instance + 1);
+        }
     }
 
     fn select_environment<'a>(
@@ -935,6 +1017,7 @@ pub(crate) mod tests {
     use std::mem::offset_of;
 
     use super::*;
+    use crate::cache::MaterialUniform;
 
     pub(crate) fn verify_shader_layout(
         source: &str,
@@ -998,9 +1081,42 @@ pub(crate) mod tests {
             MaterialUniform,
             base_color,
             emissive_metallic,
-            roughness_unlit
+            roughness_unlit,
+            normal_occlusion_alpha
         );
         Ok(())
+    }
+
+    #[test]
+    fn sorted_blends_use_world_bounds_center_distance() {
+        let eye = Vec3::new(1.0, 1.0, 1.0);
+        let mut draws = [
+            BlendDraw::new(
+                0,
+                Mat4::from_translation(eye + Vec3::Z * 2.0),
+                Vec3::ZERO,
+                eye,
+            ),
+            BlendDraw::new(
+                1,
+                Mat4::from_translation(eye + Vec3::X * 3.0),
+                Vec3::ZERO,
+                eye,
+            ),
+            // A large local center offset puts this mesh farthest despite its near origin.
+            BlendDraw::new(
+                2,
+                Mat4::from_scale_rotation_translation(
+                    Vec3::new(2.0, 1.0, 1.0),
+                    glam::Quat::from_rotation_y(0.5),
+                    eye,
+                ),
+                Vec3::X * 4.0,
+                eye,
+            ),
+        ];
+        sort_blends(&mut draws);
+        assert_eq!(draws.map(|draw| draw.index), [2, 1, 0]);
     }
 
     #[test]

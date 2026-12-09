@@ -23,12 +23,24 @@ struct MaterialUniform {
     base_color: vec4<f32>,
     emissive_metallic: vec4<f32>,
     roughness_unlit: vec4<f32>,
+    // Normal scale, occlusion strength, alpha cutoff, and whether a normal map is authored.
+    normal_occlusion_alpha: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> objects: array<ObjectData>;
 @group(0) @binding(2) var<storage, read> points: array<PointData>;
 @group(1) @binding(0) var<uniform> material: MaterialUniform;
+@group(1) @binding(1) var base_color_texture: texture_2d<f32>;
+@group(1) @binding(2) var base_color_sampler: sampler;
+@group(1) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
+@group(1) @binding(4) var metallic_roughness_sampler: sampler;
+@group(1) @binding(5) var normal_texture: texture_2d<f32>;
+@group(1) @binding(6) var normal_sampler: sampler;
+@group(1) @binding(7) var occlusion_texture: texture_2d<f32>;
+@group(1) @binding(8) var occlusion_sampler: sampler;
+@group(1) @binding(9) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(10) var emissive_sampler: sampler;
 @group(2) @binding(0) var diffuse_ibl: texture_cube<f32>;
 @group(2) @binding(1) var specular_ibl: texture_cube<f32>;
 @group(2) @binding(2) var brdf_lut: texture_2d<f32>;
@@ -41,20 +53,30 @@ struct VertexOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world_position: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) world_tangent: vec3<f32>,
+    @location(4) @interpolate(flat) handedness: f32,
 }
 
 @vertex
 fn vs_main(
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
     @builtin(instance_index) object_index: u32,
 ) -> VertexOut {
     let object = objects[object_index];
     let world = object.model * vec4<f32>(position, 1.0);
+    let linear_model = mat3x3<f32>(object.model[0].xyz, object.model[1].xyz, object.model[2].xyz);
+    let orientation = select(1.0, -1.0, determinant(linear_model) < 0.0);
     return VertexOut(
         frame.view_projection * world,
         world.xyz,
         (object.normal_matrix * vec4<f32>(normal, 0.0)).xyz,
+        uv,
+        linear_model * tangent.xyz,
+        tangent.w * orientation,
     );
 }
 
@@ -105,23 +127,73 @@ fn direct_brdf(
     return (lambert + f * (d * vis)) * ndotl;
 }
 
-@fragment
-fn fs_main(fragment: VertexOut) -> @location(0) vec4<f32> {
-    let base_color = clamp(material.base_color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+struct SurfaceSample {
+    color: vec4<f32>,
+    normal: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    occlusion: f32,
+    emissive: vec3<f32>,
+}
+
+fn surface_sample(fragment: VertexOut, front_facing: bool) -> SurfaceSample {
+    // The sRGB base-color and emissive views decode RGB on sampling;
+    // the alpha channel and the other three texture slots stay linear.
+    let color = clamp(
+        material.base_color * textureSample(base_color_texture, base_color_sampler, fragment.uv),
+        vec4<f32>(0.0), vec4<f32>(1.0),
+    );
     if material.roughness_unlit.y > 0.5 {
-        // Unlit colors skip lighting and exposure, not the common display pass.
-        return vec4<f32>(base_color, 1.0);
+        return SurfaceSample(color, vec3<f32>(0.0), 0.0, 0.0, 1.0, vec3<f32>(0.0));
     }
 
-    let normal = normalize_or_zero(fragment.world_normal);
+    let n = normalize_or_zero(fragment.world_normal);
+    var normal = n;
+    if material.normal_occlusion_alpha.w > 0.5 {
+        let tangent_space = 2.0 * textureSample(normal_texture, normal_sampler, fragment.uv).xyz - 1.0;
+        let tangent = fragment.world_tangent - n * dot(n, fragment.world_tangent);
+        if dot(tangent, tangent) > 1e-16 {
+            let t = normalize_or_zero(tangent);
+            // The bitangent points toward image-up (decreasing V), so +Y
+            // in the normal map needs no green-channel inversion.
+            let b = cross(n, t) * fragment.handedness;
+            let xy = tangent_space.xy * material.normal_occlusion_alpha.x;
+            let perturbed = t * xy.x + b * xy.y + n * tangent_space.z;
+            if dot(perturbed, perturbed) > 1e-16 {
+                normal = normalize_or_zero(perturbed);
+            }
+        }
+    }
+    // The complete shading normal, including the map perturbation, is reversed
+    // for the back faces of double-sided materials.
+    normal = select(-normal, normal, front_facing);
+
+    let mr = textureSample(metallic_roughness_texture, metallic_roughness_sampler, fragment.uv);
+    let metallic = clamp(material.emissive_metallic.w * mr.b, 0.0, 1.0);
+    let roughness = clamp(material.roughness_unlit.x * mr.g, 0.045, 1.0);
+    let ao = textureSample(occlusion_texture, occlusion_sampler, fragment.uv).r;
+    let occlusion = mix(1.0, ao, clamp(material.normal_occlusion_alpha.y, 0.0, 1.0));
+    let emissive = material.emissive_metallic.rgb
+        * textureSample(emissive_texture, emissive_sampler, fragment.uv).rgb;
+    return SurfaceSample(color, normal, metallic, roughness, occlusion, emissive);
+}
+
+fn shade(fragment: VertexOut, surface: SurfaceSample) -> vec3<f32> {
+    let base_color = surface.color.rgb;
+    if material.roughness_unlit.y > 0.5 {
+        // Unlit colors skip lighting and exposure, not the common display pass.
+        return base_color;
+    }
+
+    let normal = surface.normal;
     let view = normalize_or_zero(frame.eye_exposure.xyz - fragment.world_position);
-    let metallic = clamp(material.emissive_metallic.w, 0.0, 1.0);
-    let roughness = clamp(material.roughness_unlit.x, 0.045, 1.0);
+    let metallic = surface.metallic;
+    let roughness = surface.roughness;
     let alpha = roughness * roughness;
     let alpha2 = alpha * alpha;
     let f0 = mix(vec3<f32>(0.04), base_color, metallic);
     let diffuse_color = (1.0 - metallic) * base_color;
-    var radiance = material.emissive_metallic.rgb;
+    var radiance = surface.emissive;
     if frame.environment.x > 0.0 {
         let ndotv = clamp(dot(normal, view), 0.0, 1.0);
         let diffuse = textureSampleLevel(diffuse_ibl, ibl_sampler, normal, 0.0).rgb
@@ -132,7 +204,7 @@ fn fs_main(fragment: VertexOut) -> @location(0) vec4<f32> {
         ).rgb;
         let ab = textureSampleLevel(brdf_lut, ibl_sampler, vec2<f32>(ndotv, roughness), 0.0).rg;
         let specular = prefiltered * (f0 * ab.x + ab.y);
-        radiance += (diffuse + specular) * frame.environment.x;
+        radiance += (diffuse + specular) * frame.environment.x * surface.occlusion;
     }
 
     let to_sun = normalize_or_zero(-frame.sun_direction.xyz);
@@ -156,6 +228,27 @@ fn fs_main(fragment: VertexOut) -> @location(0) vec4<f32> {
         radiance += illuminance * direct_brdf(normal, view, to_light, diffuse_color, f0, alpha2);
     }
 
-    let exposed = clamp(radiance * frame.eye_exposure.w, vec3<f32>(0.0), vec3<f32>(HALF_MAX));
-    return vec4<f32>(exposed, 1.0);
+    return clamp(radiance * frame.eye_exposure.w, vec3<f32>(0.0), vec3<f32>(HALF_MAX));
+}
+
+@fragment
+fn fs_opaque(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let surface = surface_sample(fragment, front_facing);
+    return vec4<f32>(shade(fragment, surface), 1.0);
+}
+
+@fragment
+fn fs_mask(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    // Take derivative-dependent samples before a potentially divergent discard.
+    let surface = surface_sample(fragment, front_facing);
+    if surface.color.a < material.normal_occlusion_alpha.z {
+        discard;
+    }
+    return vec4<f32>(shade(fragment, surface), 1.0);
+}
+
+@fragment
+fn fs_blend(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let surface = surface_sample(fragment, front_facing);
+    return vec4<f32>(shade(fragment, surface), surface.color.a);
 }

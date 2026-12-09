@@ -287,13 +287,13 @@ fn deserialize_mesh(
     let addresses: MeshAddresses<'static> = value.clone().into_rust()?;
     let (mesh, source_mesh_path) = context.resolve_asset(
         addresses.mesh.into_owned(),
-        |assets, path| assets.mesh_handle(path),
+        AssetServer::load_mesh,
         context.assets.missing_mesh(),
         "mesh",
     );
     let (material, source_material_path) = context.resolve_asset(
         addresses.material.into_owned(),
-        |assets, path| assets.material_handle(path),
+        AssetServer::load_material,
         context.assets.missing_material(),
         "material",
     );
@@ -488,7 +488,7 @@ mod tests {
             .expect("the mesh entry is registered");
         let mut scene = Scene::new();
         let entity = scene.spawn()?;
-        let mesh_path = r"Missing\model.glb#Part";
+        let mesh_path = r"Missing\model.glb#mesh0.0";
         let material_path = "../bad-material.ron";
         let authored = fixture_addresses(mesh_path, material_path);
         let buffer = LogBuffer::new(8);
@@ -512,7 +512,11 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert!(entries.iter().all(|entry| entry.level == Level::ERROR));
         assert!(entries[0].message.contains(mesh_path));
-        assert!(entries[0].message.contains("asset not loaded"));
+        assert!(
+            entries[0]
+                .message
+                .contains("using placeholder for unavailable asset")
+        );
         assert!(entries[1].message.contains(material_path));
         assert!(entries[1].message.contains("invalid asset path"));
         assert_eq!(

@@ -155,7 +155,14 @@ impl TabViewer for Viewer<'_> {
                 return inspector::show(ui, self.editor);
             }
             Tab::Console => return self.editor.console.show(ui, &self.editor.logs),
-            Tab::Assets => return self.editor.asset_browser.show(ui),
+            Tab::Assets => {
+                if let Some(path) = self.editor.asset_browser.show(ui)
+                    && let Err(error) = self.editor.import_gltf(&path, None)
+                {
+                    tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
+                }
+                return;
+            }
         }
 
         viewport_header(ui, self.settings);
