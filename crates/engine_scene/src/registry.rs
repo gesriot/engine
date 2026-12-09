@@ -1,0 +1,491 @@
+use engine_assets::{AssetError, AssetPath, AssetServer, Handle};
+use hecs::Component;
+use ron::Value;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::{
+    CameraComponent, Entity, LightComponent, MeshComponent, Scene, SceneError, Tag, Transform,
+};
+
+pub struct SerializeContext<'a> {
+    pub assets: &'a AssetServer,
+}
+
+pub struct DeserializeContext<'a> {
+    pub assets: &'a mut AssetServer,
+}
+
+impl DeserializeContext<'_> {
+    fn resolve_asset<T>(
+        &self,
+        address: String,
+        find: impl FnOnce(&AssetServer, &AssetPath) -> Result<Handle<T>, AssetError>,
+        fallback: Handle<T>,
+        field: &'static str,
+    ) -> (Handle<T>, Option<String>) {
+        match address.parse().and_then(|path| find(self.assets, &path)) {
+            Ok(handle) => (handle, None),
+            Err(error) => {
+                tracing::error!(path = %address, field, %error, "using placeholder for unavailable asset");
+                (fallback, Some(address))
+            }
+        }
+    }
+}
+
+type SerializeEntity =
+    fn(&Scene, Entity, &SerializeContext<'_>) -> Result<Option<Value>, SceneError>;
+type DeserializeInto =
+    fn(&mut Scene, Entity, &Value, &mut DeserializeContext<'_>) -> Result<(), SceneError>;
+type CloneComponent = fn(&Scene, Entity, &mut Scene, Entity) -> Result<(), SceneError>;
+type InsertDefault = fn(&mut Scene, Entity, &AssetServer) -> Result<(), SceneError>;
+
+/// An entry for one authored component. Hierarchy, UUIDs, and derived transforms
+/// are handled by Scene itself and never appear here.
+pub struct ComponentEntry {
+    type_name: &'static str,
+    serialize: SerializeEntity,
+    deserialize: DeserializeInto,
+    clone_component: CloneComponent,
+    default: InsertDefault,
+    remove_component: fn(&mut Scene, Entity) -> Result<(), SceneError>,
+    has: fn(&Scene, Entity) -> bool,
+}
+
+impl ComponentEntry {
+    pub fn type_name(&self) -> &'static str {
+        self.type_name
+    }
+
+    pub fn serialize_entity(
+        &self,
+        scene: &Scene,
+        entity: Entity,
+        context: &SerializeContext<'_>,
+    ) -> Result<Option<Value>, SceneError> {
+        scene.check_entity(entity)?;
+        (self.serialize)(scene, entity, context)
+    }
+
+    pub fn deserialize_into(
+        &self,
+        scene: &mut Scene,
+        entity: Entity,
+        value: &Value,
+        context: &mut DeserializeContext<'_>,
+    ) -> Result<(), SceneError> {
+        scene.check_entity(entity)?;
+        (self.deserialize)(scene, entity, value, context)
+    }
+
+    pub fn clone_entity_component(
+        &self,
+        source: &Scene,
+        from: Entity,
+        destination: &mut Scene,
+        to: Entity,
+    ) -> Result<(), SceneError> {
+        source.check_entity(from)?;
+        destination.check_entity(to)?;
+        (self.clone_component)(source, from, destination, to)
+    }
+
+    pub fn insert_default(
+        &self,
+        scene: &mut Scene,
+        entity: Entity,
+        assets: &AssetServer,
+    ) -> Result<(), SceneError> {
+        scene.check_entity(entity)?;
+        (self.default)(scene, entity, assets)
+    }
+
+    pub fn remove(&self, scene: &mut Scene, entity: Entity) -> Result<(), SceneError> {
+        (self.remove_component)(scene, entity)
+    }
+
+    pub fn has_component(&self, scene: &Scene, entity: Entity) -> bool {
+        (self.has)(scene, entity)
+    }
+
+    fn plain<T>() -> Self
+    where
+        T: Component + Clone + Default + Serialize + DeserializeOwned,
+    {
+        Self {
+            type_name: std::any::type_name::<T>()
+                .rsplit("::")
+                .next()
+                .expect("a registered component type has a Rust type name"),
+            serialize: |scene, entity, _| {
+                scene
+                    .component::<T>(entity)
+                    .map(|value| to_value(&*value))
+                    .transpose()
+            },
+            deserialize: |scene, entity, value, _| {
+                scene.set_component(entity, value.clone().into_rust::<T>()?)
+            },
+            clone_component: clone_component::<T>,
+            default: |scene, entity, _| scene.set_component(entity, T::default()),
+            remove_component: Scene::remove_component::<T>,
+            has: has_component::<T>,
+        }
+    }
+
+    fn mesh() -> Self {
+        Self {
+            type_name: "MeshComponent",
+            serialize: serialize_mesh,
+            deserialize: deserialize_mesh,
+            clone_component: clone_component::<MeshComponent>,
+            default: |scene, entity, assets| {
+                let mesh = assets.mesh_handle(&"builtin://cube".parse()?)?;
+                let material = assets.material_handle(&"builtin://default_material".parse()?)?;
+                scene.set_mesh(entity, MeshComponent::new(mesh, material))
+            },
+            remove_component: Scene::remove_component::<MeshComponent>,
+            has: has_component::<MeshComponent>,
+        }
+    }
+}
+
+pub struct ComponentRegistry {
+    entries: [ComponentEntry; 5],
+}
+
+impl Default for ComponentRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ComponentRegistry {
+    pub fn new() -> Self {
+        Self {
+            entries: [
+                ComponentEntry::plain::<Tag>(),
+                ComponentEntry::plain::<Transform>(),
+                ComponentEntry::plain::<CameraComponent>(),
+                ComponentEntry::mesh(),
+                ComponentEntry::plain::<LightComponent>(),
+            ],
+        }
+    }
+
+    pub fn entries(&self) -> &[ComponentEntry] {
+        &self.entries
+    }
+
+    pub fn get(&self, type_name: &str) -> Option<&ComponentEntry> {
+        self.entries
+            .iter()
+            .find(|entry| entry.type_name() == type_name)
+    }
+}
+
+fn has_component<T: Component>(scene: &Scene, entity: Entity) -> bool {
+    scene.component::<T>(entity).is_some()
+}
+
+fn clone_component<T: Component + Clone>(
+    source: &Scene,
+    from: Entity,
+    destination: &mut Scene,
+    to: Entity,
+) -> Result<(), SceneError> {
+    if let Some(component) = source.component::<T>(from) {
+        destination.set_component(to, (*component).clone())?;
+    } else {
+        destination.remove_component::<T>(to)?;
+    }
+    Ok(())
+}
+
+fn to_value<T: Serialize>(value: &T) -> Result<Value, SceneError> {
+    // RON exposes a Value deserializer, but no direct serde serializer to Value.
+    // The intermediate string stays in memory; no scene file I/O occurs.
+    Ok(ron::from_str(&ron::to_string(value)?)?)
+}
+
+#[derive(Serialize, Deserialize)]
+struct MeshAddresses<'a> {
+    mesh: std::borrow::Cow<'a, str>,
+    material: std::borrow::Cow<'a, str>,
+}
+
+fn serialize_mesh(
+    scene: &Scene,
+    entity: Entity,
+    context: &SerializeContext<'_>,
+) -> Result<Option<Value>, SceneError> {
+    let Some(mesh) = scene.component::<MeshComponent>(entity) else {
+        return Ok(None);
+    };
+    let addresses = MeshAddresses {
+        mesh: asset_address(
+            mesh.source_mesh_path.as_deref(),
+            context.assets.mesh_path(mesh.mesh),
+            "mesh",
+        )?,
+        material: asset_address(
+            mesh.source_material_path.as_deref(),
+            context.assets.material_path(mesh.material),
+            "material",
+        )?,
+    };
+    Ok(Some(to_value(&addresses)?))
+}
+
+fn asset_address<'a>(
+    original: Option<&'a str>,
+    current: Option<&AssetPath>,
+    kind: &'static str,
+) -> Result<std::borrow::Cow<'a, str>, SceneError> {
+    if let Some(original) = original {
+        Ok(original.into())
+    } else {
+        Ok(current
+            .ok_or(SceneError::UnmappedAssetHandle(kind))?
+            .to_string()
+            .into())
+    }
+}
+
+fn deserialize_mesh(
+    scene: &mut Scene,
+    entity: Entity,
+    value: &Value,
+    context: &mut DeserializeContext<'_>,
+) -> Result<(), SceneError> {
+    let addresses: MeshAddresses<'static> = value.clone().into_rust()?;
+    let (mesh, source_mesh_path) = context.resolve_asset(
+        addresses.mesh.into_owned(),
+        AssetServer::mesh_handle,
+        context.assets.missing_mesh(),
+        "mesh",
+    );
+    let (material, source_material_path) = context.resolve_asset(
+        addresses.material.into_owned(),
+        AssetServer::material_handle,
+        context.assets.missing_material(),
+        "material",
+    );
+    scene.set_mesh(
+        entity,
+        MeshComponent {
+            mesh,
+            material,
+            source_mesh_path,
+            source_material_path,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_core::logging::LogBuffer;
+    use glam::{Quat, Vec3};
+    use tracing::Level;
+    use tracing_subscriber::prelude::*;
+
+    use super::*;
+    use crate::{LightKind, TransformDirty};
+
+    fn fixture_addresses(mesh: &str, material: &str) -> Value {
+        [("mesh", mesh), ("material", material)]
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn round_trip_each_registered_component_through_ron_value() -> Result<(), SceneError> {
+        let mut assets = AssetServer::new()?;
+        let registry = ComponentRegistry::new();
+        assert_eq!(
+            registry
+                .entries()
+                .iter()
+                .map(ComponentEntry::type_name)
+                .collect::<Vec<_>>(),
+            [
+                "Tag",
+                "Transform",
+                "CameraComponent",
+                "MeshComponent",
+                "LightComponent"
+            ],
+        );
+        let mut scene = Scene::new();
+        let src = scene.spawn()?;
+        let dst = scene.spawn()?;
+        let tag = Tag("Тестовый куб".into());
+        let transform = Transform {
+            position: Vec3::new(1.0, -2.0, 3.0),
+            rotation: Quat::from_rotation_y(0.3),
+            scale: Vec3::new(2.0, 3.0, 4.0),
+        };
+        let camera = CameraComponent {
+            vertical_fov: 1.5,
+            near: 0.3,
+            far: 2.0,
+        };
+        let light = LightComponent {
+            kind: LightKind::Point { range: 12.0 },
+            color: Vec3::new(1.0, 0.5, 0.3),
+            intensity: 10.0,
+        };
+        let mesh_path: AssetPath = "builtin://cube".parse()?;
+        let material_path: AssetPath = "builtin://default_material".parse()?;
+        let mesh = MeshComponent::new(
+            assets.mesh_handle(&mesh_path)?,
+            assets.material_handle(&material_path)?,
+        );
+        scene.set_tag(src, tag.clone())?;
+        scene.set_transform(src, transform)?;
+        scene.set_camera(src, camera)?;
+        scene.set_light(src, light)?;
+        scene.set_mesh(src, mesh.clone())?;
+        scene.propagate_transforms();
+        for entry in registry.entries() {
+            let value = entry
+                .serialize_entity(&scene, src, &SerializeContext { assets: &assets })?
+                .expect("the fixture has all registered components");
+            entry.deserialize_into(
+                &mut scene,
+                dst,
+                &value,
+                &mut DeserializeContext {
+                    assets: &mut assets,
+                },
+            )?;
+            let roundtrip =
+                entry.serialize_entity(&scene, dst, &SerializeContext { assets: &assets })?;
+            assert_eq!(roundtrip, Some(value));
+            assert!(entry.has_component(&scene, dst));
+        }
+        assert_eq!(scene.component::<Tag>(dst).as_deref(), Some(&tag));
+        assert_eq!(
+            scene.component::<Transform>(dst).as_deref(),
+            Some(&transform)
+        );
+        assert_eq!(
+            scene.component::<CameraComponent>(dst).as_deref(),
+            Some(&camera)
+        );
+        assert_eq!(
+            scene.component::<LightComponent>(dst).as_deref(),
+            Some(&light)
+        );
+        assert_eq!(
+            scene.component::<MeshComponent>(dst).as_deref(),
+            Some(&mesh)
+        );
+        assert!(assets.mesh(mesh.mesh).is_some() && assets.material(mesh.material).is_some());
+        assert!(
+            scene
+                .component::<TransformDirty>(dst)
+                .is_some_and(|flag| flag.0)
+        );
+        // Unit and struct light variants share the same RON representation contract.
+        let directional = LightComponent::default();
+        assert_eq!(
+            to_value(&directional)?.into_rust::<LightComponent>()?,
+            directional
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_and_invalid_asset_paths_log_errors_and_round_trip_verbatim()
+    -> Result<(), SceneError> {
+        let mut assets = AssetServer::new()?;
+        let registry = ComponentRegistry::new();
+        let entry = registry
+            .get("MeshComponent")
+            .expect("the mesh entry is registered");
+        let mut scene = Scene::new();
+        let entity = scene.spawn()?;
+        let mesh_path = r"Missing\model.glb#Part";
+        let material_path = "../bad-material.ron";
+        let authored = fixture_addresses(mesh_path, material_path);
+        let buffer = LogBuffer::new(8);
+        let subscriber = tracing_subscriber::registry().with(buffer.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            entry.deserialize_into(
+                &mut scene,
+                entity,
+                &authored,
+                &mut DeserializeContext {
+                    assets: &mut assets,
+                },
+            )
+        })?;
+        let mesh = scene
+            .component::<MeshComponent>(entity)
+            .expect("unavailable assets must not prevent mesh creation");
+        assert_eq!(mesh.mesh, assets.missing_mesh());
+        assert_eq!(mesh.material, assets.missing_material());
+        assert_eq!(mesh.source_mesh_path.as_deref(), Some(mesh_path));
+        assert_eq!(mesh.source_material_path.as_deref(), Some(material_path));
+        let entries = buffer.snapshot();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.level == Level::ERROR));
+        assert!(entries[0].message.contains(mesh_path));
+        assert!(entries[0].message.contains("asset not loaded"));
+        assert!(entries[1].message.contains(material_path));
+        assert!(entries[1].message.contains("invalid asset path"));
+        assert_eq!(
+            entry.serialize_entity(&scene, entity, &SerializeContext { assets: &assets })?,
+            Some(authored)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inserting_defaults_and_removing_optional_components_protects_required_transform()
+    -> Result<(), SceneError> {
+        let assets = AssetServer::new()?;
+        let registry = ComponentRegistry::new();
+        let mut scene = Scene::new();
+        let entity = scene.spawn()?;
+        scene.propagate_transforms();
+        for entry in registry.entries() {
+            entry.insert_default(&mut scene, entity, &assets)?;
+            assert!(entry.has_component(&scene, entity));
+            if entry.type_name() == "Transform" {
+                assert!(matches!(
+                    entry.remove(&mut scene, entity),
+                    Err(SceneError::RequiredComponent("Transform"))
+                ));
+                assert!(
+                    scene
+                        .component::<TransformDirty>(entity)
+                        .is_some_and(|flag| flag.0)
+                );
+            } else {
+                if entry.type_name() == "MeshComponent" {
+                    let mesh = scene
+                        .component::<MeshComponent>(entity)
+                        .expect("default mesh was inserted");
+                    assert_eq!(
+                        assets
+                            .mesh_path(mesh.mesh)
+                            .map(ToString::to_string)
+                            .as_deref(),
+                        Some("builtin://cube")
+                    );
+                    assert_eq!(mesh.source_mesh_path, None);
+                }
+                entry.remove(&mut scene, entity)?;
+                assert!(!entry.has_component(&scene, entity));
+                assert!(
+                    entry
+                        .serialize_entity(&scene, entity, &SerializeContext { assets: &assets })?
+                        .is_none()
+                );
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,738 @@
+use std::{
+    any::TypeId,
+    collections::{HashMap, hash_map::Entry},
+};
+
+use glam::Mat4;
+use hecs::{Component, Ref, World};
+
+use crate::{
+    CameraComponent, Children, ComponentRegistry, Entity, GlobalTransform, LightComponent,
+    MeshComponent, Parent, RenderGlobalTransform, SceneError, Tag, Transform, TransformDirty, Uuid,
+};
+
+#[derive(Default)]
+pub struct Scene {
+    world: World,
+    by_uuid: HashMap<Uuid, Entity>,
+    roots: Vec<Entity>,
+    dirty_roots: Vec<Entity>,
+    transform_stack: Vec<(Entity, Mat4)>,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn spawn(&mut self) -> Result<Entity, SceneError> {
+        self.spawn_with_uuid(Uuid::new_v4())
+    }
+
+    pub fn spawn_with_uuid(&mut self, uuid: Uuid) -> Result<Entity, SceneError> {
+        let Entry::Vacant(entry) = self.by_uuid.entry(uuid) else {
+            return Err(SceneError::DuplicateUuid(uuid));
+        };
+        let entity = self.world.spawn((
+            uuid,
+            Transform::default(),
+            GlobalTransform(Mat4::IDENTITY),
+            RenderGlobalTransform(Mat4::IDENTITY),
+            TransformDirty(true),
+        ));
+        entry.insert(entity);
+        self.roots.push(entity);
+        Ok(entity)
+    }
+
+    pub fn entity_by_uuid(&self, uuid: Uuid) -> Option<Entity> {
+        self.by_uuid.get(&uuid).copied()
+    }
+
+    pub fn uuid(&self, entity: Entity) -> Option<Uuid> {
+        self.component::<Uuid>(entity).map(|uuid| *uuid)
+    }
+
+    /// Components can be read without exposing mutable ECS access, so callers
+    /// cannot change UUIDs or bypass the hierarchy and dirty-flag invariants.
+    pub fn component<T: Component>(&self, entity: Entity) -> Option<Ref<'_, T>> {
+        self.world.get::<&T>(entity).ok()
+    }
+
+    pub fn set_transform(
+        &mut self,
+        entity: Entity,
+        transform: Transform,
+    ) -> Result<(), SceneError> {
+        self.set_component(entity, transform)
+    }
+
+    pub fn set_tag(&mut self, entity: Entity, tag: Tag) -> Result<(), SceneError> {
+        self.set_component(entity, tag)
+    }
+
+    pub fn set_camera(
+        &mut self,
+        entity: Entity,
+        camera: CameraComponent,
+    ) -> Result<(), SceneError> {
+        self.set_component(entity, camera)
+    }
+
+    pub fn set_light(&mut self, entity: Entity, light: LightComponent) -> Result<(), SceneError> {
+        self.set_component(entity, light)
+    }
+
+    pub fn set_mesh(&mut self, entity: Entity, mesh: MeshComponent) -> Result<(), SceneError> {
+        self.set_component(entity, mesh)
+    }
+
+    pub fn roots(&self) -> &[Entity] {
+        &self.roots
+    }
+
+    pub fn children(&self, entity: Entity) -> Option<Ref<'_, Children>> {
+        self.component(entity)
+    }
+
+    pub fn parent(&self, entity: Entity) -> Option<Entity> {
+        parent_of(&self.world, entity)
+    }
+
+    /// Append a child to the new parent's children, or to the ordered roots.
+    pub fn set_parent(&mut self, child: Entity, parent: Option<Entity>) -> Result<(), SceneError> {
+        self.reparent(child, parent, None)
+    }
+
+    /// Interpret `index` after taking the child out of its previous sibling list.
+    pub fn set_parent_at_index(
+        &mut self,
+        child: Entity,
+        parent: Option<Entity>,
+        index: usize,
+    ) -> Result<(), SceneError> {
+        self.reparent(child, parent, Some(index))
+    }
+
+    pub fn remove_parent(&mut self, child: Entity) -> Result<(), SceneError> {
+        self.set_parent(child, None)
+    }
+
+    fn reparent(
+        &mut self,
+        child: Entity,
+        parent: Option<Entity>,
+        index: Option<usize>,
+    ) -> Result<(), SceneError> {
+        self.check_entity(child)?;
+        if let Some(parent) = parent {
+            self.check_entity(parent)?;
+            if parent == child {
+                return Err(SceneError::SelfParent(child));
+            }
+            let mut ancestor = self.parent(parent);
+            while let Some(entity) = ancestor {
+                if entity == child {
+                    return Err(SceneError::ParentCycle { child, parent });
+                }
+                ancestor = self.parent(entity);
+            }
+        }
+
+        let old_parent = self.parent(child);
+        let destination_len = match parent {
+            None => self.roots.len(),
+            Some(parent) => self.children(parent).map_or(0, |children| children.0.len()),
+        };
+        let len = destination_len - usize::from(old_parent == parent);
+        let index = index.unwrap_or(len);
+        if index > len {
+            return Err(SceneError::SiblingIndex { index, len });
+        }
+
+        self.detach_from_siblings(child, old_parent);
+        match parent {
+            None => self.roots.insert(index, child),
+            Some(parent) => {
+                if self.children(parent).is_some() {
+                    self.world
+                        .get::<&mut Children>(parent)
+                        .expect("the destination parent has a nonempty child list")
+                        .0
+                        .insert(index, child);
+                } else {
+                    self.world
+                        .insert_one(parent, Children(vec![child]))
+                        .expect("the validated destination parent is alive");
+                }
+                self.world
+                    .insert_one(child, Parent(parent))
+                    .expect("the validated child is alive");
+            }
+        }
+        self.mark_dirty(child);
+        Ok(())
+    }
+
+    fn detach_from_siblings(&mut self, child: Entity, parent: Option<Entity>) {
+        if let Some(parent) = parent {
+            let empty = {
+                let mut children = self
+                    .world
+                    .get::<&mut Children>(parent)
+                    .expect("a child's parent has a nonempty child list");
+                remove_sibling(&mut children.0, child);
+                children.0.is_empty()
+            };
+            if empty {
+                self.world
+                    .remove_one::<Children>(parent)
+                    .expect("only the now-empty child list is removed");
+            }
+            self.world
+                .remove_one::<Parent>(child)
+                .expect("a child with a parent has a Parent component");
+        } else {
+            remove_sibling(&mut self.roots, child);
+        }
+    }
+
+    pub fn despawn_recursive(&mut self, entity: Entity) -> Result<(), SceneError> {
+        self.check_entity(entity)?;
+        self.detach_from_siblings(entity, self.parent(entity));
+        let mut stack = vec![entity];
+        while let Some(current) = stack.pop() {
+            if let Some(children) = self.children(current) {
+                stack.extend_from_slice(&children.0);
+            }
+            let uuid = self
+                .uuid(current)
+                .expect("each live scene entity has a UUID");
+            self.world
+                .despawn(current)
+                .expect("the detached subtree contains only live entities");
+            self.by_uuid.remove(&uuid);
+        }
+        Ok(())
+    }
+
+    pub fn propagate_transforms(&mut self) {
+        self.dirty_roots.clear();
+        self.transform_stack.clear();
+
+        // Read flags once to find disjoint dirty branches. This pass never
+        // takes mutable component borrows or changes any archetype.
+        let world = &self.world;
+        self.dirty_roots.extend(
+            world
+                .query::<(Entity, &TransformDirty)>()
+                .iter()
+                .filter_map(|(entity, dirty)| {
+                    if !dirty.0 {
+                        return None;
+                    }
+                    let mut ancestor = parent_of(world, entity);
+                    while let Some(parent) = ancestor {
+                        if world
+                            .get::<&TransformDirty>(parent)
+                            .expect("every live parent has a transform dirty flag")
+                            .0
+                        {
+                            return None;
+                        }
+                        ancestor = parent_of(world, parent);
+                    }
+                    Some(entity)
+                }),
+        );
+
+        for root in self.dirty_roots.iter().copied() {
+            let parent_global = parent_of(&self.world, root).map_or(Mat4::IDENTITY, |parent| {
+                self.world
+                    .get::<&GlobalTransform>(parent)
+                    .expect("a live parent has a global transform")
+                    .0
+            });
+            self.transform_stack.push((root, parent_global));
+            while let Some((entity, parent_global)) = self.transform_stack.pop() {
+                let (local, global, render, dirty) = self
+                    .world
+                    .query_one_mut::<(
+                        &Transform,
+                        &mut GlobalTransform,
+                        &mut RenderGlobalTransform,
+                        &mut TransformDirty,
+                    )>(entity)
+                    .expect("every entity in a live subtree has all required transforms");
+                global.0 = parent_global * local.matrix();
+                render.0 = global.0;
+                dirty.0 = false;
+                let world_matrix = global.0;
+                if let Ok(children) = self.world.get::<&Children>(entity) {
+                    self.transform_stack
+                        .extend(children.0.iter().rev().map(|&child| (child, world_matrix)));
+                }
+            }
+        }
+    }
+
+    /// Clone registered components and hierarchy, but not derived world poses.
+    pub fn clone_scene(&self, registry: &ComponentRegistry) -> Result<Self, SceneError> {
+        let mut cloned = Self::new();
+        let mut entities = HashMap::with_capacity(self.by_uuid.len());
+        for (original, &uuid) in self.world.query::<(Entity, &Uuid)>().iter() {
+            let new = cloned.spawn_with_uuid(uuid)?;
+            entities.insert(original, new);
+            for entry in registry.entries() {
+                entry.clone_entity_component(self, original, &mut cloned, new)?;
+            }
+        }
+
+        // This graph was validated by this Scene when each edge was set.
+        // Copy the ordered lists directly; the new world uses only new IDs.
+        cloned.roots = self.roots.iter().map(|root| entities[root]).collect();
+        for (original, children) in self.world.query::<(Entity, &Children)>().iter() {
+            let parent = entities[&original];
+            let children: Vec<_> = children.0.iter().map(|child| entities[child]).collect();
+            for &child in &children {
+                cloned
+                    .world
+                    .insert_one(child, Parent(parent))
+                    .expect("each cloned child was spawned in the first pass");
+            }
+            cloned
+                .world
+                .insert_one(parent, Children(children))
+                .expect("each cloned parent was spawned in the first pass");
+        }
+        for &root in &cloned.roots {
+            cloned.mark_dirty(root);
+        }
+        Ok(cloned)
+    }
+
+    pub(crate) fn check_entity(&self, entity: Entity) -> Result<(), SceneError> {
+        if !self.world.contains(entity) {
+            return Err(SceneError::NoSuchEntity(entity));
+        }
+        Ok(())
+    }
+
+    // Only the ordinary components are passed here, by typed setters and by
+    // the registered entry functions. Structural/derived components are private to Scene.
+    pub(crate) fn set_component<T: Component>(
+        &mut self,
+        entity: Entity,
+        value: T,
+    ) -> Result<(), SceneError> {
+        self.world
+            .insert_one(entity, value)
+            .map_err(|_| SceneError::NoSuchEntity(entity))?;
+        if TypeId::of::<T>() == TypeId::of::<Transform>() {
+            self.mark_dirty(entity);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove_component<T: Component>(
+        &mut self,
+        entity: Entity,
+    ) -> Result<(), SceneError> {
+        self.check_entity(entity)?;
+        if TypeId::of::<T>() == TypeId::of::<Transform>() {
+            return Err(SceneError::RequiredComponent("Transform"));
+        }
+        if self.component::<T>(entity).is_some() {
+            self.world
+                .remove_one::<T>(entity)
+                .expect("the checked component exists on this live entity");
+        }
+        Ok(())
+    }
+
+    fn mark_dirty(&self, entity: Entity) {
+        self.world
+            .get::<&mut TransformDirty>(entity)
+            .expect("every live scene entity has a transform dirty flag")
+            .0 = true;
+    }
+}
+
+fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+    world.get::<&Parent>(entity).ok().map(|parent| parent.0)
+}
+
+fn remove_sibling(list: &mut Vec<Entity>, child: Entity) {
+    let index = list
+        .iter()
+        .position(|&sibling| sibling == child)
+        .expect("the child appears in exactly one sibling list");
+    list.remove(index);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LightKind;
+    use engine_assets::AssetServer;
+    use glam::{Quat, Vec3};
+
+    fn children_of(scene: &Scene, parent: Entity) -> Vec<Entity> {
+        scene
+            .children(parent)
+            .map(|children| children.0.clone())
+            .unwrap_or_default()
+    }
+
+    fn read<T: Component + Clone>(scene: &Scene, entity: Entity) -> T {
+        (*scene
+            .component::<T>(entity)
+            .expect("the fixture entity has the requested component"))
+        .clone()
+    }
+
+    fn assert_transforms(scene: &Scene, entity: Entity, expected: Mat4) {
+        assert!(
+            read::<GlobalTransform>(scene, entity)
+                .0
+                .abs_diff_eq(expected, 1e-5)
+        );
+        assert_eq!(
+            read::<GlobalTransform>(scene, entity).0,
+            read::<RenderGlobalTransform>(scene, entity).0,
+        );
+        assert!(!read::<TransformDirty>(scene, entity).0);
+    }
+
+    #[test]
+    fn spawn_has_required_components_and_duplicate_uuids_do_not_change_scene()
+    -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let uuid = Uuid::new_v4();
+        let entity = scene.spawn_with_uuid(uuid)?;
+        assert_eq!(scene.entity_by_uuid(uuid), Some(entity));
+        assert_eq!(scene.uuid(entity), Some(uuid));
+        assert_eq!(scene.roots(), &[entity]);
+        assert_eq!(read::<Transform>(&scene, entity), Transform::default());
+        assert_eq!(read::<GlobalTransform>(&scene, entity).0, Mat4::IDENTITY);
+        assert_eq!(
+            read::<RenderGlobalTransform>(&scene, entity).0,
+            Mat4::IDENTITY
+        );
+        assert!(read::<TransformDirty>(&scene, entity).0);
+        assert!(
+            matches!(scene.spawn_with_uuid(uuid), Err(SceneError::DuplicateUuid(v)) if v == uuid)
+        );
+        assert_eq!(scene.entity_by_uuid(uuid), Some(entity));
+        assert_eq!(scene.roots(), &[entity]);
+        Ok(())
+    }
+
+    #[test]
+    fn roots_and_children_keep_exact_insertion_order() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let a = scene.spawn()?;
+        let parent = scene.spawn()?;
+        let b = scene.spawn()?;
+        let c = scene.spawn()?;
+        let middle = scene.spawn()?;
+        scene.set_parent(b, Some(parent))?;
+        scene.set_parent(c, Some(parent))?;
+        scene.set_parent_at_index(middle, Some(parent), 1)?;
+        assert_eq!(children_of(&scene, parent), [b, middle, c]);
+        assert_eq!(scene.roots(), &[a, parent]);
+        scene.propagate_transforms();
+        scene.set_parent_at_index(b, Some(parent), 2)?;
+        assert_eq!(children_of(&scene, parent), [middle, c, b]);
+        assert!(read::<TransformDirty>(&scene, b).0);
+        assert!(!read::<TransformDirty>(&scene, c).0);
+        scene.set_parent_at_index(a, Some(parent), 1)?;
+        assert_eq!(children_of(&scene, parent), [middle, a, c, b]);
+        assert_eq!(scene.roots(), &[parent]);
+        scene.set_parent_at_index(c, None, 0)?;
+        scene.remove_parent(b)?;
+        scene.set_parent_at_index(a, None, 1)?;
+        assert_eq!(scene.roots(), &[c, a, parent, b]);
+        scene.remove_parent(middle)?;
+        assert_eq!(scene.roots(), &[c, a, parent, b, middle]);
+        assert!(scene.children(parent).is_none());
+        assert!(scene.parent(middle).is_none());
+        scene.set_parent_at_index(c, None, 4)?;
+        assert_eq!(scene.roots(), &[a, parent, b, middle, c]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_index_cycle_self_parent_and_missing_parent_leave_the_scene_unchanged()
+    -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let a = scene.spawn()?;
+        let b = scene.spawn()?;
+        let c = scene.spawn()?;
+        let other = scene.spawn()?;
+        let absent = scene.spawn()?;
+        scene.despawn_recursive(absent)?;
+        scene.set_parent(b, Some(a))?;
+        scene.set_parent(c, Some(b))?;
+        scene.propagate_transforms();
+
+        assert!(matches!(
+            scene.set_parent_at_index(b, Some(a), 1),
+            Err(SceneError::SiblingIndex { index: 1, len: 0 })
+        ));
+        assert!(matches!(
+            scene.set_parent_at_index(c, None, 3),
+            Err(SceneError::SiblingIndex { index: 3, len: 2 })
+        ));
+        assert!(matches!(
+            scene.set_parent(a, Some(c)),
+            Err(SceneError::ParentCycle { .. })
+        ));
+        assert!(matches!(scene.set_parent(c, Some(c)), Err(SceneError::SelfParent(v)) if v == c));
+        assert!(
+            matches!(scene.set_parent(c, Some(absent)), Err(SceneError::NoSuchEntity(v)) if v == absent)
+        );
+        assert_eq!(scene.roots(), &[a, other]);
+        assert_eq!(scene.parent(b), Some(a));
+        assert_eq!(scene.parent(c), Some(b));
+        assert_eq!(children_of(&scene, a), [b]);
+        assert_eq!(children_of(&scene, b), [c]);
+        for entity in [a, b, c, other] {
+            assert!(!read::<TransformDirty>(&scene, entity).0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn despawn_unlinks_the_subtree_and_forgets_its_uuids() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let root = scene.spawn()?;
+        let branch = scene.spawn()?;
+        let leaf = scene.spawn()?;
+        let other_root = scene.spawn()?;
+        let branch_id = scene.uuid(branch).expect("the live branch has a UUID");
+        let leaf_id = scene.uuid(leaf).expect("the live leaf has a UUID");
+        scene.set_parent(branch, Some(root))?;
+        scene.set_parent(leaf, Some(branch))?;
+        scene.despawn_recursive(branch)?;
+        assert!(scene.children(root).is_none());
+        for (id, entity) in [(branch_id, branch), (leaf_id, leaf)] {
+            assert!(scene.entity_by_uuid(id).is_none());
+            assert!(scene.uuid(entity).is_none());
+        }
+        assert_eq!(scene.roots(), &[root, other_root]);
+        scene.despawn_recursive(root)?;
+        assert_eq!(scene.roots(), &[other_root]);
+        assert!(matches!(
+            scene.despawn_recursive(root),
+            Err(SceneError::NoSuchEntity(_))
+        ));
+        let replacement = scene.spawn_with_uuid(leaf_id)?;
+        assert_eq!(scene.entity_by_uuid(leaf_id), Some(replacement));
+        assert_ne!(leaf, replacement);
+        Ok(())
+    }
+
+    #[test]
+    fn propagates_translation_rotation_scale_and_syncs_render_pose() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let a = scene.spawn()?;
+        let b = scene.spawn()?;
+        let c = scene.spawn()?;
+        scene.set_parent(b, Some(a))?;
+        scene.set_parent(c, Some(b))?;
+        let root_pos = Vec3::new(1.0, 2.0, 3.0);
+        scene.set_transform(
+            a,
+            Transform {
+                position: root_pos,
+                ..Transform::default()
+            },
+        )?;
+        let rot = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        scene.set_transform(
+            b,
+            Transform {
+                rotation: rot,
+                ..Transform::default()
+            },
+        )?;
+        let scale = Vec3::new(2.0, 3.0, 4.0);
+        scene.set_transform(
+            c,
+            Transform {
+                position: Vec3::X,
+                scale,
+                ..Transform::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        let world_b = Mat4::from_rotation_translation(rot, root_pos);
+        let world_c = Mat4::from_scale_rotation_translation(scale, rot, root_pos + Vec3::Y);
+        assert_transforms(&scene, a, Mat4::from_translation(root_pos));
+        assert_transforms(&scene, b, world_b);
+        assert_transforms(&scene, c, world_c);
+        assert!(
+            read::<GlobalTransform>(&scene, c)
+                .0
+                .transform_point3(Vec3::Y)
+                .abs_diff_eq(root_pos + Vec3::Y - 3.0 * Vec3::X, 1e-5)
+        );
+        // A second pass must use the already-computed parent pose for a dirty grandchild.
+        scene.set_transform(
+            c,
+            Transform {
+                position: Vec3::Y,
+                ..Transform::default()
+            },
+        )?;
+        assert!(!read::<TransformDirty>(&scene, b).0);
+        scene.propagate_transforms();
+        assert_transforms(&scene, b, world_b);
+        assert_transforms(
+            &scene,
+            c,
+            Mat4::from_rotation_translation(rot, root_pos - Vec3::X),
+        );
+        // Reparenting changes world pose without changing the child's local transform.
+        scene.remove_parent(c)?;
+        scene.propagate_transforms();
+        assert_transforms(&scene, c, Mat4::from_translation(Vec3::Y));
+        Ok(())
+    }
+
+    #[test]
+    fn propagation_does_not_revisit_a_clean_subtree() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let parent = scene.spawn()?;
+        let clean = scene.spawn()?;
+        let dirty = scene.spawn()?;
+        scene.set_parent(clean, Some(parent))?;
+        scene.set_parent(dirty, Some(parent))?;
+        scene.propagate_transforms();
+        let marker = Mat4::from_translation(Vec3::splat(999.0));
+        scene
+            .world
+            .get::<&mut GlobalTransform>(clean)
+            .expect("the clean fixture has a global transform")
+            .0 = marker;
+        scene.set_transform(
+            dirty,
+            Transform {
+                position: Vec3::X,
+                ..Transform::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        assert_eq!(read::<GlobalTransform>(&scene, clean).0, marker);
+        assert_eq!(
+            read::<RenderGlobalTransform>(&scene, clean).0,
+            Mat4::IDENTITY
+        );
+        assert_transforms(&scene, dirty, Mat4::from_translation(Vec3::X));
+        // A now-dirty ancestor visits both children, including the one not individually dirty.
+        scene.set_transform(
+            parent,
+            Transform {
+                position: Vec3::Z,
+                ..Transform::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        assert_transforms(&scene, clean, Mat4::from_translation(Vec3::Z));
+        assert_transforms(&scene, dirty, Mat4::from_translation(Vec3::X + Vec3::Z));
+        Ok(())
+    }
+
+    #[test]
+    fn clone_preserves_uuids_authored_components_hierarchy_and_world_poses()
+    -> Result<(), SceneError> {
+        let assets = AssetServer::new()?;
+        let registry = ComponentRegistry::new();
+        let mut scene = Scene::new();
+        let removed = scene.spawn()?;
+        scene.despawn_recursive(removed)?;
+        let root = scene.spawn()?;
+        let first = scene.spawn()?;
+        let second = scene.spawn()?;
+        let another_root = scene.spawn()?;
+        scene.set_parent(first, Some(root))?;
+        scene.set_parent_at_index(second, Some(root), 0)?;
+        scene.set_parent_at_index(another_root, None, 0)?;
+        scene.set_tag(root, Tag("Root".into()))?;
+        scene.set_camera(
+            root,
+            CameraComponent {
+                near: 0.5,
+                ..CameraComponent::default()
+            },
+        )?;
+        scene.set_camera(second, CameraComponent::default())?;
+        scene.set_light(
+            root,
+            LightComponent {
+                kind: LightKind::Point { range: 5.0 },
+                color: Vec3::new(0.5, 0.3, 0.2),
+                intensity: 42.0,
+            },
+        )?;
+        scene.set_mesh(
+            root,
+            MeshComponent {
+                source_mesh_path: Some("old/asset.glb#part".into()),
+                ..MeshComponent::new(assets.missing_mesh(), assets.missing_material())
+            },
+        )?;
+        scene.set_transform(
+            root,
+            Transform {
+                position: Vec3::Z,
+                ..Transform::default()
+            },
+        )?;
+        scene.set_transform(
+            second,
+            Transform {
+                position: Vec3::X,
+                ..Transform::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        let mut cloned = scene.clone_scene(&registry)?;
+        let clone_of = |clone: &Scene, original| {
+            let uuid = scene.uuid(original).expect("the source entity has a UUID");
+            let copy = clone
+                .entity_by_uuid(uuid)
+                .expect("each source UUID maps to a cloned entity");
+            assert_eq!(clone.uuid(copy), Some(uuid));
+            copy
+        };
+        let r = clone_of(&cloned, root);
+        let a = clone_of(&cloned, first);
+        let b = clone_of(&cloned, second);
+        let other = clone_of(&cloned, another_root);
+        assert_eq!(cloned.roots(), &[other, r]);
+        assert_eq!(children_of(&cloned, r), [b, a]);
+        assert_eq!(cloned.parent(a), Some(r));
+        assert_eq!(cloned.parent(b), Some(r));
+        assert_eq!(cloned.parent(other), None);
+        assert!(read::<TransformDirty>(&cloned, r).0);
+        assert_eq!(read::<GlobalTransform>(&cloned, r).0, Mat4::IDENTITY);
+        let context = crate::SerializeContext { assets: &assets };
+        cloned.propagate_transforms();
+        for (src, dst) in [(root, r), (second, b), (first, a), (another_root, other)] {
+            for entry in registry.entries() {
+                assert_eq!(
+                    entry.serialize_entity(&scene, src, &context)?,
+                    entry.serialize_entity(&cloned, dst, &context)?
+                );
+            }
+            assert_transforms(&cloned, dst, read::<GlobalTransform>(&scene, src).0);
+        }
+        assert_eq!(
+            read::<MeshComponent>(&scene, root),
+            read::<MeshComponent>(&cloned, r)
+        );
+        Ok(())
+    }
+}

@@ -20,6 +20,7 @@ license = "MIT"
 
 [workspace.dependencies]
 engine_core = { path = "crates/engine_core" }
+engine_assets = { path = "crates/engine_assets" }
 engine_render = { path = "crates/engine_render" }
 
 anyhow = "1.0"
@@ -29,6 +30,10 @@ pollster = "0.4"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 thiserror = "2"
+hecs = "0.11"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 # transform-gizmo-egui 0.11 and egui_dock 0.21 share the egui 0.36 line.
 # egui-wgpu 0.36.2 uses wgpu 30; both egui native bridges use winit 0.30.
