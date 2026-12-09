@@ -247,6 +247,10 @@ fn note(warnings: &mut BTreeSet<String>, text: &str) {
     }
 }
 
+/// glTF emissive factors are unitless. This scale places a factor of one
+/// near diffuse white at the editor's default EV100 of 9.7.
+const GLTF_EMISSIVE_NITS_PER_UNIT: f32 = 1000.0;
+
 fn material(mat: &gltf::Material<'_>, warnings: &mut BTreeSet<String>) -> PendingMaterial {
     let pbr = mat.pbr_metallic_roughness();
     let normal = mat.normal_texture();
@@ -265,7 +269,7 @@ fn material(mat: &gltf::Material<'_>, warnings: &mut BTreeSet<String>) -> Pendin
         metallic: pbr.metallic_factor(),
         roughness: pbr.roughness_factor(),
         emissive: Vec3::from_array(mat.emissive_factor())
-            * (1000.0 * mat.emissive_strength().unwrap_or(1.0)),
+            * (GLTF_EMISSIVE_NITS_PER_UNIT * mat.emissive_strength().unwrap_or(1.0)),
         unlit: mat.unlit(),
         normal_scale: normal
             .as_ref()

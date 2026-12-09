@@ -242,18 +242,21 @@ mod tests {
         assert_eq!(scene.parent(*assembly), Some(*root));
         let instances = scene
             .children(*assembly)
-            .expect("the assembly has two instances of the same mesh");
-        let [left, right] = instances.0.as_slice() else {
-            panic!("the assembly fixture has exactly two instances");
+            .expect("the assembly has three instances of the same mesh");
+        let [left, right, mirror] = instances.0.as_slice() else {
+            panic!("the assembly fixture has exactly three instances");
         };
-        let instance_primitives = |entity, name, pos, rotation| {
+        let instance_primitives = |entity, name, expected: Transform| {
             assert_eq!(tag(scene, entity), name);
             assert_eq!(scene.parent(entity), Some(*assembly));
             assert!(scene.component::<MeshComponent>(entity).is_none());
-            assert!(
-                world(scene, entity)
-                    .abs_diff_eq(Mat4::from_rotation_translation(rotation, pos), 1e-6)
-            );
+            let actual = transform(scene, entity);
+            assert!(actual.position.abs_diff_eq(expected.position, 1e-6));
+            assert!(actual.rotation.abs_diff_eq(expected.rotation, 1e-6));
+            assert!(actual.scale.abs_diff_eq(expected.scale, 1e-6));
+            let instance_world = world(scene, entity);
+            assert!(instance_world.abs_diff_eq(expected.matrix(), 1e-6));
+            assert!((instance_world.determinant() - expected.scale.element_product()).abs() < 1e-6);
             let children = scene
                 .children(entity)
                 .expect("each assembly instance has three primitives");
@@ -299,15 +302,36 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let left = instance_primitives(*left, "Left", Vec3::new(-1.5, 0.0, 0.0), Quat::IDENTITY);
-        let right = instance_primitives(
+        let left_meshes = instance_primitives(
+            *left,
+            "Left",
+            Transform {
+                position: Vec3::new(-1.5, 0.0, 0.0),
+                ..Transform::default()
+            },
+        );
+        let right_meshes = instance_primitives(
             *right,
             "Right",
-            Vec3::new(1.5, 0.0, 0.0),
-            Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            Transform {
+                position: Vec3::new(1.5, 0.0, 0.0),
+                rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                ..Transform::default()
+            },
         );
-        assert_eq!(left, right, "both instances share the same asset handles");
-        left
+        let mirror_meshes = instance_primitives(
+            *mirror,
+            "Mirror",
+            Transform {
+                position: Vec3::new(0.0, 0.0, -1.5),
+                scale: Vec3::new(-1.0, 1.0, 1.0),
+                ..Transform::default()
+            },
+        );
+        assert!(world(scene, *mirror).determinant() < 0.0);
+        assert_eq!(left_meshes, right_meshes);
+        assert_eq!(left_meshes, mirror_meshes);
+        left_meshes
     }
 
     #[test]

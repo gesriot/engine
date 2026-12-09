@@ -91,10 +91,11 @@ pub fn test_assembly() -> Result<Vec<u8>> {
         "scene":0,
         "scenes":[{"name":"Default","nodes":[0]}],
         "nodes":[
-            {"name":"Assembly","children":[1,2]},
+            {"name":"Assembly","children":[1,2,3]},
             {"name":"Left","mesh":0,"translation":[-1.5,0.0,0.0]},
             {"name":"Right","mesh":0,"translation":[1.5,0.0,0.0],
-              "rotation":[0.0,std::f32::consts::FRAC_1_SQRT_2,0.0,std::f32::consts::FRAC_1_SQRT_2]}
+              "rotation":[0.0,std::f32::consts::FRAC_1_SQRT_2,0.0,std::f32::consts::FRAC_1_SQRT_2]},
+            {"name":"Mirror","mesh":0,"translation":[0.0,0.0,-1.5],"scale":[-1.0,1.0,1.0]}
         ],
         "meshes":[{"name":"Shared panel","primitives":primitives}],
         "materials":[

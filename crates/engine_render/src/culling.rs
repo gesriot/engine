@@ -89,10 +89,11 @@ mod tests {
     fn rayon_and_serial_visibility_match_on_1000_candidates_and_reuse_storage() -> anyhow::Result<()>
     {
         let assets = AssetServer::new()?;
-        let key = DrawKey {
-            mesh: assets.missing_mesh(),
-            material: assets.missing_material(),
-        };
+        let key = DrawKey::new(
+            assets.missing_mesh(),
+            assets.missing_material(),
+            Mat4::IDENTITY,
+        );
         let bounds =
             Aabb::new(Vec3::splat(-0.5), Vec3::splat(0.5)).expect("a unit cube has valid bounds");
         let vp = Mat4::perspective_rh(1.0, 1.4, 0.1, 60.0);

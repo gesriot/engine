@@ -283,9 +283,9 @@ fn texture_group(
 
 struct ScenePipelines {
     samples: u32,
-    opaque: [wgpu::RenderPipeline; 2],
-    mask: [wgpu::RenderPipeline; 2],
-    blend: [wgpu::RenderPipeline; 2],
+    opaque: [wgpu::RenderPipeline; 4],
+    mask: [wgpu::RenderPipeline; 4],
+    blend: [wgpu::RenderPipeline; 4],
     sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
 }
@@ -435,22 +435,28 @@ impl ScenePipelines {
             })
         };
         let mesh_pipelines = |fragment, blend: Option<wgpu::BlendState>| {
-            [Some(wgpu::Face::Back), None].map(|cull_mode| {
-                make(
-                    fragment,
-                    &layouts.scene_pipeline,
-                    &shaders.pbr,
-                    &[Some(MeshVertex::layout())],
-                    wgpu::PrimitiveState {
-                        front_face: wgpu::FrontFace::Ccw,
-                        cull_mode,
-                        ..Default::default()
-                    },
-                    blend.is_none(),
-                    wgpu::CompareFunction::Less,
-                    blend,
-                )
-            })
+            [(false, false), (false, true), (true, false), (true, true)].map(
+                |(mirrored, double_sided)| {
+                    make(
+                        fragment,
+                        &layouts.scene_pipeline,
+                        &shaders.pbr,
+                        &[Some(MeshVertex::layout())],
+                        wgpu::PrimitiveState {
+                            front_face: if mirrored {
+                                wgpu::FrontFace::Cw
+                            } else {
+                                wgpu::FrontFace::Ccw
+                            },
+                            cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+                            ..Default::default()
+                        },
+                        blend.is_none(),
+                        wgpu::CompareFunction::Less,
+                        blend,
+                    )
+                },
+            )
         };
         let sky = make(
             "fs_main",
@@ -810,7 +816,11 @@ impl PbrRenderer {
                 candidate.key.material,
             )?;
             let item = DrawItem {
-                key: DrawKey { mesh, material },
+                key: DrawKey {
+                    mesh,
+                    material,
+                    ..candidate.key
+                },
                 index: self.staged_objects.len(),
             };
             self.staged_objects.push(data);
@@ -1067,6 +1077,7 @@ impl PbrRenderer {
                 key: DrawKey {
                     mesh,
                     material: material_handle,
+                    ..candidate.key
                 },
                 index: self.staged_objects.len(),
             });
@@ -1096,10 +1107,10 @@ impl PbrRenderer {
     fn draw_meshes(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipelines: &[wgpu::RenderPipeline; 2],
+        pipelines: &[wgpu::RenderPipeline; 4],
         draws: impl Iterator<Item = (DrawKey, Range<u32>)>,
     ) -> usize {
-        let mut previous_side_mode = None;
+        let mut previous_pipeline = None;
         let mut calls = 0;
         for (key, instances) in draws {
             let mesh = self
@@ -1110,9 +1121,12 @@ impl PbrRenderer {
                 .cache
                 .material(key.material)
                 .expect("prepared draw's material is in the GPU cache");
-            if previous_side_mode != Some(material.double_sided) {
-                pass.set_pipeline(&pipelines[usize::from(material.double_sided)]);
-                previous_side_mode = Some(material.double_sided);
+            // The second pair of variants changes front-face classification
+            // even without culling, so double-sided shading flips the correct normal.
+            let pipeline = 2 * usize::from(key.mirrored) + usize::from(material.double_sided);
+            if previous_pipeline != Some(pipeline) {
+                pass.set_pipeline(&pipelines[pipeline]);
+                previous_pipeline = Some(pipeline);
             }
             pass.set_bind_group(1, &material.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
@@ -1137,10 +1151,7 @@ impl PbrRenderer {
                     (mesh.mesh, data.bounds())
                 });
             self.candidates.push(CullCandidate {
-                key: DrawKey {
-                    mesh: mesh_handle,
-                    material: mesh.material,
-                },
+                key: DrawKey::new(mesh_handle, mesh.material, pose.0),
                 model: pose.0,
                 local_bounds,
             });
@@ -1339,10 +1350,11 @@ pub(crate) mod tests {
     #[test]
     fn sorted_blends_use_world_bounds_center_distance() -> anyhow::Result<()> {
         let assets = AssetServer::new()?;
-        let key = DrawKey {
-            mesh: assets.missing_mesh(),
-            material: assets.missing_material(),
-        };
+        let key = DrawKey::new(
+            assets.missing_mesh(),
+            assets.missing_material(),
+            Mat4::IDENTITY,
+        );
         let eye = Vec3::new(1.0, 1.0, 1.0);
         let mut draws = [
             BlendDraw::new(DrawItem { key, index: 0 }, eye + Vec3::Z * 2.0, eye),

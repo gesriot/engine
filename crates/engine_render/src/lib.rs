@@ -20,6 +20,8 @@ mod gltf_tests;
 mod ibl;
 #[cfg(test)]
 mod ibl_tests;
+#[cfg(test)]
+mod mirrored_tests;
 mod pbr;
 #[cfg(test)]
 mod render_tests;
