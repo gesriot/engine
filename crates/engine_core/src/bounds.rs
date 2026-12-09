@@ -12,6 +12,20 @@ impl Aabb {
         (min.is_finite() && max.is_finite() && min.cmple(max).all()).then_some(Self { min, max })
     }
 
+    /// Returns the bounds of a nonempty slice of finite points.
+    pub fn from_points(points: &[Vec3]) -> Option<Self> {
+        let (&first, rest) = points.split_first()?;
+        let mut bounds = Self::new(first, first)?;
+        for &point in rest {
+            if !point.is_finite() {
+                return None;
+            }
+            bounds.min = bounds.min.min(point);
+            bounds.max = bounds.max.max(point);
+        }
+        Some(bounds)
+    }
+
     pub fn min(self) -> Vec3 {
         self.min
     }
@@ -82,6 +96,17 @@ mod tests {
         let valid = Aabb::new(-Vec3::ONE, Vec3::ONE).expect("valid test bounds");
         assert_eq!(valid.center(), Vec3::ZERO);
         assert_eq!(valid.half_extents(), Vec3::ONE);
+    }
+
+    #[test]
+    fn bounds_all_points_and_rejects_empty_or_nonfinite_input() {
+        let points = [Vec3::new(-2.0, 1.0, 3.0), Vec3::new(4.0, -5.0, 0.0)];
+        assert_eq!(
+            Aabb::from_points(&points),
+            Aabb::new(Vec3::new(-2.0, -5.0, 0.0), Vec3::new(4.0, 1.0, 3.0))
+        );
+        assert!(Aabb::from_points(&[]).is_none());
+        assert!(Aabb::from_points(&[points[0], Vec3::INFINITY]).is_none());
     }
 
     #[test]

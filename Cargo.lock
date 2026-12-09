@@ -625,6 +625,12 @@ dependencies = [
 [[package]]
 name = "engine_assets"
 version = "0.1.0"
+dependencies = [
+ "engine_core",
+ "glam",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "engine_core"

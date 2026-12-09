@@ -1,0 +1,36 @@
+use crate::AssetPath;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AssetError {
+    #[error("invalid asset path {0:?}")]
+    InvalidPath(String),
+    #[error("unknown built-in asset {0:?}")]
+    UnknownBuiltin(String),
+    #[error("the path {0} is reserved for built-in assets")]
+    ReservedPath(AssetPath),
+    #[error("an asset of this type is already loaded at {0}")]
+    DuplicatePath(AssetPath),
+    #[error("asset not loaded: {0}")]
+    NotLoaded(AssetPath),
+    #[error("asset storage ran out of slot indices")]
+    StorageFull,
+    #[error("a mesh must have at least one vertex")]
+    EmptyMesh,
+    #[error("mesh attribute lengths do not match the vertex count")]
+    MeshAttributeLengths,
+    #[error("the mesh index count is not a multiple of three")]
+    MeshIndexCount,
+    #[error("mesh index {index} is outside the vertex range (count {vertex_count})")]
+    MeshIndexOutOfBounds { index: u32, vertex_count: usize },
+    #[error("mesh positions must be finite")]
+    NonFinitePosition,
+    #[error("mesh tangent handedness must be either -1 or +1")]
+    InvalidTangentHandedness,
+    #[error("invalid dimensions {width}×{height} for {kind} ({len} buffer elements)")]
+    ImageSize {
+        kind: &'static str,
+        width: u32,
+        height: u32,
+        len: usize,
+    },
+}
