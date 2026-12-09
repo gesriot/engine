@@ -1,11 +1,11 @@
 struct Frame {
     view_projection: mat4x4<f32>,
+    inverse_view_projection: mat4x4<f32>,
     eye_exposure: vec4<f32>,
     // The direction in which the light travels (local -Z in world space).
     sun_direction: vec4<f32>,
     sun_illuminance: vec4<f32>,
-    sky_ambient: vec4<f32>,
-    ground_ambient: vec4<f32>,
+    environment: vec4<f32>,
     counts: vec4<u32>,
 }
 
@@ -29,6 +29,10 @@ struct MaterialUniform {
 @group(0) @binding(1) var<storage, read> objects: array<ObjectData>;
 @group(0) @binding(2) var<storage, read> points: array<PointData>;
 @group(1) @binding(0) var<uniform> material: MaterialUniform;
+@group(2) @binding(0) var diffuse_ibl: texture_cube<f32>;
+@group(2) @binding(1) var specular_ibl: texture_cube<f32>;
+@group(2) @binding(2) var brdf_lut: texture_2d<f32>;
+@group(2) @binding(3) var ibl_sampler: sampler;
 
 const PI: f32 = 3.14159265358979323846;
 const HALF_MAX: f32 = 65504.0;
@@ -117,8 +121,19 @@ fn fs_main(fragment: VertexOut) -> @location(0) vec4<f32> {
     let alpha2 = alpha * alpha;
     let f0 = mix(vec3<f32>(0.04), base_color, metallic);
     let diffuse_color = (1.0 - metallic) * base_color;
-    let hemi = mix(frame.ground_ambient.rgb, frame.sky_ambient.rgb, 0.5 * normal.y + 0.5);
-    var radiance = material.emissive_metallic.rgb + hemi * diffuse_color * (1.0 - f0);
+    var radiance = material.emissive_metallic.rgb;
+    if frame.environment.x > 0.0 {
+        let ndotv = clamp(dot(normal, view), 0.0, 1.0);
+        let diffuse = textureSampleLevel(diffuse_ibl, ibl_sampler, normal, 0.0).rgb
+            * diffuse_color * (1.0 - f0);
+        let reflection = reflect(-view, normal);
+        let prefiltered = textureSampleLevel(
+            specular_ibl, ibl_sampler, reflection, roughness * frame.environment.y,
+        ).rgb;
+        let ab = textureSampleLevel(brdf_lut, ibl_sampler, vec2<f32>(ndotv, roughness), 0.0).rg;
+        let specular = prefiltered * (f0 * ab.x + ab.y);
+        radiance += (diffuse + specular) * frame.environment.x;
+    }
 
     let to_sun = normalize_or_zero(-frame.sun_direction.xyz);
     radiance += frame.sun_illuminance.rgb

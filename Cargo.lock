@@ -631,6 +631,8 @@ version = "0.1.0"
 dependencies = [
  "engine_core",
  "glam",
+ "image",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -685,6 +687,7 @@ dependencies = [
  "engine_assets",
  "engine_scene",
  "glam",
+ "half",
  "image",
  "naga",
  "pollster",

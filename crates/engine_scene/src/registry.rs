@@ -4,7 +4,8 @@ use ron::Value;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    CameraComponent, Entity, LightComponent, MeshComponent, Scene, SceneError, Tag, Transform,
+    CameraComponent, Entity, EnvironmentComponent, LightComponent, MeshComponent, Scene,
+    SceneError, Tag, Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -13,39 +14,24 @@ pub struct SerializeContext<'a> {
 
 pub struct DeserializeContext<'a> {
     pub assets: &'a mut AssetServer,
-    builtins_only: bool,
 }
 
 impl<'a> DeserializeContext<'a> {
     pub fn new(assets: &'a mut AssetServer) -> Self {
-        Self {
-            assets,
-            builtins_only: false,
-        }
-    }
-
-    /// Resolve a scene against only the assets that survive New/Load, without
-    /// clearing user assets until the entire incoming scene has validated.
-    pub fn builtins_only(assets: &'a mut AssetServer) -> Self {
-        Self {
-            assets,
-            builtins_only: true,
-        }
+        Self { assets }
     }
 
     fn resolve_asset<T>(
-        &self,
+        &mut self,
         address: String,
-        find: impl FnOnce(&AssetServer, &AssetPath) -> Result<Handle<T>, AssetError>,
+        find: impl FnOnce(&mut AssetServer, &AssetPath) -> Result<Handle<T>, AssetError>,
         fallback: Handle<T>,
         field: &'static str,
     ) -> (Handle<T>, Option<String>) {
-        match address.parse::<AssetPath>().and_then(|path| {
-            if self.builtins_only && !path.is_builtin() {
-                return Err(AssetError::NotLoaded(path));
-            }
-            find(self.assets, &path)
-        }) {
+        match address
+            .parse::<AssetPath>()
+            .and_then(|path| find(self.assets, &path))
+        {
             Ok(handle) => (handle, None),
             Err(error) => {
                 tracing::error!(path = %address, field, %error, "using placeholder for unavailable asset");
@@ -167,10 +153,29 @@ impl ComponentEntry {
             has: has_component::<MeshComponent>,
         }
     }
+    fn environment() -> Self {
+        Self {
+            type_name: "EnvironmentComponent",
+            serialize: serialize_environment,
+            deserialize: deserialize_environment,
+            clone_component: clone_component::<EnvironmentComponent>,
+            default: |scene, entity, assets| {
+                scene.set_environment(
+                    entity,
+                    EnvironmentComponent::new(
+                        assets.procedural_sky(),
+                        EnvironmentComponent::DEFAULT_INTENSITY,
+                    ),
+                )
+            },
+            remove_component: Scene::remove_component::<EnvironmentComponent>,
+            has: has_component::<EnvironmentComponent>,
+        }
+    }
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 5],
+    entries: [ComponentEntry; 6],
 }
 
 impl Default for ComponentRegistry {
@@ -188,6 +193,7 @@ impl ComponentRegistry {
                 ComponentEntry::plain::<CameraComponent>("CameraComponent"),
                 ComponentEntry::mesh(),
                 ComponentEntry::plain::<LightComponent>("LightComponent"),
+                ComponentEntry::environment(),
             ],
         }
     }
@@ -281,13 +287,13 @@ fn deserialize_mesh(
     let addresses: MeshAddresses<'static> = value.clone().into_rust()?;
     let (mesh, source_mesh_path) = context.resolve_asset(
         addresses.mesh.into_owned(),
-        AssetServer::mesh_handle,
+        |assets, path| assets.mesh_handle(path),
         context.assets.missing_mesh(),
         "mesh",
     );
     let (material, source_material_path) = context.resolve_asset(
         addresses.material.into_owned(),
-        AssetServer::material_handle,
+        |assets, path| assets.material_handle(path),
         context.assets.missing_material(),
         "material",
     );
@@ -298,6 +304,56 @@ fn deserialize_mesh(
             material,
             source_mesh_path,
             source_material_path,
+        },
+    )
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvironmentAddress<'a> {
+    map: std::borrow::Cow<'a, str>,
+    intensity: f32,
+}
+
+fn serialize_environment(
+    scene: &Scene,
+    entity: Entity,
+    context: &SerializeContext<'_>,
+) -> Result<Option<Value>, SceneError> {
+    let Some(environment) = scene.component::<EnvironmentComponent>(entity) else {
+        return Ok(None);
+    };
+    let address = EnvironmentAddress {
+        map: asset_address(
+            environment.source_map_path.as_deref(),
+            context.assets.environment_map_path(environment.map),
+            "environment map",
+        )?,
+        intensity: environment.intensity,
+    };
+    Ok(Some(to_value(&address)?))
+}
+
+fn deserialize_environment(
+    scene: &mut Scene,
+    entity: Entity,
+    value: &Value,
+    context: &mut DeserializeContext<'_>,
+) -> Result<(), SceneError> {
+    let address: EnvironmentAddress<'static> = value.clone().into_rust()?;
+    EnvironmentComponent::validate_intensity(address.intensity)?;
+    let (map, source_map_path) = context.resolve_asset(
+        address.map.into_owned(),
+        AssetServer::load_environment_map,
+        context.assets.procedural_sky(),
+        "environment",
+    );
+    scene.set_environment(
+        entity,
+        EnvironmentComponent {
+            map,
+            source_map_path,
+            intensity: address.intensity,
         },
     )
 }
@@ -332,7 +388,8 @@ mod tests {
                 "Transform",
                 "CameraComponent",
                 "MeshComponent",
-                "LightComponent"
+                "LightComponent",
+                "EnvironmentComponent",
             ],
         );
     }
@@ -371,6 +428,8 @@ mod tests {
         scene.set_camera(src, camera)?;
         scene.set_light(src, light)?;
         scene.set_mesh(src, mesh.clone())?;
+        let environment = EnvironmentComponent::new(assets.procedural_sky(), 800.0);
+        scene.set_environment(src, environment.clone())?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry
@@ -460,6 +519,80 @@ mod tests {
             entry.serialize_entity(&scene, entity, &SerializeContext { assets: &assets })?,
             Some(authored)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn missing_hdr_keeps_authored_address_and_intensity_with_error_log() -> Result<(), SceneError> {
+        let mut assets = AssetServer::new()?;
+        let mut scene = Scene::new();
+        let registry = ComponentRegistry::new();
+        let entity = scene.spawn()?;
+        let entry = registry
+            .get("EnvironmentComponent")
+            .expect("environment is registered");
+        let path = "does-not-exist-environment/studio.hdr";
+        let value: Value = [
+            ("map", Value::from(path)),
+            ("intensity", Value::from(425.0_f32)),
+        ]
+        .into_iter()
+        .collect();
+        let buffer = LogBuffer::new(8);
+        let subscriber = tracing_subscriber::registry().with(buffer.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            entry.deserialize_into(
+                &mut scene,
+                entity,
+                &value,
+                &mut DeserializeContext::new(&mut assets),
+            )
+        })?;
+        let environment = scene
+            .component::<EnvironmentComponent>(entity)
+            .expect("missing HDR still inserts an environment");
+        assert_eq!(environment.map, assets.procedural_sky());
+        assert_eq!(environment.intensity, 425.0);
+        assert_eq!(environment.source_map_path.as_deref(), Some(path));
+        assert!(
+            buffer
+                .snapshot()
+                .iter()
+                .any(|entry| entry.level == Level::ERROR && entry.message.contains(path))
+        );
+        let saved =
+            entry.serialize_entity(&scene, entity, &SerializeContext { assets: &assets })?;
+        assert_eq!(saved, Some(value));
+        Ok(())
+    }
+
+    #[test]
+    fn environment_rejects_nonfinite_and_negative_intensity() -> Result<(), SceneError> {
+        let mut assets = AssetServer::new()?;
+        let mut scene = Scene::new();
+        let registry = ComponentRegistry::new();
+        let entity = scene.spawn()?;
+        let entry = registry
+            .get("EnvironmentComponent")
+            .expect("environment is registered");
+        for intensity in [-1.0, f32::INFINITY, f32::NAN] {
+            let value: Value = [
+                ("map", Value::from("builtin://procedural_sky")),
+                ("intensity", Value::from(intensity)),
+            ]
+            .into_iter()
+            .collect();
+            assert!(matches!(
+                entry.deserialize_into(
+                    &mut scene,
+                    entity,
+                    &value,
+                    &mut DeserializeContext::new(&mut assets)
+                ),
+                Err(SceneError::InvalidEnvironmentIntensity(_))
+            ));
+        }
+        assert!(scene.component::<EnvironmentComponent>(entity).is_none());
         Ok(())
     }
 

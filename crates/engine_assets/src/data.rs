@@ -154,11 +154,14 @@ impl Default for MaterialData {
 }
 
 /// Linear RGBA32F pixels in an equirectangular projection.
+///
+/// The center of the image faces -Z (forward); the top edge faces +Y and
+/// the bottom edge -Y. Along the equator, increasing U from the center
+/// turns toward +X.
 #[derive(Debug)]
 pub struct EnvironmentMapData {
     size: [u32; 2],
     pixels: Vec<[f32; 4]>,
-    // TODO(Phase 5b): load .hdr.
 }
 
 impl EnvironmentMapData {

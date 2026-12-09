@@ -5,6 +5,7 @@
 mod builtins;
 mod data;
 mod error;
+mod hdr;
 mod path;
 mod server;
 mod storage;

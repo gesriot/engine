@@ -1,8 +1,11 @@
-use std::collections::{HashMap, hash_map::Entry};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    path::{Path, PathBuf},
+};
 
 use crate::{
     AssetError, AssetPath, AssetStorage, EnvironmentMapData, Handle, MaterialData, MeshData,
-    TextureData, builtins, path::Builtin,
+    TextureData, builtins, hdr, path::Builtin,
 };
 use glam::{Vec3, Vec4};
 
@@ -63,16 +66,23 @@ impl<T> Cache<T> {
 /// insertion of the same path in the same cache returns `DuplicatePath` and
 /// leaves the existing asset intact. Built-in paths cannot be added or replaced.
 pub struct AssetServer {
+    root: PathBuf,
     meshes: Cache<MeshData>,
     textures: Cache<TextureData>,
     materials: Cache<MaterialData>,
     environments: Cache<EnvironmentMapData>,
     missing_mesh: Handle<MeshData>,
     missing_material: Handle<MaterialData>,
+    procedural_sky: Handle<EnvironmentMapData>,
 }
 
 impl AssetServer {
     pub fn new() -> Result<Self, AssetError> {
+        Self::with_root("assets")
+    }
+
+    /// The root is consulted only when an asset loader needs to read a file.
+    pub fn with_root(root: impl Into<PathBuf>) -> Result<Self, AssetError> {
         let mut meshes = Cache::new();
         for (builtin, geometry) in [
             (Builtin::Cube, builtins::cube(false)?),
@@ -99,14 +109,25 @@ impl AssetServer {
                 ..MaterialData::default()
             },
         )?;
+        let mut environments = Cache::new();
+        let procedural_sky = environments.insert(
+            AssetPath::builtin(Builtin::ProceduralSky),
+            hdr::procedural_sky()?,
+        )?;
         Ok(Self {
+            root: root.into(),
             meshes,
             textures: Cache::new(),
             materials,
-            environments: Cache::new(),
+            environments,
             missing_mesh,
             missing_material,
+            procedural_sky,
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn add_mesh(
@@ -154,6 +175,23 @@ impl AssetServer {
         self.environments.handle(path)
     }
 
+    /// Return the cached environment or load a relative Radiance .hdr on demand.
+    /// The caller decides how to handle an unreadable environment; the built-in
+    /// procedural sky is available via `procedural_sky()`.
+    pub fn load_environment_map(
+        &mut self,
+        path: &AssetPath,
+    ) -> Result<Handle<EnvironmentMapData>, AssetError> {
+        if let Some(&handle) = self.environments.by_path.get(path) {
+            return Ok(handle);
+        }
+        if path.is_builtin() {
+            return Err(AssetError::NotLoaded(path.clone()));
+        }
+        let map = hdr::load(&self.root, path)?;
+        self.environments.insert(path.clone(), map)
+    }
+
     pub fn mesh_path(&self, handle: Handle<MeshData>) -> Option<&AssetPath> {
         self.meshes.by_handle.get(&handle)
     }
@@ -190,6 +228,10 @@ impl AssetServer {
         self.missing_material
     }
 
+    pub fn procedural_sky(&self) -> Handle<EnvironmentMapData> {
+        self.procedural_sky
+    }
+
     /// Invalidate all user asset handles. Intended for New Scene / Load Scene,
     /// not for stopping play; built-ins and their handles survive the reset.
     pub fn clear_non_builtin(&mut self) {
@@ -204,6 +246,128 @@ impl AssetServer {
 mod tests {
     use super::*;
     use crate::{AlphaMode, ColorSpace};
+
+    #[test]
+    fn builtin_handles_are_identical_across_servers() -> Result<(), AssetError> {
+        let left = AssetServer::new()?;
+        let right = AssetServer::with_root("a different root")?;
+        assert_eq!(left.root(), Path::new("assets"));
+        assert_eq!(right.root(), Path::new("a different root"));
+
+        for kind in [
+            Builtin::Cube,
+            Builtin::Plane,
+            Builtin::Sphere,
+            Builtin::MissingMesh,
+        ] {
+            let path = AssetPath::builtin(kind);
+            assert_eq!(left.mesh_handle(&path)?, right.mesh_handle(&path)?);
+        }
+        for kind in [Builtin::DefaultMaterial, Builtin::MissingMaterial] {
+            let path = AssetPath::builtin(kind);
+            assert_eq!(left.material_handle(&path)?, right.material_handle(&path)?);
+        }
+        let procedural_sky = AssetPath::builtin(Builtin::ProceduralSky);
+        assert_eq!(left.procedural_sky(), right.procedural_sky());
+        assert_eq!(
+            left.environment_map_handle(&procedural_sky)?,
+            right.procedural_sky()
+        );
+        assert_eq!(left.missing_mesh(), right.missing_mesh());
+        assert_eq!(left.missing_material(), right.missing_material());
+        Ok(())
+    }
+
+    #[test]
+    fn hdr_loading_preserves_linear_radiance_and_caches_the_handle()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let hdr_path = root.path().join("tiny.HDR");
+        let mut rgbe = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+        rgbe.extend([128, 32, 8, 131, 2, 32, 128, 130]);
+        std::fs::write(&hdr_path, rgbe)?;
+        let mut server = AssetServer::with_root(root.path())?;
+        let path: AssetPath = "tiny.HDR".parse()?;
+        assert!(matches!(
+            server.environment_map_handle(&path),
+            Err(AssetError::NotLoaded(_))
+        ));
+        let handle = server.load_environment_map(&path)?;
+        let image = server
+            .environment_map(handle)
+            .expect("a newly loaded environment handle must be live");
+        assert_eq!(image.size(), [2, 1]);
+        assert_eq!(
+            image.pixels(),
+            [[4.0, 1.0, 0.25, 1.0], [0.03125, 0.5, 2.0, 1.0]]
+        );
+
+        std::fs::remove_file(&hdr_path)?;
+        assert_eq!(
+            server.load_environment_map(&path)?,
+            handle,
+            "the second lookup must not reopen the file"
+        );
+        let placeholder = server.procedural_sky();
+        server.clear_non_builtin();
+        assert!(server.environment_map(handle).is_none());
+        assert!(server.environment_map(placeholder).is_some());
+        assert_eq!(
+            server.load_environment_map(&"builtin://procedural_sky".parse()?)?,
+            placeholder
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_hdr_path_file_and_content_return_typed_errors()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        std::fs::write(root.path().join("broken.hdr"), b"not an HDR file")?;
+        std::fs::create_dir(root.path().join("folder.hdr"))?;
+        let mut server = AssetServer::with_root(root.path())?;
+        for path in ["wrong.png", "broken.hdr#label", "name:stream.hdr"] {
+            assert!(matches!(
+                server.load_environment_map(&path.parse()?),
+                Err(AssetError::InvalidEnvironmentPath(_))
+            ));
+        }
+        assert!(matches!(
+            server.load_environment_map(&"missing.hdr".parse()?),
+            Err(AssetError::EnvironmentIo { source, .. }) if source.kind() == std::io::ErrorKind::NotFound
+        ));
+        assert!(matches!(
+            server.load_environment_map(&"folder.hdr".parse()?),
+            Err(AssetError::EnvironmentNotFile(_))
+        ));
+        let broken: AssetPath = "broken.hdr".parse()?;
+        assert!(matches!(
+            server.load_environment_map(&broken),
+            Err(AssetError::HdrDecode { .. })
+        ));
+        assert!(matches!(
+            server.environment_map_handle(&broken),
+            Err(AssetError::NotLoaded(_))
+        ));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hdr_loading_rejects_symlinks_that_escape_the_assets_root()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let file = outside.path().join("outside.hdr");
+        std::fs::write(&file, b"outside the assets root")?;
+        std::os::unix::fs::symlink(&file, root.path().join("escape.hdr"))?;
+        let mut server = AssetServer::with_root(root.path())?;
+        assert!(matches!(
+            server.load_environment_map(&"escape.hdr".parse()?),
+            Err(AssetError::EnvironmentOutsideRoot(_))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn clearing_keeps_all_builtin_handles_and_removes_user_assets_from_both_maps()

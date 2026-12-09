@@ -16,6 +16,7 @@ tracing.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+half.workspace = true
 image.workspace = true
 naga.workspace = true
 pollster.workspace = true

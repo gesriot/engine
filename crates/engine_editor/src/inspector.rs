@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
 use engine_scene::{
-    CameraComponent, LightComponent, LightKind, MeshComponent, Tag, Transform, Uuid,
+    CameraComponent, EnvironmentComponent, LightComponent, LightKind, MeshComponent, Tag,
+    Transform, Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -14,7 +15,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 5],
+    entries: [InspectorEntry; 6],
 }
 
 impl Default for InspectorRegistry {
@@ -41,6 +42,10 @@ impl Default for InspectorRegistry {
                     name: "LightComponent",
                     draw: draw_light,
                 },
+                InspectorEntry {
+                    name: "EnvironmentComponent",
+                    draw: draw_environment,
+                },
             ],
         }
     }
@@ -50,6 +55,7 @@ impl Default for InspectorRegistry {
 pub(crate) struct InspectorSession {
     euler: EulerCache,
     mesh: Option<MeshFields>,
+    environment: Option<EnvironmentFields>,
 }
 
 #[derive(Default)]
@@ -90,6 +96,12 @@ struct MeshFields {
     material: String,
 }
 
+struct EnvironmentFields {
+    uuid: Uuid,
+    shown: EnvironmentComponent,
+    path: String,
+}
+
 #[derive(Default)]
 struct Edit {
     active: bool,
@@ -124,6 +136,8 @@ enum Update {
     Camera(CameraComponent),
     Light(LightComponent),
     Mesh(ron::Value),
+    Environment(ron::Value),
+    EnvironmentIntensity(f32),
 }
 
 pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
@@ -206,7 +220,18 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     }
                     Update::Camera(value) => state.scene_mut().set_camera(entity, value)?,
                     Update::Light(value) => state.scene_mut().set_light(entity, value)?,
-                    Update::Mesh(value) => state.deserialize(uuid, entry.name, &value)?,
+                    Update::Mesh(value) | Update::Environment(value) => {
+                        state.deserialize(uuid, entry.name, &value)?
+                    }
+                    Update::EnvironmentIntensity(intensity) => {
+                        let mut environment = (*state
+                            .scene()
+                            .component::<EnvironmentComponent>(entity)
+                            .context("registered EnvironmentComponent is present")?)
+                        .clone();
+                        environment.intensity = intensity;
+                        state.scene_mut().set_environment(entity, environment)?;
+                    }
                 }
             }
             if state.editing() == Some((uuid, entry.name)) {
@@ -412,7 +437,7 @@ fn draw_mesh(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
         .expect("mesh path fields were initialized");
     let browser = state.asset_browser.selected().map(ToString::to_string);
     let mut edit = Edit::default();
-    let mesh_changed = mesh_path(
+    let mesh_changed = asset_path_field(
         ui,
         "Mesh",
         &mut fields.mesh,
@@ -428,7 +453,7 @@ fn draw_mesh(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
     if let Some(source) = &fields.shown.source_mesh_path {
         ui.weak(format!("Missing mesh: {source}"));
     }
-    let material_changed = mesh_path(
+    let material_changed = asset_path_field(
         ui,
         "Material",
         &mut fields.material,
@@ -478,7 +503,79 @@ fn draw_mesh(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
     Ok(edit)
 }
 
-fn mesh_path(
+fn draw_environment(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let current = (*state
+        .scene()
+        .component::<EnvironmentComponent>(state.resolve(uuid)?)
+        .context("registered EnvironmentComponent is present")?)
+    .clone();
+    let saved = current
+        .source_map_path
+        .clone()
+        .or_else(|| {
+            state
+                .assets
+                .environment_map_path(current.map)
+                .map(ToString::to_string)
+        })
+        .unwrap_or_default();
+    let fields = state
+        .inspector_session
+        .environment
+        .get_or_insert_with(|| EnvironmentFields {
+            uuid,
+            shown: current.clone(),
+            path: saved.clone(),
+        });
+    if fields.uuid != uuid
+        || fields.shown.map != current.map
+        || fields.shown.source_map_path != current.source_map_path
+    {
+        *fields = EnvironmentFields {
+            uuid,
+            shown: current.clone(),
+            path: saved.clone(),
+        };
+    }
+
+    let mut edit = Edit::default();
+    let chosen = state.asset_browser.selected().map(ToString::to_string);
+    let path_changed = asset_path_field(
+        ui,
+        "Environment map",
+        &mut fields.path,
+        chosen.as_deref(),
+        &["builtin://procedural_sky"],
+        &mut edit,
+    ) && fields.path != saved;
+    let mut intensity = current.intensity;
+    let intensity_changed = drag_float(ui, "Intensity (cd/m²)", &mut intensity, 10.0, &mut edit);
+    if !intensity.is_finite() {
+        intensity = current.intensity;
+    }
+    let intensity = intensity.max(0.0);
+    if let Some(source) = &current.source_map_path {
+        ui.weak(format!("Procedural fallback: {source}"));
+    }
+    if path_changed {
+        edit.update = Some(Update::Environment(
+            [
+                (
+                    ron::Value::from("map"),
+                    ron::Value::from(fields.path.clone()),
+                ),
+                (ron::Value::from("intensity"), ron::Value::from(intensity)),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+    } else if intensity_changed {
+        edit.update = Some(Update::EnvironmentIntensity(intensity));
+    }
+    Ok(edit)
+}
+
+fn asset_path_field(
     ui: &mut Ui,
     label: &str,
     path: &mut String,

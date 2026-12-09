@@ -1,0 +1,448 @@
+//! Headless tests for the baked linear IBL textures and the rendered viewport.
+
+use std::{
+    f32::consts::{PI, TAU},
+    sync::mpsc,
+    time::Duration,
+};
+
+use anyhow::{Result, bail};
+use engine_assets::{AssetServer, EnvironmentMapData, MaterialData};
+use engine_scene::{EnvironmentComponent, MeshComponent, Scene, Transform};
+use glam::{Mat4, Vec3};
+use half::f16;
+use image::{Rgba, RgbaImage};
+
+use crate::{
+    GpuContext, PbrFrame, PbrRenderer, ViewportCamera, ViewportSettings, ViewportTarget,
+    ibl::IblBaker,
+    render_tests::{read_rgba8, save_png, test_gpu},
+};
+
+const READBACK_TIMEOUT: Duration = Duration::from_secs(120);
+const FACE_COUNT: u32 = 6;
+
+struct PendingReadback {
+    buffer: wgpu::Buffer,
+    extent: wgpu::Extent3d,
+    channels: usize,
+    row_pitch: u32,
+}
+
+struct HdrImage {
+    width: u32,
+    height: u32,
+    layers: u32,
+    pixels: Vec<[f32; 4]>,
+}
+
+impl HdrImage {
+    fn pixel(&self, layer: u32, x: u32, y: u32) -> [f32; 4] {
+        self.pixels[((layer * self.height + y) * self.width + x) as usize]
+    }
+}
+
+impl PendingReadback {
+    fn copy(
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        mip: u32,
+    ) -> Result<Self> {
+        let channels = match texture.format() {
+            wgpu::TextureFormat::Rgba16Float => 4,
+            wgpu::TextureFormat::Rg16Float => 2,
+            format => bail!("HDR test readback does not support {format:?}"),
+        };
+        let extent = wgpu::Extent3d {
+            width: (texture.width() >> mip).max(1),
+            height: (texture.height() >> mip).max(1),
+            depth_or_array_layers: texture.depth_or_array_layers(),
+        };
+        let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let row_pitch = (extent.width * channels as u32 * 2).div_ceil(alignment) * alignment;
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("linear IBL texture readback"),
+            size: u64::from(row_pitch)
+                * u64::from(extent.height)
+                * u64::from(extent.depth_or_array_layers),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_pitch),
+                    rows_per_image: Some(extent.height),
+                },
+            },
+            extent,
+        );
+        Ok(Self {
+            buffer,
+            extent,
+            channels,
+            row_pitch,
+        })
+    }
+
+    fn resolve(self, gpu: &GpuContext) -> Result<HdrImage> {
+        let (tx, rx) = mpsc::channel();
+        self.buffer
+            .map_async(wgpu::MapMode::Read, .., move |result| {
+                let _ = tx.send(result);
+            });
+        gpu.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(READBACK_TIMEOUT),
+        })?;
+        rx.recv_timeout(READBACK_TIMEOUT)??;
+        let bytes = self.buffer.get_mapped_range(..)?;
+        let width = self.extent.width;
+        let height = self.extent.height;
+        let layers = self.extent.depth_or_array_layers;
+        let mut pixels = Vec::with_capacity((width * height * layers) as usize);
+        let pixel_stride = self.channels * 2;
+        for y in 0..(height * layers) as usize {
+            let row_offset = y * self.row_pitch as usize;
+            let row = &bytes[row_offset..row_offset + width as usize * pixel_stride];
+            for texel in row.chunks_exact(pixel_stride) {
+                let mut rgba = [0.0, 0.0, 0.0, 1.0];
+                for (channel, &bits) in rgba.iter_mut().zip(texel.as_chunks::<2>().0) {
+                    *channel = f16::from_le_bytes(bits).to_f32();
+                }
+                pixels.push(rgba);
+            }
+        }
+        drop(bytes);
+        self.buffer.unmap();
+        Ok(HdrImage {
+            width,
+            height,
+            layers,
+            pixels,
+        })
+    }
+}
+
+fn encoder(gpu: &GpuContext) -> wgpu::CommandEncoder {
+    gpu.device.create_command_encoder(&Default::default())
+}
+
+// WGPU cube-array order, independent of the equirectangular shader's mapping.
+const AXIS_COLORS: [[f32; 4]; 6] = [
+    [1.0, 0.0, 0.0, 1.0], // +X red
+    [0.0, 1.0, 0.0, 1.0], // -X green
+    [0.0, 0.0, 1.0, 1.0], // +Y blue
+    [1.0, 1.0, 0.0, 1.0], // -Y yellow
+    [1.0, 0.0, 1.0, 1.0], // +Z magenta
+    [0.0, 1.0, 1.0, 1.0], // -Z cyan
+];
+
+fn axis_equirect() -> Result<EnvironmentMapData> {
+    const W: u32 = 256;
+    const H: u32 = 128;
+    let mut pixels = Vec::with_capacity((W * H) as usize);
+    for y in 0..H {
+        let lat = PI * (0.5 - (y as f32 + 0.5) / H as f32);
+        let (sin_lat, cos_lat) = lat.sin_cos();
+        for x in 0..W {
+            // Longitude zero faces -Z; towards +X runs to the right.
+            // Positive latitudes sit above the equator.
+            let azimuth = TAU * ((x as f32 + 0.5) / W as f32 - 0.5);
+            let (sin_lon, cos_lon) = azimuth.sin_cos();
+            let d = Vec3::new(sin_lon * cos_lat, sin_lat, -cos_lon * cos_lat);
+            let directions = [d.x, -d.x, d.y, -d.y, d.z, -d.z];
+            let mut major_axis = 0;
+            for index in 1..directions.len() {
+                if directions[index] > directions[major_axis] {
+                    major_axis = index;
+                }
+            }
+            pixels.push(AXIS_COLORS[major_axis]);
+        }
+    }
+    Ok(EnvironmentMapData::new(W, H, pixels)?)
+}
+
+fn display(rgba: [f32; 4], scale: f32) -> Rgba<u8> {
+    let byte = |color: f32| ((color * scale).clamp(0.0, 1.0) * 255.0).round() as u8;
+    Rgba([byte(rgba[0]), byte(rgba[1]), byte(rgba[2]), 255])
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn equirectangular_axes_match_cubemap() -> Result<()> {
+    let name = "equirectangular_axes_match_cubemap";
+    let gpu = test_gpu(name)?;
+    let mut baker = IblBaker::new(&gpu.device);
+    let input = axis_equirect()?;
+    let mut encoder = encoder(&gpu);
+    let baked = baker.bake(&gpu.device, &gpu.queue, &mut encoder, &input)?;
+    let readback = PendingReadback::copy(&gpu, &mut encoder, baked.cubemap(), 0)?;
+    gpu.queue.submit([encoder.finish()]);
+    let faces = readback.resolve(&gpu)?;
+    assert_eq!(faces.layers, FACE_COUNT);
+
+    // A cross as seen from inside the cube, with -Z in the center and +Y up.
+    const TILE: u32 = 96;
+    let mut cross = RgbaImage::new(TILE * 4, TILE * 3);
+    let placements = [(2, 1), (0, 1), (1, 0), (1, 2), (3, 1), (1, 1)];
+    for (face, (tile_x, tile_y)) in (0..FACE_COUNT).zip(placements) {
+        for y in 0..TILE {
+            for x in 0..TILE {
+                // Arrange the hardware faces into an inward-facing cross.
+                let (u, v) = if matches!(face, 2 | 3) {
+                    (x, TILE - 1 - y)
+                } else {
+                    (TILE - 1 - x, y)
+                };
+                let sample = faces.pixel(face, u * faces.width / TILE, v * faces.height / TILE);
+                cross.put_pixel(tile_x * TILE + x, tile_y * TILE + y, display(sample, 1.0));
+            }
+        }
+    }
+    save_png(name, &cross)?;
+
+    let names = ["+X", "-X", "+Y (top)", "-Y", "+Z (seam)", "-Z (center)"];
+    for (index, expected) in AXIS_COLORS.into_iter().enumerate() {
+        // Center of the layer is the sample on its WGPU cube axis.
+        let actual = faces.pixel(index as u32, faces.width / 2, faces.height / 2);
+        assert!(
+            actual
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.002),
+            "{} cube axis produced {actual:?}, expected {expected:?}",
+            names[index]
+        );
+    }
+    Ok(())
+}
+
+fn uniform_equirect(luminance: f32) -> Result<EnvironmentMapData> {
+    Ok(EnvironmentMapData::new(
+        64,
+        32,
+        vec![[luminance, luminance, luminance, 1.0]; 64 * 32],
+    )?)
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn uniform_environment_preserves_irradiance_and_prefiltered_mips() -> Result<()> {
+    let name = "uniform_environment_preserves_irradiance_and_prefiltered_mips";
+    let gpu = test_gpu(name)?;
+    let mut baker = IblBaker::new(&gpu.device);
+    // This value exceeds 1 to catch accidental clipping or tone mapping during baking.
+    const L: f32 = 2.0;
+    const TOLERANCE: f32 = 0.025;
+    let input = uniform_equirect(L)?;
+    let mut encoder = encoder(&gpu);
+    let baked = baker.bake(&gpu.device, &gpu.queue, &mut encoder, &input)?;
+    let irradiance = PendingReadback::copy(&gpu, &mut encoder, baked.irradiance(), 0)?;
+    let prefiltered = baked.prefiltered();
+    let mips = (0..prefiltered.mip_level_count())
+        .map(|mip| PendingReadback::copy(&gpu, &mut encoder, prefiltered, mip))
+        .collect::<Result<Vec<_>>>()?;
+    assert!(
+        mips.len() > 1,
+        "specular prefilter must have a roughness mip chain"
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let mut rows = vec![irradiance.resolve(&gpu)?];
+    for mip in mips {
+        rows.push(mip.resolve(&gpu)?);
+    }
+
+    assert!(rows.iter().all(|image| image.layers == FACE_COUNT));
+    // The first row is irradiance. Every following row is one specular mip.
+    // Each row shows all six faces, scaled only for PNG display.
+    const TILE: u32 = 28;
+    let atlas = RgbaImage::from_fn(TILE * FACE_COUNT, TILE * rows.len() as u32, |x, y| {
+        let row = &rows[(y / TILE) as usize];
+        display(
+            row.pixel(
+                x / TILE,
+                (x % TILE) * row.width / TILE,
+                (y % TILE) * row.height / TILE,
+            ),
+            0.35,
+        )
+    });
+    save_png(name, &atlas)?;
+
+    for (index, image) in rows.iter().enumerate() {
+        let error = image
+            .pixels
+            .iter()
+            .flat_map(|p| &p[..3])
+            .map(|&value| {
+                assert!(
+                    value.is_finite(),
+                    "non-finite convolution output in row {index}"
+                );
+                (L - value).abs()
+            })
+            .fold(0.0_f32, f32::max);
+        eprintln!(
+            "{name}: row {index}, {}×{} × 6 faces, max |output - L| = {error:.5}",
+            image.width, image.height
+        );
+        assert!(
+            error < TOLERANCE,
+            "uniform radiance must remain {L} in irradiance row 0 and every prefilter mip; bad row {index}, error {error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn brdf_lut_matches_mirror_at_normal_incidence() -> Result<()> {
+    let name = "brdf_lut_matches_mirror_at_normal_incidence";
+    let gpu = test_gpu(name)?;
+    let mut baker = IblBaker::new(&gpu.device);
+    let mut encoder = encoder(&gpu);
+    baker.encode_lut(&mut encoder);
+    let readback = PendingReadback::copy(&gpu, &mut encoder, baker.brdf_lut(), 0)?;
+    gpu.queue.submit([encoder.finish()]);
+    let lut = readback.resolve(&gpu)?;
+    assert_eq!(lut.layers, 1);
+    let png = RgbaImage::from_fn(lut.width, lut.height, |x, y| {
+        display(lut.pixel(0, x, y), 1.0)
+    });
+    save_png(name, &png)?;
+    // Last column is nearest NdotV=1; first row is nearest roughness=0.
+    let [a, b, ..] = lut.pixel(0, lut.width - 1, 0);
+    eprintln!("{name}: at normal incidence and minimal roughness, ({a:.6}, {b:.6})");
+    assert!(
+        (a - 1.0).abs() < 0.03 && b.abs() < 0.005,
+        "BRDF split-sum LUT must approach (1, 0), got ({a}, {b})"
+    );
+    Ok(())
+}
+
+fn rgb_patch(image: &RgbaImage, center: [u32; 2]) -> Vec3 {
+    let [cx, cy] = center;
+    let mut sum = Vec3::ZERO;
+    for y in cy - 2..=cy + 2 {
+        for x in cx - 2..=cx + 2 {
+            let p = image.get_pixel(x, y);
+            sum += Vec3::new(p[0].into(), p[1].into(), p[2].into());
+        }
+    }
+    sum / 25.0
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn procedural_sky_lights_metallic_roughness_sphere_matrix() -> Result<()> {
+    let name = "procedural_sky_lights_metallic_roughness_sphere_matrix";
+    let gpu = test_gpu(name)?;
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let mut assets = AssetServer::new()?;
+    let mut scene = Scene::new();
+    let environment = scene.spawn()?;
+    scene.set_environment(
+        environment,
+        EnvironmentComponent::new(
+            assets.procedural_sky(),
+            EnvironmentComponent::DEFAULT_INTENSITY,
+        ),
+    )?;
+    let sphere = assets.mesh_handle(&"builtin://sphere".parse()?)?;
+    const SPACING: f32 = 1.15;
+    // Metallic increases to the right, roughness increases down the image.
+    for row in 0..5 {
+        for column in 0..5 {
+            let material = assets.add_material(
+                format!("sphere-matrix.glb#m{column}-r{row}").parse()?,
+                MaterialData {
+                    metallic: column as f32 / 4.0,
+                    roughness: row as f32 / 4.0,
+                    ..Default::default()
+                },
+            )?;
+            let entity = scene.spawn()?;
+            scene.set_mesh(entity, MeshComponent::new(sphere, material))?;
+            scene.set_transform(
+                entity,
+                Transform {
+                    position: Vec3::new(
+                        (column as f32 - 2.0) * SPACING,
+                        (2.0 - row as f32) * SPACING,
+                        0.0,
+                    ),
+                    ..Default::default()
+                },
+            )?;
+        }
+    }
+    scene.propagate_transforms();
+
+    const SIZE: u32 = 600;
+    const HALF_WORLD: f32 = 3.0;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [SIZE; 2]);
+    let position = Vec3::Z * 35.0;
+    let view = Mat4::look_at_rh(position, Vec3::ZERO, Vec3::Y);
+    let projection =
+        Mat4::orthographic_rh(-HALF_WORLD, HALF_WORLD, -HALF_WORLD, HALF_WORLD, 0.1, 100.0);
+    let mut encoder = encoder(&gpu);
+    renderer.encode(
+        &gpu.device,
+        &gpu.queue,
+        &mut encoder,
+        PbrFrame {
+            target: &viewport,
+            scene: &scene,
+            assets: &assets,
+            camera: ViewportCamera {
+                view_projection: projection * view,
+                position,
+            },
+            settings: ViewportSettings {
+                grid: false,
+                ..Default::default()
+            },
+        },
+    )?;
+    let png = read_rgba8(&gpu, encoder, viewport.color_texture())?;
+    save_png(name, &png)?;
+
+    // Stay inside the top-right sphere (metallic 1, roughness 0), away
+    // from both the silhouette and the horizon reflected at its center.
+    let offset = (2.0 * SPACING * SIZE as f32 / (2.0 * HALF_WORLD)).round() as u32;
+    let center = [SIZE / 2 + offset, SIZE / 2 - offset];
+    let sky = rgb_patch(&png, [center[0], center[1] - 30]);
+    let ground = rgb_patch(&png, [center[0], center[1] + 30]);
+    let sky_outside = rgb_patch(&png, [center[0], center[1] - 60]);
+    eprintln!("{name}: metallic mirror sky {sky:?}, ground {ground:?}, background {sky_outside:?}");
+    assert!(
+        sky.z > sky.x + 25.0,
+        "top of smooth metallic sphere must reflect the blue sky"
+    );
+    assert!(
+        ground.x > ground.z + 12.0,
+        "bottom of smooth metallic sphere must reflect the warm ground"
+    );
+    assert!(
+        sky.z > ground.z + 35.0,
+        "sky and ground reflections must be distinct"
+    );
+    // Both sample patches must be on the rendered spheres rather than the skybox.
+    assert!(
+        (ground - sky_outside).length() > 15.0,
+        "ground patch must differ from the surrounding skybox"
+    );
+    Ok(())
+}

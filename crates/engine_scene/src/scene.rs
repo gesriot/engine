@@ -7,8 +7,9 @@ use glam::Mat4;
 use hecs::{Component, Ref, World};
 
 use crate::{
-    CameraComponent, Children, ComponentRegistry, Entity, GlobalTransform, LightComponent,
-    MeshComponent, Parent, RenderGlobalTransform, SceneError, Tag, Transform, TransformDirty, Uuid,
+    CameraComponent, Children, ComponentRegistry, Entity, EnvironmentComponent, GlobalTransform,
+    LightComponent, MeshComponent, Parent, RenderGlobalTransform, SceneError, Tag, Transform,
+    TransformDirty, Uuid,
 };
 
 #[derive(Default)]
@@ -81,6 +82,15 @@ impl Scene {
 
     pub fn set_light(&mut self, entity: Entity, light: LightComponent) -> Result<(), SceneError> {
         self.set_component(entity, light)
+    }
+
+    pub fn set_environment(
+        &mut self,
+        entity: Entity,
+        environment: EnvironmentComponent,
+    ) -> Result<(), SceneError> {
+        EnvironmentComponent::validate_intensity(environment.intensity)?;
+        self.set_component(entity, environment)
     }
 
     pub fn set_mesh(&mut self, entity: Entity, mesh: MeshComponent) -> Result<(), SceneError> {
@@ -308,6 +318,19 @@ impl Scene {
         });
     }
 
+    /// Environments use world directions, and are visited in hierarchy order.
+    pub fn visit_render_environments(
+        &self,
+        stack: &mut Vec<Entity>,
+        mut visit: impl FnMut(&EnvironmentComponent),
+    ) {
+        self.visit_in_hierarchy(stack, |entity| {
+            if let Some(environment) = self.component::<EnvironmentComponent>(entity) {
+                visit(&environment);
+            }
+        });
+    }
+
     fn visit_in_hierarchy(&self, stack: &mut Vec<Entity>, mut visit: impl FnMut(Entity)) {
         stack.clear();
         stack.extend(self.roots.iter().rev().copied());
@@ -474,6 +497,28 @@ mod tests {
             [(Mat4::IDENTITY, 1.0), (pose, 2.0), (Mat4::IDENTITY, 3.0)]
         );
         assert!(traversal.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn render_environments_follow_root_and_child_order() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let first = scene.spawn()?;
+        let last = scene.spawn()?;
+        let child = scene.spawn()?;
+        scene.set_parent(child, Some(first))?;
+        let assets = AssetServer::new()?;
+        let map = assets.procedural_sky();
+        for (entity, intensity) in [(last, 3.0), (child, 2.0), (first, 1.0)] {
+            scene.set_environment(entity, EnvironmentComponent::new(map, intensity))?;
+        }
+        let mut stack = Vec::new();
+        let mut visits = Vec::new();
+        scene.visit_render_environments(&mut stack, |environment| {
+            visits.push(environment.intensity)
+        });
+        assert_eq!(visits, [1.0, 2.0, 3.0]);
+        assert!(stack.is_empty());
         Ok(())
     }
 

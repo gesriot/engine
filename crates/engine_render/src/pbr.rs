@@ -1,19 +1,21 @@
 //! Scene rendering into a linear HDR attachment, then ACES into the gamma-coded viewport.
 
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AssetServer, Handle, MaterialData, MeshData};
-use engine_scene::{Entity, LightKind, Scene};
+use engine_assets::{AssetServer, EnvironmentMapData, Handle, MaterialData, MeshData};
+use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::{
     ViewportTarget,
     cache::{GpuAssetCache, MaterialUniform, MeshVertex},
+    ibl::{BakedEnvironment, IblBaker},
 };
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const PBR_SHADER: &str = include_str!("shaders/pbr.wgsl");
+const SKY_SHADER: &str = include_str!("shaders/skybox.wgsl");
 const TONEMAP_SHADER: &str = concat!(
     include_str!("shaders/color.wgsl"),
     "\n",
@@ -26,6 +28,8 @@ pub enum RenderError {
     Capacity(&'static str),
     #[error("a mesh or material could not be uploaded")]
     AssetUpload,
+    #[error("equirectangular environment {width}×{height} exceeds the GPU texture limit {limit}")]
+    EnvironmentSize { width: u32, height: u32, limit: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,10 +43,6 @@ pub struct ViewportSettings {
     pub msaa: bool,
     pub grid: bool,
     pub ev100: f32,
-    pub ambient_sky: Vec3,
-    pub ambient_ground: Vec3,
-    /// Scene-referred hemisphere brightness in cd/m².
-    pub ambient_luminance: f32,
 }
 
 impl Default for ViewportSettings {
@@ -51,9 +51,6 @@ impl Default for ViewportSettings {
             msaa: true,
             grid: true,
             ev100: 9.7,
-            ambient_sky: Vec3::new(0.52, 0.66, 1.0),
-            ambient_ground: Vec3::new(0.29, 0.21, 0.14),
-            ambient_luminance: 100.0,
         }
     }
 }
@@ -70,11 +67,11 @@ pub struct PbrFrame<'a> {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Frame {
     view_projection: [[f32; 4]; 4],
+    inverse_view_projection: [[f32; 4]; 4],
     eye_exposure: [f32; 4],
     sun_direction: [f32; 4],
     sun_illuminance: [f32; 4],
-    sky_ambient: [f32; 4],
-    ground_ambient: [f32; 4],
+    environment: [f32; 4],
     counts: [u32; 4],
 }
 
@@ -246,11 +243,13 @@ fn texture_group(
 struct ScenePipelines {
     samples: u32,
     opaque: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
 }
 
 struct Shaders {
     pbr: wgpu::ShaderModule,
+    sky: wgpu::ShaderModule,
     grid: wgpu::ShaderModule,
 }
 
@@ -259,11 +258,12 @@ struct Layouts {
     material: wgpu::BindGroupLayout,
     tone: wgpu::BindGroupLayout,
     scene_pipeline: wgpu::PipelineLayout,
+    sky_pipeline: wgpu::PipelineLayout,
     grid_pipeline: wgpu::PipelineLayout,
 }
 
 impl Layouts {
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, ibl: &wgpu::BindGroupLayout) -> Self {
         use wgpu::ShaderStages as Stages;
         let buffer = |binding, visibility, ty, size| wgpu::BindGroupLayoutEntry {
             binding,
@@ -314,7 +314,12 @@ impl Layouts {
         });
         let scene_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("opaque scene pipeline layout"),
-            bind_group_layouts: &[Some(&frame), Some(&material)],
+            bind_group_layouts: &[Some(&frame), Some(&material), Some(ibl)],
+            immediate_size: 0,
+        });
+        let sky_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("HDR skybox pipeline layout"),
+            bind_group_layouts: &[Some(&frame), None, Some(ibl)],
             immediate_size: 0,
         });
         let grid_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -327,6 +332,7 @@ impl Layouts {
             material,
             tone,
             scene_pipeline,
+            sky_pipeline,
             grid_pipeline,
         }
     }
@@ -337,8 +343,9 @@ impl ScenePipelines {
         let make = |label,
                     layout: &wgpu::PipelineLayout,
                     shader: &wgpu::ShaderModule,
-                    geometry: wgpu::VertexBufferLayout<'_>,
-                    grid| {
+                    geometry: &[Option<wgpu::VertexBufferLayout<'_>>],
+                    grid,
+                    overlay: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -346,7 +353,7 @@ impl ScenePipelines {
                     module: shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[Some(geometry)],
+                    buffers: geometry,
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: if grid {
@@ -355,13 +362,13 @@ impl ScenePipelines {
                         wgpu::PrimitiveTopology::TriangleList
                     },
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: (!grid).then_some(wgpu::Face::Back),
+                    cull_mode: (!overlay).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: Some(!grid),
-                    depth_compare: Some(if grid {
+                    depth_write_enabled: Some(!overlay),
+                    depth_compare: Some(if overlay {
                         wgpu::CompareFunction::LessEqual
                     } else {
                         wgpu::CompareFunction::Less
@@ -391,8 +398,17 @@ impl ScenePipelines {
             "opaque PBR",
             &layouts.scene_pipeline,
             &shaders.pbr,
-            MeshVertex::layout(),
+            &[Some(MeshVertex::layout())],
             false,
+            false,
+        );
+        let sky = make(
+            "HDR environment skybox",
+            &layouts.sky_pipeline,
+            &shaders.sky,
+            &[],
+            false,
+            true,
         );
         const GRID_ATTRS: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
@@ -400,16 +416,18 @@ impl ScenePipelines {
             "unlit editor grid",
             &layouts.grid_pipeline,
             &shaders.grid,
-            wgpu::VertexBufferLayout {
+            &[Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<GridVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &GRID_ATTRS,
-            },
+            })],
+            true,
             true,
         );
         Self {
             samples,
             opaque,
+            sky,
             grid,
         }
     }
@@ -502,6 +520,12 @@ fn grid_vertices() -> Vec<GridVertex> {
     grid
 }
 
+struct CachedEnvironment {
+    handle: Handle<EnvironmentMapData>,
+    builtin: bool,
+    baked: BakedEnvironment,
+}
+
 pub struct PbrRenderer {
     layouts: Layouts,
     shaders: Shaders,
@@ -511,6 +535,9 @@ pub struct PbrRenderer {
     four_samples_supported: bool,
     warned_msaa: bool,
     warned_directionals: bool,
+    warned_environments: bool,
+    ibl: IblBaker,
+    environment: Option<CachedEnvironment>,
     frame_buffer: wgpu::Buffer,
     object_buffer: StorageBuffer,
     point_buffer: StorageBuffer,
@@ -540,7 +567,8 @@ impl PbrRenderer {
                 .contains(Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE)
             && depth_features.flags.contains(Flags::MULTISAMPLE_X4);
 
-        let layouts = Layouts::new(device);
+        let ibl = IblBaker::new(device);
+        let layouts = Layouts::new(device, &ibl.layout);
         let shader = |label, source: &'static str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -549,6 +577,7 @@ impl PbrRenderer {
         };
         let shaders = Shaders {
             pbr: shader("metallic-roughness PBR", PBR_SHADER),
+            sky: shader("HDR skybox", SKY_SHADER),
             grid: shader("unlit editor grid", include_str!("shaders/grid.wgsl")),
         };
         let pipelines = ScenePipelines::new(
@@ -590,6 +619,9 @@ impl PbrRenderer {
             four_samples_supported,
             warned_msaa: false,
             warned_directionals: false,
+            warned_environments: false,
+            ibl,
+            environment: None,
             frame_buffer,
             object_buffer,
             point_buffer,
@@ -607,6 +639,13 @@ impl PbrRenderer {
     /// Call together with AssetServer::clear_non_builtin on a successful New/Load, never on Stop.
     pub fn clear_non_builtin(&mut self) {
         self.cache.clear_non_builtin();
+        if self
+            .environment
+            .as_ref()
+            .is_some_and(|entry| !entry.builtin)
+        {
+            self.environment = None;
+        }
     }
 
     #[cfg(test)]
@@ -642,7 +681,9 @@ impl PbrRenderer {
             self.hdr = Some(HdrTarget::new(device, &self.layouts.tone, size, samples));
         }
 
-        let uniforms = self.collect_scene(frame.scene, frame.camera, frame.settings)?;
+        let (environment_handle, intensity, map) =
+            self.select_environment(frame.scene, frame.assets);
+        let uniforms = self.collect_scene(frame.scene, frame.camera, frame.settings, intensity)?;
         for draw in &mut self.draws {
             let (mesh, material) = self
                 .cache
@@ -672,6 +713,23 @@ impl PbrRenderer {
         }
         objects_grew?;
         points_grew?;
+        // Intensity is applied at shading time: changing it does not alter either
+        // convolution, and an otherwise unchanged frame does no bake work.
+        if self
+            .environment
+            .as_ref()
+            .is_none_or(|entry| entry.handle != environment_handle)
+        {
+            self.environment = Some(CachedEnvironment {
+                handle: environment_handle,
+                builtin: environment_handle == frame.assets.procedural_sky(),
+                baked: self.ibl.bake(device, queue, encoder, map)?,
+            });
+        }
+        let environment = self
+            .environment
+            .as_ref()
+            .expect("an environment is baked before encoding the scene");
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniforms));
         if !self.objects.is_empty() {
             queue.write_buffer(
@@ -721,6 +779,7 @@ impl PbrRenderer {
             });
             pass.set_pipeline(&self.pipelines.opaque);
             pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_bind_group(2, &environment.baked.bind_group, &[]);
             // TODO(Phase 6): separate Mask/Blend passes. All current draws are opaque.
             for (i, draw) in self.draws.iter().enumerate() {
                 let mesh = self
@@ -737,6 +796,10 @@ impl PbrRenderer {
                 let instance = i as u32; // count validated by StorageBuffer before encoding
                 pass.draw_indexed(0..mesh.index_count, 0, instance..instance + 1);
             }
+            pass.set_pipeline(&self.pipelines.sky);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_bind_group(2, &environment.baked.bind_group, &[]);
+            pass.draw(0..3, 0..1);
             if frame.settings.grid {
                 pass.set_pipeline(&self.pipelines.grid);
                 pass.set_bind_group(0, &self.frame_group, &[]);
@@ -748,11 +811,39 @@ impl PbrRenderer {
         Ok(())
     }
 
+    fn select_environment<'a>(
+        &mut self,
+        scene: &Scene,
+        assets: &'a AssetServer,
+    ) -> (Handle<EnvironmentMapData>, f32, &'a EnvironmentMapData) {
+        let mut selected = None;
+        scene.visit_render_environments(&mut self.hierarchy_stack, |environment| {
+            if selected.is_none() {
+                selected = Some((environment.map, environment.intensity));
+            } else if !self.warned_environments {
+                self.warned_environments = true;
+                tracing::warn!("Multiple environments; only the first in hierarchy order is used");
+            }
+        });
+        let sky = assets.procedural_sky();
+        let (handle, intensity) =
+            selected.unwrap_or((sky, EnvironmentComponent::DEFAULT_INTENSITY));
+        if let Some(map) = assets.environment_map(handle) {
+            (handle, intensity, map)
+        } else {
+            let map = assets
+                .environment_map(sky)
+                .expect("the procedural sky is an immutable built-in asset");
+            (sky, intensity, map)
+        }
+    }
+
     fn collect_scene(
         &mut self,
         scene: &Scene,
         camera: ViewportCamera,
         settings: ViewportSettings,
+        intensity: f32,
     ) -> Result<Frame, RenderError> {
         self.objects.clear();
         self.draws.clear();
@@ -793,15 +884,11 @@ impl PbrRenderer {
         let exposure = 1.0 / (1.2 * settings.ev100.exp2());
         Ok(Frame {
             view_projection: camera.view_projection.to_cols_array_2d(),
+            inverse_view_projection: camera.view_projection.inverse().to_cols_array_2d(),
             eye_exposure: camera.position.extend(exposure).to_array(),
             sun_direction: direction.extend(0.0).to_array(),
             sun_illuminance: illuminance.extend(0.0).to_array(),
-            sky_ambient: (settings.ambient_sky * settings.ambient_luminance)
-                .extend(0.0)
-                .to_array(),
-            ground_ambient: (settings.ambient_ground * settings.ambient_luminance)
-                .extend(0.0)
-                .to_array(),
+            environment: [intensity, IblBaker::SPECULAR_MAX_LOD, 0.0, 0.0],
             counts: [count, 0, 0, 0],
         })
     }
@@ -844,65 +931,70 @@ impl PbrRenderer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::mem::offset_of;
 
     use super::*;
 
-    #[test]
-    fn wgsl_uniform_and_storage_layouts_match_host_types() -> anyhow::Result<()> {
-        let module = naga::front::wgsl::parse_str(PBR_SHADER)?;
+    pub(crate) fn verify_shader_layout(
+        source: &str,
+        name: &str,
+        size: usize,
+        alignment: usize,
+        fields: &[(&str, usize)],
+    ) -> anyhow::Result<()> {
+        let module = naga::front::wgsl::parse_str(source)?;
         let mut layouter = naga::proc::Layouter::default();
         layouter.update(module.to_ctx())?;
-
-        let verify = |name: &str,
-                      size: usize,
-                      alignment: usize,
-                      fields: &[(&str, usize)]|
-         -> anyhow::Result<()> {
-            let (handle, ty) = module
-                .types
-                .iter()
-                .find(|(_, ty)| ty.name.as_deref() == Some(name))
-                .ok_or_else(|| anyhow::anyhow!("shader does not declare {name}"))?;
-            let naga::TypeInner::Struct { members, .. } = &ty.inner else {
-                anyhow::bail!("{name} is not a WGSL struct");
-            };
-            let layout = layouter[handle];
-            assert_eq!(layout.size as usize, size, "{name} size");
-            assert_eq!(
-                Some(layout.alignment),
-                naga::proc::Alignment::new(alignment as u32),
-                "{name} alignment"
-            );
-            assert_eq!(members.len(), fields.len(), "{name} fields");
-            for (member, &(field, offset)) in members.iter().zip(fields) {
-                assert_eq!(member.name.as_deref(), Some(field));
-                assert_eq!(member.offset as usize, offset, "{name}.{field}");
-            }
-            Ok(())
+        let (handle, ty) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some(name))
+            .ok_or_else(|| anyhow::anyhow!("shader does not declare {name}"))?;
+        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+            anyhow::bail!("{name} is not a WGSL struct");
         };
+        let layout = layouter[handle];
+        assert_eq!(layout.size as usize, size, "{name} size");
+        assert_eq!(
+            Some(layout.alignment),
+            naga::proc::Alignment::new(alignment as u32),
+            "{name} alignment"
+        );
+        assert_eq!(members.len(), fields.len(), "{name} fields");
+        for (member, &(field, offset)) in members.iter().zip(fields) {
+            assert_eq!(member.name.as_deref(), Some(field));
+            assert_eq!(member.offset as usize, offset, "{name}.{field}");
+        }
+        Ok(())
+    }
 
+    #[test]
+    fn wgsl_uniform_and_storage_layouts_match_host_types() -> anyhow::Result<()> {
         macro_rules! verify_struct {
-            ($ty:ty, $($field:ident),+ $(,)?) => {
-                verify(stringify!($ty), size_of::<$ty>(), align_of::<$ty>(), &[
+            ($source:expr, $ty:ty, $($field:ident),+ $(,)?) => {
+                verify_shader_layout($source, stringify!($ty), size_of::<$ty>(), align_of::<$ty>(), &[
                     $((stringify!($field), offset_of!($ty, $field))),+
                 ])?
             };
         }
+        for source in [PBR_SHADER, SKY_SHADER] {
+            verify_struct!(
+                source,
+                Frame,
+                view_projection,
+                inverse_view_projection,
+                eye_exposure,
+                sun_direction,
+                sun_illuminance,
+                environment,
+                counts
+            );
+        }
+        verify_struct!(PBR_SHADER, ObjectData, model, normal_matrix);
+        verify_struct!(PBR_SHADER, PointData, position_range, intensity);
         verify_struct!(
-            Frame,
-            view_projection,
-            eye_exposure,
-            sun_direction,
-            sun_illuminance,
-            sky_ambient,
-            ground_ambient,
-            counts
-        );
-        verify_struct!(ObjectData, model, normal_matrix);
-        verify_struct!(PointData, position_range, intensity);
-        verify_struct!(
+            PBR_SHADER,
             MaterialUniform,
             base_color,
             emissive_metallic,

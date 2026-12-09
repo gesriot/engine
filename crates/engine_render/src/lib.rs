@@ -11,6 +11,9 @@ use std::{
 use anyhow::{Context, Result, ensure};
 
 mod cache;
+mod ibl;
+#[cfg(test)]
+mod ibl_tests;
 mod pbr;
 #[cfg(test)]
 mod render_tests;

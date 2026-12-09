@@ -172,8 +172,8 @@ mod tests {
     use tracing_subscriber::prelude::*;
 
     use crate::{
-        CameraComponent, GlobalTransform, LightComponent, LightKind, MeshComponent, Tag, Transform,
-        TransformDirty,
+        CameraComponent, EnvironmentComponent, GlobalTransform, LightComponent, LightKind,
+        MeshComponent, Tag, Transform, TransformDirty,
     };
 
     use super::*;
@@ -239,6 +239,9 @@ mod tests {
             ),
         )?;
 
+        let environment = EnvironmentComponent::new(assets.procedural_sky(), 500.0);
+        scene.set_environment(child, environment.clone())?;
+
         let file = SceneFile::from_scene(&scene, &SerializeContext { assets: &assets }, &registry)?;
         assert_eq!(
             file.entities
@@ -266,7 +269,7 @@ mod tests {
                 None
             ]
         );
-        assert_eq!(file.entities[2].components.len(), 5);
+        assert_eq!(file.entities[2].components.len(), 6);
         let addresses = [
             ("mesh", "builtin://sphere"),
             ("material", "builtin://default_material"),
@@ -309,6 +312,10 @@ mod tests {
         let grandchild = loaded
             .entity_by_uuid(grandchild_uuid)
             .expect("the grandchild UUID was restored");
+        assert_eq!(
+            loaded.component::<EnvironmentComponent>(child).as_deref(),
+            Some(&environment)
+        );
         let root2 = loaded
             .entity_by_uuid(root2_uuid)
             .expect("the other root UUID was restored");

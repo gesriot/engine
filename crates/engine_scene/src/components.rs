@@ -1,4 +1,4 @@
-use engine_assets::{Handle, MaterialData, MeshData};
+use engine_assets::{EnvironmentMapData, Handle, MaterialData, MeshData};
 use glam::{Mat4, Quat, Vec3};
 use hecs::Entity;
 use serde::{Deserialize, Serialize};
@@ -140,6 +140,36 @@ impl MeshComponent {
             source_mesh_path: None,
             source_material_path: None,
         }
+    }
+}
+
+/// Scene-referred environment lighting. Its orientation is fixed to the
+/// engine's world axes, independent of the owning entity's local transform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnvironmentComponent {
+    pub map: Handle<EnvironmentMapData>,
+    /// Kept verbatim if the authored map could not be loaded.
+    pub source_map_path: Option<String>,
+    /// Scales the linear environment in cd/m².
+    pub intensity: f32,
+}
+
+impl EnvironmentComponent {
+    pub const DEFAULT_INTENSITY: f32 = 650.0;
+
+    pub fn new(map: Handle<EnvironmentMapData>, intensity: f32) -> Self {
+        Self {
+            map,
+            source_map_path: None,
+            intensity,
+        }
+    }
+
+    pub(crate) fn validate_intensity(intensity: f32) -> Result<(), crate::SceneError> {
+        if !intensity.is_finite() || intensity < 0.0 {
+            return Err(crate::SceneError::InvalidEnvironmentIntensity(intensity));
+        }
+        Ok(())
     }
 }
 

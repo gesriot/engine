@@ -10,6 +10,7 @@ pub(crate) enum Builtin {
     MissingMesh,
     DefaultMaterial,
     MissingMaterial,
+    ProceduralSky,
 }
 
 impl Builtin {
@@ -21,6 +22,7 @@ impl Builtin {
             Self::MissingMesh => "missing_mesh",
             Self::DefaultMaterial => "default_material",
             Self::MissingMaterial => "missing_material",
+            Self::ProceduralSky => "procedural_sky",
         }
     }
 }
@@ -43,6 +45,13 @@ impl AssetPath {
 
     pub fn is_builtin(&self) -> bool {
         matches!(self.0, PathKind::Builtin(_))
+    }
+
+    pub(crate) fn relative_file(&self) -> Option<&str> {
+        match &self.0 {
+            PathKind::Relative { path, label: None } => Some(path),
+            _ => None,
+        }
     }
 }
 
@@ -68,6 +77,7 @@ impl FromStr for AssetPath {
                 "missing_mesh" => Builtin::MissingMesh,
                 "default_material" => Builtin::DefaultMaterial,
                 "missing_material" => Builtin::MissingMaterial,
+                "procedural_sky" => Builtin::ProceduralSky,
                 _ => return Err(AssetError::UnknownBuiltin(name.to_owned())),
             };
             return Ok(Self::builtin(asset));

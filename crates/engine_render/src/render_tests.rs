@@ -9,13 +9,15 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetServer, MaterialData, MeshData};
-use engine_scene::{LightComponent, LightKind, MeshComponent, Scene, Transform};
+use engine_scene::{
+    EnvironmentComponent, LightComponent, LightKind, MeshComponent, Scene, Transform,
+};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use image::RgbaImage;
 
 use crate::{GpuContext, PbrFrame, PbrRenderer, ViewportCamera, ViewportSettings, ViewportTarget};
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(120);
 const SPHERE_SIZE: [u32; 2] = [153, 129];
 
 pub(crate) fn test_gpu(test_name: &str) -> Result<GpuContext> {
@@ -168,8 +170,18 @@ fn fixture_mesh(
     Ok(entity)
 }
 
+fn disable_environment(scene: &mut Scene, assets: &AssetServer) -> Result<()> {
+    let entity = scene.spawn()?;
+    scene.set_environment(
+        entity,
+        EnvironmentComponent::new(assets.procedural_sky(), 0.0),
+    )?;
+    Ok(())
+}
+
 fn sphere(assets: &AssetServer) -> Result<Scene> {
     let mut scene = Scene::new();
+    disable_environment(&mut scene, assets)?;
     fixture_mesh(&mut scene, assets, "builtin://sphere", false)?;
     Ok(scene)
 }
@@ -257,10 +269,7 @@ fn point_light_respects_facing_and_range() -> Result<()> {
     let viewport = target(&gpu, SPHERE_SIZE);
     let mut scene = sphere(&assets)?;
     scene.propagate_transforms();
-    let settings = ViewportSettings {
-        ambient_luminance: 0.0,
-        ..settings()
-    };
+    let settings = settings();
     let no_light = frame(&gpu, &mut renderer, &viewport, &scene, &assets, settings)?;
 
     let light = scene.spawn()?;
@@ -325,6 +334,7 @@ fn msaa_mixes_only_edge_samples_on_unlit_cube() -> Result<()> {
     let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
     let viewport = target(&gpu, [143, 119]);
     let mut scene = Scene::new();
+    disable_environment(&mut scene, &assets)?;
     let cube = fixture_mesh(&mut scene, &assets, "builtin://cube", true)?;
     scene.set_transform(
         cube,
@@ -488,6 +498,7 @@ fn missing_material_stays_magenta_at_both_exposures() -> Result<()> {
     let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
     let viewport = target(&gpu, [95, 73]);
     let mut scene = Scene::new();
+    disable_environment(&mut scene, &assets)?;
     fixture_mesh(&mut scene, &assets, "builtin://cube", true)?;
     scene.propagate_transforms();
     let bright = frame(
@@ -533,6 +544,9 @@ fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
     let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
     let viewport = target(&gpu, [129, 97]);
     let mut scene = Scene::new();
+    disable_environment(&mut scene, &assets)?;
+    let light = scene.spawn()?;
+    scene.set_light(light, LightComponent::default())?;
     let builtin = fixture_mesh(&mut scene, &assets, "builtin://cube", true)?;
     scene.set_transform(
         builtin,

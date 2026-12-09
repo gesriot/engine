@@ -200,27 +200,7 @@ fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings) {
                 .text("EV100")
                 .max_decimals(1),
         );
-        ui.menu_button("Display", |ui| {
-            ui.checkbox(&mut settings.grid, "Grid");
-            ui.add(
-                egui::DragValue::new(&mut settings.ambient_luminance)
-                    .range(0.0..=100_000.0)
-                    .speed(10.0)
-                    .suffix(" cd/m²"),
-            );
-            for (label, color) in [
-                ("Sky", &mut settings.ambient_sky),
-                ("Ground", &mut settings.ambient_ground),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(label);
-                    let mut rgb = color.to_array();
-                    if ui.color_edit_button_rgb(&mut rgb).changed() {
-                        *color = glam::Vec3::from_array(rgb);
-                    }
-                });
-            }
-        });
+        ui.checkbox(&mut settings.grid, "Grid");
     });
 }
 

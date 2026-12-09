@@ -27,6 +27,7 @@ engine_render = { path = "crates/engine_render" }
 anyhow = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.32", features = ["serde", "bytemuck"] }
+half = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 naga = { version = "=30.0.2", features = ["wgsl-in"] }
 pollster = "0.4"

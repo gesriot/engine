@@ -1,3 +1,5 @@
+use std::{io, path::PathBuf};
+
 use crate::AssetPath;
 
 #[derive(Debug, thiserror::Error)]
@@ -12,6 +14,24 @@ pub enum AssetError {
     DuplicatePath(AssetPath),
     #[error("asset not loaded: {0}")]
     NotLoaded(AssetPath),
+    #[error("environment map {0} must name a relative .hdr file without a label")]
+    InvalidEnvironmentPath(AssetPath),
+    #[error("environment map {0} points outside the assets root")]
+    EnvironmentOutsideRoot(AssetPath),
+    #[error("environment map {0:?} is not a regular file")]
+    EnvironmentNotFile(PathBuf),
+    #[error("could not access environment path {path:?}")]
+    EnvironmentIo {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not decode HDR environment map at {path:?}")]
+    HdrDecode {
+        path: PathBuf,
+        #[source]
+        source: image::ImageError,
+    },
     #[error("asset storage ran out of slot indices")]
     StorageFull,
     #[error("a mesh must have at least one vertex")]

@@ -75,17 +75,19 @@ pub(crate) struct EditorState {
 
 impl EditorState {
     pub(crate) fn new(logs: LogBuffer) -> Result<Self> {
+        let asset_browser = AssetBrowser::default();
+        let assets = AssetServer::with_root(asset_browser.root())?;
         Ok(Self {
             editor_scene: Scene::new(),
             runtime: None,
             scene_path: None,
             dirty: false,
             asset_cache_revision: 0,
-            assets: AssetServer::new()?,
+            assets,
             components: ComponentRegistry::new(),
             inspector: InspectorRegistry::default(),
             inspector_session: InspectorSession::default(),
-            asset_browser: AssetBrowser::default(),
+            asset_browser,
             console: Console::default(),
             logs,
             selected: None,
@@ -178,6 +180,7 @@ impl EditorState {
 
     pub(crate) fn new_scene(&mut self) -> Result<()> {
         self.require_edit()?;
+        self.assets.clear_non_builtin();
         self.install_scene(Scene::new(), None);
         Ok(())
     }
@@ -201,12 +204,14 @@ impl EditorState {
 
     pub(crate) fn load_scene(&mut self, address: AssetPath, file: SceneFile) -> Result<()> {
         self.require_edit()?;
-        // A loaded scene sees the same assets that will survive the reset, but
-        // a failed load must leave the current scene and its assets untouched.
+        // Decode HDRs into a fresh server. Old user assets (and their GPU
+        // bindings) stay valid unless every part of the new scene validates.
+        let mut incoming = AssetServer::with_root(self.assets.root())?;
         let scene = file.into_scene(
-            &mut DeserializeContext::builtins_only(&mut self.assets),
+            &mut DeserializeContext::new(&mut incoming),
             &self.components,
         )?;
+        self.assets = incoming;
         self.install_scene(scene, Some(address));
         Ok(())
     }
@@ -217,7 +222,6 @@ impl EditorState {
         self.selected = None;
         self.dirty = false;
         self.undo.clear();
-        self.assets.clear_non_builtin();
         self.reset_inspector();
         // The window owns GPU resources and observes each successful reset.
         self.asset_cache_revision = self.asset_cache_revision.wrapping_add(1);
@@ -595,6 +599,99 @@ mod tests {
             Some("models/model.glb#CustomMaterial")
         );
         assert!(state.assets.mesh(loaded_mesh.mesh).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn hdr_load_commits_new_assets_only_after_the_incoming_scene_validates() -> Result<()> {
+        use engine_scene::EnvironmentComponent;
+
+        let root = tempfile::tempdir()?;
+        let hdr = |rgb: [u8; 3]| {
+            let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
+            bytes.extend([rgb[0], rgb[1], rgb[2], 129]);
+            bytes
+        };
+        std::fs::write(root.path().join("orange.hdr"), hdr([128, 64, 0]))?;
+        std::fs::write(root.path().join("blue.hdr"), hdr([0, 64, 128]))?;
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        state.assets = AssetServer::with_root(root.path())?;
+        state.create_entity(None, None)?;
+        let original_uuid = state.selected.context("original entity")?;
+        let original_entity = state.resolve(original_uuid)?;
+        let orange: AssetPath = "orange.hdr".parse()?;
+        let blue: AssetPath = "blue.hdr".parse()?;
+        let old_handle = state.assets.load_environment_map(&orange)?;
+        let missing = state.assets.procedural_sky();
+        state.scene_mut().set_environment(
+            original_entity,
+            EnvironmentComponent::new(old_handle, 400.0),
+        )?;
+
+        let incoming_uuid = Uuid::new_v4();
+        let incoming = || SerializedEntity {
+            uuid: incoming_uuid,
+            parent: None,
+            components: BTreeMap::from([(
+                "EnvironmentComponent".into(),
+                [
+                    ("map", ron::Value::from("blue.hdr")),
+                    ("intensity", ron::Value::from(550.0_f32)),
+                ]
+                .into_iter()
+                .collect(),
+            )]),
+        };
+        let failure = SerializedEntity {
+            uuid: Uuid::new_v4(),
+            parent: None,
+            components: BTreeMap::from([("NotRegistered".into(), ron::Value::Unit)]),
+        };
+        let address: AssetPath = "scenes/blue.ron".parse()?;
+        assert!(
+            state
+                .load_scene(
+                    address.clone(),
+                    SceneFile {
+                        version: 1,
+                        entities: vec![incoming(), failure]
+                    }
+                )
+                .is_err()
+        );
+        assert!(state.scene().entity_by_uuid(original_uuid).is_some());
+        assert_eq!(state.assets.environment_map_handle(&orange)?, old_handle);
+        assert!(state.assets.environment_map_handle(&blue).is_err());
+        assert_eq!(state.asset_cache_revision(), 0);
+
+        state.load_scene(
+            address,
+            SceneFile {
+                version: 1,
+                entities: vec![incoming()],
+            },
+        )?;
+        assert!(state.scene().entity_by_uuid(original_uuid).is_none());
+        assert!(state.assets.environment_map_handle(&orange).is_err());
+        assert_eq!(state.assets.procedural_sky(), missing);
+        assert_eq!(state.asset_cache_revision(), 1);
+        let new_handle = state.assets.environment_map_handle(&blue)?;
+        // A fresh server intentionally reuses slot/generation IDs. The cache
+        // revision ensures the renderer never uses the old orange texture.
+        assert_eq!(old_handle, new_handle);
+        let entity = state.resolve(incoming_uuid)?;
+        let loaded = state
+            .scene()
+            .component::<EnvironmentComponent>(entity)
+            .context("incoming environment")?;
+        assert_eq!(loaded.map, new_handle);
+        assert_eq!(loaded.intensity, 550.0);
+        assert_eq!(loaded.source_map_path, None);
+        let map = state
+            .assets
+            .environment_map(new_handle)
+            .context("decoded HDR")?;
+        assert_eq!(map.pixels()[0], [0.0, 0.5, 1.0, 1.0]);
         Ok(())
     }
 

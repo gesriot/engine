@@ -18,6 +18,8 @@ pub enum SceneError {
     RequiredComponent(&'static str),
     #[error("no asset path for the {0} handle")]
     UnmappedAssetHandle(&'static str),
+    #[error("environment intensity must be finite and nonnegative, got {0}")]
+    InvalidEnvironmentIntensity(f32),
     #[error("unsupported scene file version {0}; expected version 1")]
     UnsupportedSceneVersion(u32),
     #[error("unknown component {0:?} in scene file")]

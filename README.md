@@ -22,6 +22,7 @@ The dock opens on an empty scene with a reference grid. Drag the dock dividers t
 - Right-click **Hierarchy** to create an entity or primitive. Select a row to edit its components in **Inspector**, and drag it onto another row or the empty area to reparent it.
 - Undo with Ctrl+Z (Cmd+Z on macOS). Redo with Ctrl+Y or Ctrl+Shift+Z (Cmd equivalents on macOS).
 - **Save As** takes a path under `assets/`, such as `scenes/untitled.ron`. To reopen it, select the file in **Asset Browser** and click **Load**.
+- Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.
 - **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original.
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
