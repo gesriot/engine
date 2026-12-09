@@ -10,7 +10,7 @@ mod scene_file;
 
 pub use components::{
     CameraComponent, Children, EnvironmentComponent, GlobalTransform, LightComponent, LightKind,
-    MeshComponent, Parent, RenderGlobalTransform, Tag, Transform, TransformDirty,
+    MeshComponent, Parent, RenderGlobalTransform, ScriptComponent, Tag, Transform, TransformDirty,
 };
 pub use error::SceneError;
 pub use hecs::Entity;

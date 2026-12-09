@@ -1,0 +1,211 @@
+use std::collections::HashSet;
+
+use engine_physics::PhysicsWorld;
+use engine_scene::{
+    Entity, RigidBodyComponent, RigidBodyKind, Scene, SceneError, Tag, Transform, Uuid,
+};
+use glam::{EulerRot, Quat, Vec3};
+
+#[derive(Clone, Copy)]
+pub(crate) enum PoseChange {
+    Position(Vec3),
+    Translate(Vec3),
+    /// XYZ radians interpreted as a YXZ Euler sequence.
+    RotationEuler(Vec3),
+}
+
+impl PoseChange {
+    fn value(self) -> Vec3 {
+        match self {
+            Self::Position(value) | Self::Translate(value) | Self::RotationEuler(value) => value,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PhysicsChange {
+    Impulse(Vec3),
+    Velocity(Vec3),
+}
+
+impl PhysicsChange {
+    fn value(self) -> Vec3 {
+        match self {
+            Self::Impulse(value) | Self::Velocity(value) => value,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Mutation {
+    Pose(PoseChange),
+    Physics(PhysicsChange),
+    Destroy,
+}
+
+impl Mutation {
+    pub(crate) fn is_finite(self) -> bool {
+        match self {
+            Self::Pose(pose) => pose.value().is_finite(),
+            Self::Physics(physics) => physics.value().is_finite(),
+            Self::Destroy => true,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Pose(PoseChange::Position(_)) => "set_position",
+            Self::Pose(PoseChange::Translate(_)) => "translate",
+            Self::Pose(PoseChange::RotationEuler(_)) => "set_rotation_euler",
+            Self::Physics(PhysicsChange::Impulse(_)) => "apply_impulse",
+            Self::Physics(PhysicsChange::Velocity(_)) => "set_linear_velocity",
+            Self::Destroy => "destroy",
+        }
+    }
+}
+
+enum Pending {
+    SpawnEmpty {
+        uuid: Uuid,
+        name: String,
+    },
+    Mutate {
+        uuid: Uuid,
+        action: Mutation,
+        fixed_hook: bool,
+    },
+}
+
+/// Separate queues keep structural changes ordered at each flush while
+/// physics requests survive until Rapier handles are reconciled.
+#[derive(Default)]
+pub(crate) struct CommandBuffer {
+    pending: Vec<Pending>,
+    reserved: HashSet<Uuid>,
+    physics: Vec<(Uuid, PhysicsChange)>,
+}
+
+impl CommandBuffer {
+    pub(crate) fn reserve_spawn(&mut self, scene: &Scene, name: String) -> Uuid {
+        loop {
+            let uuid = Uuid::new_v4();
+            if scene.entity_by_uuid(uuid).is_none() && self.reserved.insert(uuid) {
+                self.pending.push(Pending::SpawnEmpty { uuid, name });
+                return uuid;
+            }
+        }
+    }
+
+    pub(crate) fn is_reserved(&self, uuid: Uuid) -> bool {
+        self.reserved.contains(&uuid)
+    }
+
+    pub(crate) fn queue_or_apply(
+        &mut self,
+        scene: &mut Scene,
+        uuid: Uuid,
+        existing: Option<Entity>,
+        action: Mutation,
+        fixed_hook: bool,
+    ) -> Result<(), SceneError> {
+        if let (Some(entity), Mutation::Pose(pose)) = (existing, action) {
+            return set_pose(scene, entity, pose, fixed_hook);
+        }
+        self.pending.push(Pending::Mutate {
+            uuid,
+            action,
+            fixed_hook,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn flush(&mut self, scene: &mut Scene) -> Result<(), SceneError> {
+        // No VM hook runs while this queue is drained. Keep its allocation
+        // and all reserved UUIDs invisible until actual creation in Scene.
+        self.reserved.clear();
+        let mut first_error = None;
+        for command in self.pending.drain(..) {
+            let result = match command {
+                Pending::SpawnEmpty { uuid, name } => scene
+                    .spawn_with_uuid(uuid)
+                    .and_then(|entity| scene.set_tag(entity, Tag(name))),
+                Pending::Mutate {
+                    uuid,
+                    action,
+                    fixed_hook,
+                } => {
+                    // A repeated destroy or mutation queued after destroy is
+                    // harmless: this entity no longer exists in command order.
+                    if let Some(entity) = scene.entity_by_uuid(uuid) {
+                        match action {
+                            Mutation::Pose(pose) => set_pose(scene, entity, pose, fixed_hook),
+                            Mutation::Physics(action) => {
+                                self.physics.push((uuid, action));
+                                Ok(())
+                            }
+                            Mutation::Destroy => scene.despawn_recursive(entity),
+                        }
+                    } else {
+                        Ok(())
+                    }
+                }
+            };
+            if let Err(error) = result
+                && first_error.is_none()
+            {
+                first_error = Some(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn apply_physics(&mut self, scene: &Scene, physics: &mut PhysicsWorld) {
+        for (uuid, command) in self.physics.drain(..) {
+            let Some(entity) = scene.entity_by_uuid(uuid) else {
+                continue;
+            };
+            match command {
+                PhysicsChange::Impulse(value) => {
+                    physics.apply_impulse(entity, value);
+                }
+                PhysicsChange::Velocity(value) => {
+                    physics.set_linear_velocity(entity, value);
+                }
+            }
+        }
+    }
+}
+
+fn set_pose(
+    scene: &mut Scene,
+    entity: Entity,
+    change: PoseChange,
+    fixed_hook: bool,
+) -> Result<(), SceneError> {
+    let mut transform = *scene
+        .component::<Transform>(entity)
+        .ok_or(SceneError::NoSuchEntity(entity))?;
+    match change {
+        PoseChange::Position(position) => transform.position = position,
+        PoseChange::Translate(offset) => transform.position += offset,
+        PoseChange::RotationEuler(xyz) => {
+            transform.rotation = Quat::from_euler(EulerRot::YXZ, xyz.y, xyz.x, xyz.z);
+        }
+    }
+    if !transform.position.is_finite() || !transform.rotation.is_finite() {
+        tracing::warn!(?entity, "script pose edit would overflow; ignoring it");
+        return Ok(());
+    }
+    let kinematic_target = fixed_hook
+        && scene
+            .component::<RigidBodyComponent>(entity)
+            .is_some_and(|body| body.kind == RigidBodyKind::KinematicPositionBased);
+    scene.set_transform(entity, transform)?;
+    // In fixed hooks, a position-based platform's authored Transform is its
+    // next kinematic target. Treating that as a teleport erases platform
+    // velocity and prevents it from pushing / interpolating.
+    if !kinematic_target {
+        scene.mark_physics_teleport(entity)?;
+    }
+    Ok(())
+}

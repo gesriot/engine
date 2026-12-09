@@ -82,6 +82,9 @@
                     "lock_rotations": false,
                     "mass": 1.0,
                 },
+                "ScriptComponent": {
+                    "path": "scripts/platform.luau",
+                },
                 "Tag": "Platform (Kinematic)",
                 "Transform": {
                     "position": [
@@ -342,6 +345,82 @@
                         1.0,
                         1.0,
                         1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000009",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.0,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_height": 0.5,
+                        "kind": "Capsule",
+                        "radius": 0.3,
+                    },
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 4.0,
+                    "lock_rotations": true,
+                    "mass": 1.0,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/player.luau",
+                },
+                "Tag": "Player (click Viewport for WASD / Space)",
+                "Transform": {
+                    "position": [
+                        -2.3,
+                        1.1,
+                        2.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000a",
+            parent: Some("00000000-0000-0000-0000-000000000009"),
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Player visual",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.6,
+                        1.6,
+                        0.6,
                     ],
                 },
             },

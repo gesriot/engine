@@ -42,6 +42,7 @@ pub struct EditorDock {
 pub struct ViewportInput {
     pub pixels: [u32; 2],
     pub hovered: bool,
+    pub game_focus: bool,
     pub start_flight: bool,
     pub scroll_points: f32,
 }
@@ -119,6 +120,7 @@ impl EditorDock {
             viewer.input.start_flight = false;
             viewer.input.scroll_points = 0.0;
             viewer.input.hovered = false;
+            viewer.input.game_focus = false;
         }
         viewer.input
     }
@@ -178,7 +180,7 @@ impl TabViewer for Viewer<'_> {
 
         viewport_header(ui, self.settings, self.stats);
         let (rect, response) =
-            ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::hover());
+            ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
         if self.input.pixels.contains(&0) {
             return;
@@ -190,6 +192,10 @@ impl TabViewer for Viewer<'_> {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        if response.clicked_by(PointerButton::Primary) {
+            response.request_focus();
+        }
+        self.input.game_focus = response.has_focus();
         self.input.hovered = response.contains_pointer();
         if self.input.hovered {
             let (start_flight, scroll_points) = ui.input(|input| {

@@ -151,19 +151,11 @@ impl Scene {
     /// Read a current world pose for a standalone collider, even if its parent
     /// has moved since the previous hierarchy propagation.
     pub fn physics_collider_pose(&self, entity: Entity) -> Option<Transform> {
-        let local = *self.component::<Transform>(entity)?;
-        let Some(mut parent) = self.parent(entity) else {
+        if self.parent(entity).is_none() {
+            let local = *self.component::<Transform>(entity)?;
             return rigid_local_is_finite(local).then_some(local);
-        };
-        let mut world = local.matrix();
-        loop {
-            world = self.component::<Transform>(parent)?.matrix() * world;
-            match self.parent(parent) {
-                Some(ancestor) => parent = ancestor,
-                None => break,
-            }
         }
-        collider_pose_from_world(world)
+        collider_pose_from_world(self.world_matrix_from_locals(entity)?)
     }
 
     pub fn render_collider_pose(

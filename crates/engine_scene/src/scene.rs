@@ -5,13 +5,13 @@ use std::{
     collections::{HashMap, hash_map::Entry},
 };
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use hecs::{Component, Ref, World};
 
 use crate::{
     CameraComponent, Children, ComponentRegistry, Entity, EnvironmentComponent, GlobalTransform,
-    LightComponent, MeshComponent, Parent, RenderGlobalTransform, SceneError, Tag, Transform,
-    TransformDirty, Uuid,
+    LightComponent, MeshComponent, Parent, RenderGlobalTransform, SceneError, ScriptComponent, Tag,
+    Transform, TransformDirty, Uuid,
 };
 
 #[derive(Default)]
@@ -56,6 +56,49 @@ impl Scene {
         self.component::<Uuid>(entity).map(|uuid| *uuid)
     }
 
+    /// Find a live entity with this exact tag. Duplicate names resolve by
+    /// UUID, independently of hecs archetype order.
+    pub fn find_by_name(&self, name: &str) -> Option<Uuid> {
+        self.world
+            .query::<(&Uuid, &Tag)>()
+            .iter()
+            .filter_map(|(&uuid, tag)| (tag.0 == name).then_some(uuid))
+            .min()
+    }
+
+    /// Read the authoritative world position, never the interpolated render
+    /// pose. Before propagation, any dirty ancestor invalidates the cache.
+    pub fn world_position_now(&self, entity: Entity) -> Option<Vec3> {
+        let mut cursor = entity;
+        loop {
+            if self.component::<TransformDirty>(cursor)?.0 {
+                return self
+                    .world_matrix_from_locals(entity)
+                    .map(|world| world.w_axis.truncate());
+            }
+            match self.parent(cursor) {
+                Some(parent) => cursor = parent,
+                None => break,
+            }
+        }
+        Some(
+            self.component::<GlobalTransform>(entity)?
+                .0
+                .w_axis
+                .truncate(),
+        )
+    }
+
+    fn world_matrix_from_locals(&self, entity: Entity) -> Option<Mat4> {
+        let mut matrix = self.component::<Transform>(entity)?.matrix();
+        let mut cursor = entity;
+        while let Some(parent) = self.parent(cursor) {
+            matrix = self.component::<Transform>(parent)?.matrix() * matrix;
+            cursor = parent;
+        }
+        Some(matrix)
+    }
+
     /// Components can be read without exposing mutable ECS access, so callers
     /// cannot change UUIDs or bypass the hierarchy and dirty-flag invariants.
     pub fn component<T: Component>(&self, entity: Entity) -> Option<Ref<'_, T>> {
@@ -97,6 +140,14 @@ impl Scene {
 
     pub fn set_mesh(&mut self, entity: Entity, mesh: MeshComponent) -> Result<(), SceneError> {
         self.set_component(entity, mesh)
+    }
+
+    pub fn set_script(
+        &mut self,
+        entity: Entity,
+        script: ScriptComponent,
+    ) -> Result<(), SceneError> {
+        self.set_component(entity, script)
     }
 
     pub fn roots(&self) -> &[Entity] {
@@ -329,6 +380,31 @@ impl Scene {
         self.visit_in_hierarchy(stack, |entity| {
             if let Some(environment) = self.component::<EnvironmentComponent>(entity) {
                 visit(&environment);
+            }
+        });
+    }
+
+    pub fn has_scripts(&self) -> bool {
+        self.world
+            .query::<&ScriptComponent>()
+            .iter()
+            .next()
+            .is_some()
+    }
+
+    /// Visit scripts in the scene's ordered hierarchy, parent before child.
+    /// The caller owns and can reuse the traversal scratch on every tick.
+    pub fn visit_scripts(
+        &self,
+        scratch: &mut Vec<Entity>,
+        mut visit: impl FnMut(Uuid, &ScriptComponent),
+    ) {
+        self.visit_in_hierarchy(scratch, |entity| {
+            if let Some(script) = self.component::<ScriptComponent>(entity) {
+                let uuid = self
+                    .uuid(entity)
+                    .expect("every live scene entity has a UUID");
+                visit(uuid, &script);
             }
         });
     }
@@ -853,6 +929,152 @@ mod tests {
             read::<MeshComponent>(&scene, root),
             read::<MeshComponent>(&cloned, r)
         );
+        Ok(())
+    }
+    #[test]
+    fn scripts_visit_parents_before_children_and_stable_siblings() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        assert!(!scene.has_scripts());
+        let child = scene.spawn_with_uuid(Uuid::from_u128(1))?;
+        let sibling = scene.spawn_with_uuid(Uuid::from_u128(2))?;
+        let other_root = scene.spawn_with_uuid(Uuid::from_u128(3))?;
+        let parent = scene.spawn_with_uuid(Uuid::from_u128(4))?;
+        scene.set_parent(child, Some(parent))?;
+        scene.set_parent_at_index(sibling, Some(parent), 0)?;
+        scene.set_parent_at_index(parent, None, 0)?;
+        for (entity, path) in [
+            (parent, "scripts/parent.luau"),
+            (child, "scripts/child.luau"),
+            (sibling, "../authored-but-invalid.luau"),
+            (other_root, "scripts/other.luau"),
+        ] {
+            scene.set_script(entity, ScriptComponent { path: path.into() })?;
+        }
+        assert!(scene.has_scripts());
+        let mut scratch = vec![child]; // Must not leak entries from a prior visit.
+        let mut seen = Vec::new();
+        scene.visit_scripts(&mut scratch, |uuid, script| {
+            seen.push((uuid, script.path.clone()))
+        });
+        assert_eq!(
+            seen,
+            [
+                (Uuid::from_u128(4), "scripts/parent.luau".into()),
+                (Uuid::from_u128(2), "../authored-but-invalid.luau".into()),
+                (Uuid::from_u128(1), "scripts/child.luau".into()),
+                (Uuid::from_u128(3), "scripts/other.luau".into()),
+            ]
+        );
+        assert!(scratch.is_empty());
+        scene.despawn_recursive(parent)?;
+        scene.despawn_recursive(other_root)?;
+        assert!(!scene.has_scripts());
+        Ok(())
+    }
+
+    #[test]
+    fn name_lookup_is_exact_and_only_sees_live_tagged_entities() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let later_uuid = Uuid::from_u128(9);
+        let earlier_uuid = Uuid::from_u128(2);
+        let older_entity = scene.spawn_with_uuid(later_uuid)?;
+        let newer_entity = scene.spawn_with_uuid(earlier_uuid)?;
+        scene.set_tag(older_entity, Tag("Bullet".into()))?;
+        assert_eq!(scene.find_by_name("bullet"), None);
+        assert_eq!(scene.find_by_name("Bullet"), Some(later_uuid));
+        scene.set_tag(newer_entity, Tag("Bullet".into()))?;
+        assert_eq!(scene.find_by_name("Bullet"), Some(earlier_uuid));
+        scene.despawn_recursive(newer_entity)?;
+        assert_eq!(scene.find_by_name("Bullet"), Some(later_uuid));
+        scene.despawn_recursive(older_entity)?;
+        assert_eq!(scene.find_by_name("Bullet"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn world_position_reads_dirty_ancestors_and_never_the_interpolated_pose()
+    -> Result<(), SceneError> {
+        use crate::RigidBodyComponent;
+        use glam::Quat;
+
+        let mut scene = Scene::new();
+        let root = scene.spawn()?;
+        let parent = scene.spawn()?;
+        let child = scene.spawn()?;
+        scene.set_parent(parent, Some(root))?;
+        scene.set_parent(child, Some(parent))?;
+        scene.set_transform(
+            parent,
+            Transform {
+                position: Vec3::Y * 2.0,
+                ..Transform::default()
+            },
+        )?;
+        scene.set_transform(
+            child,
+            Transform {
+                position: Vec3::X,
+                ..Transform::default()
+            },
+        )?;
+        scene.set_rigid_body(root, RigidBodyComponent::default())?;
+        scene.propagate_transforms();
+        scene.snapshot_physics_transforms();
+        assert_eq!(
+            scene.world_position_now(child),
+            Some(Vec3::new(1.0, 2.0, 0.0))
+        );
+        let root_pose = Transform {
+            position: Vec3::new(3.0, 4.0, 5.0),
+            rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::new(2.0, 3.0, 4.0),
+        };
+        scene.set_transform(root, root_pose)?;
+        assert_eq!(
+            scene
+                .component::<GlobalTransform>(child)
+                .expect("a live child has a cached global pose")
+                .0
+                .w_axis
+                .truncate(),
+            Vec3::new(1.0, 2.0, 0.0)
+        );
+        let expected = Vec3::new(3.0, 10.0, 3.0);
+        assert!(
+            scene
+                .world_position_now(child)
+                .is_some_and(|p| p.abs_diff_eq(expected, 1e-6))
+        );
+
+        scene.propagate_transforms();
+        scene.update_render_transforms(0.0);
+        let visible = scene
+            .component::<RenderGlobalTransform>(child)
+            .expect("a live child has a render pose")
+            .0
+            .w_axis
+            .truncate();
+        assert!(!visible.abs_diff_eq(expected, 1e-6));
+        assert!(
+            scene
+                .world_position_now(child)
+                .is_some_and(|p| p.abs_diff_eq(expected, 1e-6))
+        );
+
+        scene.set_transform(
+            child,
+            Transform {
+                position: Vec3::Z,
+                ..Transform::default()
+            },
+        )?;
+        assert!(
+            scene
+                .world_position_now(child)
+                .is_some_and(|p| p.abs_diff_eq(Vec3::new(7.0, 10.0, 5.0), 1e-6))
+        );
+        scene.despawn_recursive(root)?;
+        assert!(scene.world_position_now(child).is_none());
         Ok(())
     }
 }

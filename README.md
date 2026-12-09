@@ -23,7 +23,7 @@ The dock opens on an empty scene with a reference grid. Drag the dock dividers t
 - Undo with Ctrl+Z (Cmd+Z on macOS). Redo with Ctrl+Y or Ctrl+Shift+Z (Cmd equivalents on macOS).
 - **Save As** takes a path under `assets/`, such as `scenes/untitled.ron`. To reopen it, select the file in **Asset Browser** and click **Load**.
 - Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.
-- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, load `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **Collider wireframe** in the toolbar to inspect the collision shapes.
+- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, load `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **Collider wireframe** in the toolbar to inspect the collision shapes. Click **Viewport** to focus the demo, then use WASD and Space. Files under `assets/scripts/` hot reload in Play; edit the acceleration in `player.luau` to try it.
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 

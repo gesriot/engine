@@ -1,0 +1,563 @@
+use std::collections::HashSet;
+
+use engine_core::{InputState, Key};
+use engine_physics::{PhysicsWorld, RayHit};
+use engine_scene::{Scene, SceneError, Transform, Uuid};
+use glam::{EulerRot, Vec3};
+use mlua::{
+    AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
+};
+
+use crate::commands::{CommandBuffer, Mutation, PhysicsChange, PoseChange};
+
+/// Data made available through Lua app_data while a script phase runs.
+/// The VM never stores references to the scene between calls.
+pub struct ScriptContext {
+    pub scene: Scene,
+    pub physics: PhysicsWorld,
+    pub input: InputState<Key>,
+    pub current_script: Option<Uuid>,
+    pub fixed_hook: bool,
+    commands: CommandBuffer,
+    warned_stale: HashSet<Option<Uuid>>,
+}
+
+impl ScriptContext {
+    pub fn new(scene: Scene) -> Self {
+        Self {
+            scene,
+            physics: PhysicsWorld::new(),
+            input: InputState::default(),
+            current_script: None,
+            fixed_hook: false,
+            commands: CommandBuffer::default(),
+            warned_stale: HashSet::new(),
+        }
+    }
+
+    pub fn flush_commands(&mut self) -> Result<(), SceneError> {
+        let result = self.commands.flush(&mut self.scene);
+        self.warned_stale
+            .retain(|script| script.is_none_or(|uuid| self.scene.entity_by_uuid(uuid).is_some()));
+        result
+    }
+
+    /// Run after Sync IN, so even a newly synchronized body can be changed.
+    pub fn apply_physics_commands(&mut self) {
+        self.commands.apply_physics(&self.scene, &mut self.physics);
+    }
+
+    fn mutate(&mut self, handle: EntityHandle, action: Mutation) -> mlua::Result<()> {
+        let existing = self.scene.entity_by_uuid(handle.0);
+        if existing.is_none() && !self.commands.is_reserved(handle.0) {
+            if self.warned_stale.insert(self.current_script) {
+                tracing::warn!(
+                    script = ?self.current_script,
+                    entity = %handle.0,
+                    action = action.name(),
+                    "ignored mutation on stale entity"
+                );
+            }
+            return Ok(());
+        }
+        if !action.is_finite() {
+            return Err(mlua::Error::RuntimeError(format!(
+                "{} arguments must be finite",
+                action.name()
+            )));
+        }
+        self.commands
+            .queue_or_apply(&mut self.scene, handle.0, existing, action, self.fixed_hook)
+            .map_err(mlua::Error::external)
+    }
+}
+
+/// A stable script-facing entity reference. It does not keep an ECS entity alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntityHandle(pub Uuid);
+
+impl EntityHandle {
+    fn local(self, context: &ScriptContext) -> Option<Transform> {
+        let entity = context.scene.entity_by_uuid(self.0)?;
+        Some(*context.scene.component::<Transform>(entity)?)
+    }
+}
+
+impl UserData for EntityHandle {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_meta_method(MetaMethod::Eq, |_, a, b: AnyUserData| {
+            Ok(b.borrow::<Self>().is_ok_and(|b| a == &*b))
+        });
+        methods.add_method("is_valid", |lua, handle, ()| {
+            read_context(lua, |ctx| Ok(ctx.scene.entity_by_uuid(handle.0).is_some()))
+        });
+        methods.add_method("get_position", |lua, handle, ()| {
+            let position =
+                read_context(lua, |ctx| Ok(handle.local(ctx).map(|pose| pose.position)))?;
+            coordinates(lua, position)
+        });
+        methods.add_method("get_world_position", |lua, handle, ()| {
+            let position = read_context(lua, |ctx| {
+                Ok(ctx
+                    .scene
+                    .entity_by_uuid(handle.0)
+                    .and_then(|entity| ctx.scene.world_position_now(entity)))
+            })?;
+            coordinates(lua, position)
+        });
+        // Euler radians follow the engine's YXZ sequence; the API still
+        // returns / accepts x, y, z in that order.
+        methods.add_method("get_rotation_euler", |lua, handle, ()| {
+            let angles = read_context(lua, |ctx| {
+                Ok(handle.local(ctx).map(|pose| {
+                    let (y, x, z) = pose.rotation.to_euler(EulerRot::YXZ);
+                    Vec3::new(x, y, z)
+                }))
+            })?;
+            coordinates(lua, angles)
+        });
+        methods.add_method("set_position", |lua, handle, (x, y, z): (f32, f32, f32)| {
+            with_context(lua, |ctx| {
+                ctx.mutate(
+                    *handle,
+                    Mutation::Pose(PoseChange::Position(Vec3::new(x, y, z))),
+                )
+            })
+        });
+        methods.add_method("translate", |lua, handle, (x, y, z): (f32, f32, f32)| {
+            with_context(lua, |ctx| {
+                ctx.mutate(
+                    *handle,
+                    Mutation::Pose(PoseChange::Translate(Vec3::new(x, y, z))),
+                )
+            })
+        });
+        methods.add_method(
+            "set_rotation_euler",
+            |lua, handle, (x, y, z): (f32, f32, f32)| {
+                with_context(lua, |ctx| {
+                    ctx.mutate(
+                        *handle,
+                        Mutation::Pose(PoseChange::RotationEuler(Vec3::new(x, y, z))),
+                    )
+                })
+            },
+        );
+        methods.add_method(
+            "apply_impulse",
+            |lua, handle, (x, y, z): (f32, f32, f32)| {
+                with_context(lua, |ctx| {
+                    ctx.mutate(
+                        *handle,
+                        Mutation::Physics(PhysicsChange::Impulse(Vec3::new(x, y, z))),
+                    )
+                })
+            },
+        );
+        methods.add_method(
+            "set_linear_velocity",
+            |lua, handle, (x, y, z): (f32, f32, f32)| {
+                with_context(lua, |ctx| {
+                    ctx.mutate(
+                        *handle,
+                        Mutation::Physics(PhysicsChange::Velocity(Vec3::new(x, y, z))),
+                    )
+                })
+            },
+        );
+        methods.add_method("destroy", |lua, handle, ()| {
+            with_context(lua, |ctx| ctx.mutate(*handle, Mutation::Destroy))
+        });
+    }
+}
+
+pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
+    let scene = lua.create_table()?;
+    scene.set(
+        "find_by_name",
+        lua.create_function(|lua, name: mlua::String| {
+            let name = name.to_str()?;
+            read_context(lua, |ctx| {
+                Ok(ctx.scene.find_by_name(&name).map(EntityHandle))
+            })
+        })?,
+    )?;
+    scene.set(
+        "spawn_empty",
+        lua.create_function(|lua, name: String| {
+            with_context(lua, |ctx| {
+                Ok(EntityHandle(ctx.commands.reserve_spawn(&ctx.scene, name)))
+            })
+        })?,
+    )?;
+    scene.set("raycast", lua.create_function(raycast)?)?;
+
+    let input = lua.create_table()?;
+    input.set(
+        "is_key_down",
+        lua.create_function(|lua, name: mlua::String| {
+            let name = name.to_str()?;
+            let key = key(&name)?;
+            read_context(lua, |ctx| Ok(ctx.input.is_down(key)))
+        })?,
+    )?;
+    input.set(
+        "is_key_just_pressed",
+        lua.create_function(|lua, name: mlua::String| {
+            let name = name.to_str()?;
+            let key = key(&name)?;
+            read_context(lua, |ctx| Ok(ctx.input.just_pressed(key)))
+        })?,
+    )?;
+    input.set(
+        "get_mouse_delta",
+        lua.create_function(|lua, ()| {
+            read_context(lua, |ctx| {
+                let delta = ctx.input.mouse_delta();
+                Ok((delta.x, delta.y))
+            })
+        })?,
+    )?;
+
+    let log = lua.create_table()?;
+    for (name, level) in [
+        ("info", tracing::Level::INFO),
+        ("warn", tracing::Level::WARN),
+        ("error", tracing::Level::ERROR),
+    ] {
+        log.set(
+            name,
+            lua.create_function(move |lua, message: mlua::String| {
+                let message = message.to_str()?;
+                let script = read_context(lua, |ctx| Ok(ctx.current_script))?;
+                match level {
+                    tracing::Level::INFO => {
+                        tracing::info!(target: "engine_scripting::lua", ?script, "{message}")
+                    }
+                    tracing::Level::WARN => {
+                        tracing::warn!(target: "engine_scripting::lua", ?script, "{message}")
+                    }
+                    _ => tracing::error!(target: "engine_scripting::lua", ?script, "{message}"),
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+
+    // Scripts can read common API tables, but cannot tamper with functions
+    // for other instances sharing the VM.
+    for table in [&scene, &input, &log] {
+        table.set_readonly(true);
+    }
+    let globals = lua.globals();
+    globals.set("Scene", scene)?;
+    globals.set("Input", input)?;
+    globals.set("Log", log)?;
+    Ok(())
+}
+
+type RayArguments = (f32, f32, f32, f32, f32, f32, f32);
+
+fn raycast(
+    lua: &Lua,
+    (ox, oy, oz, dx, dy, dz, max_dist): RayArguments,
+) -> mlua::Result<Option<Table>> {
+    let origin = Vec3::new(ox, oy, oz);
+    let direction = Vec3::new(dx, dy, dz);
+    if !origin.is_finite() || !direction.is_finite() || !max_dist.is_finite() || max_dist < 0.0 {
+        return Err(mlua::Error::RuntimeError(
+            "raycast requires finite arguments and a nonnegative maximum distance".into(),
+        ));
+    }
+    // Copy the hit/UUID out of app_data before creating any Lua values.
+    let hit = read_context(lua, |ctx| {
+        Ok(ctx
+            .physics
+            .raycast(origin, direction, max_dist)
+            .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
+    })?;
+    hit.map(|(hit, uuid)| hit_table(lua, hit, EntityHandle(uuid)))
+        .transpose()
+}
+
+fn hit_table(lua: &Lua, hit: RayHit, entity: EntityHandle) -> mlua::Result<Table> {
+    let out = lua.create_table()?;
+    out.set("entity", entity)?;
+    out.set("position", vector_table(lua, hit.position)?)?;
+    out.set("normal", vector_table(lua, hit.normal)?)?;
+    out.set("distance", hit.distance)?;
+    Ok(out)
+}
+
+fn vector_table(lua: &Lua, value: Vec3) -> mlua::Result<Table> {
+    let out = lua.create_table()?;
+    out.set("x", value.x)?;
+    out.set("y", value.y)?;
+    out.set("z", value.z)?;
+    Ok(out)
+}
+
+fn coordinates(lua: &Lua, value: Option<Vec3>) -> mlua::Result<MultiValue> {
+    match value {
+        Some(value) => (value.x, value.y, value.z).into_lua_multi(lua),
+        None => mlua::Value::Nil.into_lua_multi(lua),
+    }
+}
+
+fn key(name: &str) -> mlua::Result<Key> {
+    Key::from_name(name).ok_or_else(|| mlua::Error::RuntimeError(format!("unknown key {name:?}")))
+}
+
+fn no_context() -> mlua::Error {
+    mlua::Error::RuntimeError("script context is not available outside a script phase".into())
+}
+
+fn read_context<T>(
+    lua: &Lua,
+    read: impl FnOnce(&ScriptContext) -> mlua::Result<T>,
+) -> mlua::Result<T> {
+    let ctx = lua
+        .try_app_data_ref::<Option<ScriptContext>>()
+        .map_err(|_| mlua::Error::RuntimeError("script context is already borrowed".into()))?
+        .ok_or_else(no_context)?;
+    read(ctx.as_ref().ok_or_else(no_context)?)
+}
+
+fn with_context<T>(
+    lua: &Lua,
+    update: impl FnOnce(&mut ScriptContext) -> mlua::Result<T>,
+) -> mlua::Result<T> {
+    let mut ctx = lua
+        .try_app_data_mut::<Option<ScriptContext>>()
+        .map_err(|_| mlua::Error::RuntimeError("script context is already borrowed".into()))?
+        .ok_or_else(no_context)?;
+    update(ctx.as_mut().ok_or_else(no_context)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+    use engine_assets::AssetServer;
+    use engine_core::logging::LogBuffer;
+    use engine_scene::{
+        ColliderComponent, PhysicsTeleport, RigidBodyComponent, RigidBodyKind, Tag, Transform,
+    };
+    use glam::Vec2;
+    use tracing_subscriber::prelude::*;
+
+    use super::*;
+
+    fn api_lua(context: ScriptContext) -> mlua::Result<Lua> {
+        let lua = Lua::new();
+        install_api(&lua)?;
+        lua.set_app_data(Some(context));
+        Ok(lua)
+    }
+
+    #[test]
+    fn lua_reserved_mutations_wait_for_spawn_and_destroy_stays_visible_until_flush() -> Result<()> {
+        let lua = api_lua(ScriptContext::new(Scene::new()))?;
+        lua.load(
+            r#"
+            bullet = Scene.spawn_empty("Bullet")
+            assert(not bullet:is_valid())
+            assert(bullet:get_position() == nil)
+            assert(Scene.find_by_name("Bullet") == nil)
+            bullet:set_position(1, 2, 3)
+            bullet:translate(2, 0, 0)
+            bullet:set_rotation_euler(0, 0.5, 0)
+            "#,
+        )
+        .exec()?;
+        with_context(&lua, |ctx| {
+            ctx.flush_commands().map_err(mlua::Error::external)
+        })?;
+        lua.load(
+            r#"
+            assert(bullet:is_valid())
+            assert(Scene.find_by_name("Bullet") == bullet)
+            local x, y, z = bullet:get_position()
+            assert(x == 3 and y == 2 and z == 3)
+            local _, yaw, _ = bullet:get_rotation_euler()
+            assert(math.abs(yaw - 0.5) < 0.001)
+            bullet:destroy()
+            assert(bullet:is_valid())
+            assert(Scene.find_by_name("Bullet") == bullet)
+            "#,
+        )
+        .exec()?;
+        with_context(&lua, |ctx| {
+            ctx.flush_commands().map_err(mlua::Error::external)
+        })?;
+        lua.load(
+            r#"
+            assert(not bullet:is_valid())
+            assert(Scene.find_by_name("Bullet") == nil)
+            assert(select('#', bullet:get_position()) == 1)
+            assert(bullet:get_position() == nil)
+            assert(bullet:get_world_position() == nil)
+            assert(bullet:get_rotation_euler() == nil)
+            "#,
+        )
+        .exec()?;
+        Ok(())
+    }
+
+    #[test]
+    fn stale_entity_warns_once_and_does_not_interrupt_lua() -> Result<()> {
+        let mut context = ScriptContext::new(Scene::new());
+        let owner = context.scene.spawn()?;
+        context.current_script = context.scene.uuid(owner);
+        let lua = api_lua(context)?;
+        lua.globals().set("stale", EntityHandle(Uuid::new_v4()))?;
+        let logs = LogBuffer::new(16);
+        let subscriber = tracing_subscriber::registry().with(logs.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            lua.load(
+                r#"
+                assert(not stale:is_valid())
+                stale:set_position(1, 2, 3)
+                stale:set_position(math.huge, 2, 3)
+                stale:destroy()
+                stale:apply_impulse(5, 2, 1)
+                after_noop = true
+                "#,
+            )
+            .exec()
+        })?;
+        assert!(lua.globals().get::<bool>("after_noop")?);
+        assert_eq!(
+            logs.snapshot()
+                .iter()
+                .filter(|entry| {
+                    entry.level == tracing::Level::WARN
+                        && entry.message.contains("ignored mutation on stale entity")
+                })
+                .count(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn input_names_validate_and_return_latched_edges_and_mouse_motion() -> Result<()> {
+        let mut context = ScriptContext::new(Scene::new());
+        context.input.press(Key::W);
+        context.input.press(Key::Space);
+        context.input.release(Key::Space);
+        context.input.add_mouse_delta(Vec2::new(7.0, -4.0));
+        let lua = api_lua(context)?;
+        lua.load(
+            r#"
+            assert(Input.is_key_down("w") and Input.is_key_just_pressed("W"))
+            assert(not Input.is_key_down("Space") and Input.is_key_just_pressed("Space"))
+            local dx, dy = Input.get_mouse_delta()
+            assert(dx == 7 and dy == -4)
+            "#,
+        )
+        .exec()?;
+        let error = lua.load(r#"Input.is_key_down("unknown_key")"#).exec();
+        assert!(error.is_err_and(|error| error.to_string().contains("unknown key")));
+        with_context(&lua, |ctx| {
+            ctx.input.end_frame();
+            Ok(())
+        })?;
+        lua.load(
+            r#"
+            assert(Input.is_key_down("W") and not Input.is_key_just_pressed("W"))
+            local dx, dy = Input.get_mouse_delta()
+            assert(dx == 0 and dy == 0)
+            "#,
+        )
+        .exec()?;
+        Ok(())
+    }
+
+    #[test]
+    fn first_fixed_step_applies_velocity_then_impulse_to_a_new_backend_body() -> Result<()> {
+        let assets = AssetServer::new()?;
+        let mut context = ScriptContext::new(Scene::new());
+        let entity = context.scene.spawn()?;
+        context.scene.set_tag(entity, Tag("Mover".into()))?;
+        context.scene.set_rigid_body(
+            entity,
+            RigidBodyComponent {
+                mass: 2.0,
+                ..RigidBodyComponent::default()
+            },
+        )?;
+        context
+            .scene
+            .set_collider(entity, ColliderComponent::default())?;
+
+        let lua = api_lua(context)?;
+        lua.load(
+            r#"
+            local mover = Scene.find_by_name("Mover")
+            mover:set_linear_velocity(2, 0, 0)
+            mover:apply_impulse(8, 0, 0)
+            assert(mover:get_position() == 0)
+            "#,
+        )
+        .exec()?;
+        let mut context = lua
+            .remove_app_data::<Option<ScriptContext>>()
+            .flatten()
+            .ok_or_else(no_context)?;
+        context.flush_commands()?;
+        context.physics.sync_in(&mut context.scene, &assets)?;
+        context.apply_physics_commands();
+        context.physics.step();
+        context.physics.sync_out(&mut context.scene);
+        let position = context
+            .scene
+            .component::<Transform>(entity)
+            .ok_or(SceneError::NoSuchEntity(entity))?
+            .position;
+        let expected = (2.0 + 8.0 / 2.0) * engine_physics::FIXED_DT;
+        assert!(
+            (position.x - expected).abs() < 0.001,
+            "x={}, expected {expected}",
+            position.x
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_hook_kinematics_use_targets_but_other_lua_pose_edits_teleport() -> Result<()> {
+        let mut context = ScriptContext::new(Scene::new());
+        let entity = context.scene.spawn()?;
+        context.scene.set_tag(entity, Tag("Platform".into()))?;
+        context.scene.set_rigid_body(
+            entity,
+            RigidBodyComponent {
+                kind: RigidBodyKind::KinematicPositionBased,
+                ..RigidBodyComponent::default()
+            },
+        )?;
+        context.fixed_hook = true;
+        let lua = api_lua(context)?;
+        lua.load(r#"Scene.find_by_name("Platform"):set_position(1, 2, 3)"#)
+            .exec()?;
+        with_context(&lua, |ctx| {
+            assert!(
+                !ctx.scene
+                    .component::<PhysicsTeleport>(entity)
+                    .is_some_and(|flag| flag.0)
+            );
+            ctx.fixed_hook = false;
+            Ok(())
+        })?;
+        lua.load(r#"Scene.find_by_name("Platform"):translate(1, 0, 0)"#)
+            .exec()?;
+        read_context(&lua, |ctx| {
+            assert!(
+                ctx.scene
+                    .component::<PhysicsTeleport>(entity)
+                    .is_some_and(|flag| flag.0)
+            );
+            Ok(())
+        })?;
+        Ok(())
+    }
+}

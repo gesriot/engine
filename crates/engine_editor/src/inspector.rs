@@ -2,7 +2,8 @@ use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
 use engine_scene::{
     CameraComponent, ColliderComponent, ColliderShape, EnvironmentComponent, LightComponent,
-    LightKind, MeshComponent, RigidBodyComponent, RigidBodyKind, Tag, Transform, Uuid,
+    LightKind, MeshComponent, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform,
+    Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -15,7 +16,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 8],
+    entries: [InspectorEntry; 9],
 }
 
 impl Default for InspectorRegistry {
@@ -54,6 +55,10 @@ impl Default for InspectorRegistry {
                     name: "ColliderComponent",
                     draw: draw_collider,
                 },
+                InspectorEntry {
+                    name: "ScriptComponent",
+                    draw: draw_script,
+                },
             ],
         }
     }
@@ -65,6 +70,7 @@ pub(crate) struct InspectorSession {
     mesh: Option<MeshFields>,
     environment: Option<EnvironmentFields>,
     collider_path: Option<(Uuid, String, String)>,
+    script_path: Option<(Uuid, String, String)>,
 }
 
 #[derive(Default)]
@@ -143,6 +149,7 @@ enum Update {
     Tag(Tag),
     Transform(Transform),
     Body(RigidBodyComponent),
+    Script(ScriptComponent),
     Collider(ColliderComponent),
     ColliderPath(ColliderComponent, String),
     Camera(CameraComponent),
@@ -237,6 +244,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Mesh(value) | Update::Environment(value) => {
                         state.deserialize(uuid, entry.name, &value)?
                     }
+                    Update::Script(script) => state.scene_mut().set_script(entity, script)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
                     Update::Collider(collider) => state.scene_mut().set_collider(entity, collider)?,
                     Update::ColliderPath(mut collider, source) => {
@@ -790,6 +798,55 @@ fn drag_positive(ui: &mut Ui, label: &str, value: &mut f32, edit: &mut Edit) -> 
         edit.drag(&ui.add(DragValue::new(value).range(0.001..=10_000.0).speed(0.02)))
     })
     .inner
+}
+
+fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let saved = state
+        .scene()
+        .component::<ScriptComponent>(state.resolve(uuid)?)
+        .context("registered ScriptComponent is present")?
+        .path
+        .clone();
+    let field = state
+        .inspector_session
+        .script_path
+        .get_or_insert_with(|| (uuid, saved.clone(), saved.clone()));
+    if field.0 != uuid || field.1 != saved {
+        *field = (uuid, saved.clone(), saved.clone());
+    }
+    let mut edit = Edit::default();
+    ui.label("Luau path (relative to assets/)");
+    let response = ui.text_edit_singleline(&mut field.2);
+    edit.text(&response);
+    let enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    if enter {
+        response.surrender_focus();
+        edit.finished = true;
+    }
+    let choice = state
+        .asset_browser
+        .selected()
+        .map(ToString::to_string)
+        .filter(|path| {
+            std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("luau"))
+        });
+    let use_browser = ui
+        .add_enabled(
+            choice.is_some(),
+            egui::Button::new("Use Asset Browser path"),
+        )
+        .clicked();
+    if use_browser && let Some(choice) = choice {
+        field.2 = choice;
+    }
+    if (response.lost_focus() || enter || use_browser) && field.2 != saved {
+        edit.update = Some(Update::Script(ScriptComponent {
+            path: field.2.clone(),
+        }));
+    }
+    Ok(edit)
 }
 
 fn asset_path_field(

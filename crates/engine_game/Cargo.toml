@@ -10,7 +10,12 @@ engine_assets.workspace = true
 engine_core.workspace = true
 engine_scene.workspace = true
 engine_physics.workspace = true
+engine_scripting.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
+tracing-subscriber.workspace = true
 anyhow.workspace = true
 glam.workspace = true

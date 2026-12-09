@@ -1,18 +1,32 @@
 use std::time::Duration;
 
 use engine_assets::AssetServer;
-use engine_core::MAX_FRAME_DELTA;
+use engine_core::{InputState, Key, MAX_FRAME_DELTA};
 use engine_physics::{PhysicsError, PhysicsWorld};
-use engine_scene::Scene;
+use engine_scene::{Scene, SceneError, Uuid};
+use engine_scripting::{ScriptContext, ScriptPhase, ScriptRuntime, ScriptingError};
 
 /// Fixed simulation frequency: 60 Hz. The accumulator uses f64, while Rapier's
 /// step size and interpolation factor are f32.
 const FIXED_SECONDS: f64 = 1.0 / 60.0;
 pub const FIXED_DT: f32 = engine_physics::FIXED_DT;
 
+#[derive(Debug, thiserror::Error)]
+pub enum SimulationError {
+    #[error(transparent)]
+    Physics(#[from] PhysicsError),
+    #[error(transparent)]
+    Scene(#[from] SceneError),
+    #[error(transparent)]
+    ScriptRuntime(#[from] ScriptingError),
+}
+
 pub struct Simulation {
-    scene: Scene,
-    physics: PhysicsWorld,
+    // The context is absent only during a synchronous Lua phase. Moving it
+    // into and back out of Lua keeps existing allocations and avoids a scope
+    // (or new API closures) for each hook.
+    context: Option<ScriptContext>,
+    scripts: Option<ScriptRuntime>,
     accumulator: f64,
 }
 
@@ -20,47 +34,106 @@ impl Simulation {
     pub fn new(mut scene: Scene) -> Self {
         scene.propagate_transforms();
         Self {
-            scene,
-            physics: PhysicsWorld::new(),
+            context: Some(ScriptContext::new(scene)),
+            scripts: None,
             accumulator: 0.0,
         }
     }
 
+    fn context(&self) -> &ScriptContext {
+        self.context
+            .as_ref()
+            .expect("the simulation owns its context outside Lua phases")
+    }
+
+    fn context_mut(&mut self) -> &mut ScriptContext {
+        self.context
+            .as_mut()
+            .expect("the simulation owns its context outside Lua phases")
+    }
+
     pub fn scene(&self) -> &Scene {
-        &self.scene
+        &self.context().scene
     }
 
     pub fn scene_mut(&mut self) -> &mut Scene {
-        &mut self.scene
+        &mut self.context_mut().scene
     }
 
     pub fn physics(&self) -> &PhysicsWorld {
-        &self.physics
+        &self.context().physics
     }
 
-    pub fn tick(&mut self, raw_dt: Duration, assets: &AssetServer) -> Result<(), PhysicsError> {
-        let dt = raw_dt.min(MAX_FRAME_DELTA);
-        // TODO(Phase 9): update game input and reload changed scripts.
-        // TODO(Phase 9): on_update, then flush structural commands.
+    pub fn is_script_faulted(&self, uuid: Uuid) -> bool {
+        self.scripts
+            .as_ref()
+            .is_some_and(|scripts| scripts.is_faulted(uuid))
+    }
+
+    /// Transfer editor input without cloning its hash tables. The caller gets
+    /// the same storage back with per-tick edges and mouse delta cleared.
+    pub fn tick_with_input(
+        &mut self,
+        raw_dt: Duration,
+        assets: &AssetServer,
+        input: &mut InputState<Key>,
+    ) -> Result<(), SimulationError> {
+        std::mem::swap(&mut self.context_mut().input, input);
+        let result = self.tick(raw_dt, assets);
+        std::mem::swap(&mut self.context_mut().input, input);
+        result
+    }
+
+    pub fn tick(&mut self, raw_dt: Duration, assets: &AssetServer) -> Result<(), SimulationError> {
+        let result = self.tick_active(raw_dt.min(MAX_FRAME_DELTA), assets);
+        self.context_mut().input.end_frame();
+        result
+    }
+
+    fn tick_active(&mut self, dt: Duration, assets: &AssetServer) -> Result<(), SimulationError> {
+        if self.scripts.is_none() && self.scene().has_scripts() {
+            self.scripts = Some(ScriptRuntime::new(assets.root())?);
+        }
+        self.run_phase(ScriptPhase::Begin);
+        self.context_mut().flush_commands()?;
+        self.run_phase(ScriptPhase::Update(dt.as_secs_f32()));
+        self.context_mut().flush_commands()?;
+
         self.accumulator += dt.as_secs_f64();
         while self.accumulator + f64::EPSILON >= FIXED_SECONDS {
-            self.scene.snapshot_physics_transforms();
-            // TODO(Phase 9): on_fixed_update, then flush before synchronizing bodies.
-            self.physics.sync_in(&mut self.scene, assets)?;
-            self.physics.step();
+            self.scene_mut().snapshot_physics_transforms();
+            self.run_phase(ScriptPhase::Fixed(FIXED_DT));
+            let context = self.context_mut();
+            context.flush_commands()?;
+            context.physics.sync_in(&mut context.scene, assets)?;
+            context.apply_physics_commands();
+            context.physics.step();
+            context.physics.sync_out(&mut context.scene);
             self.accumulator = (self.accumulator - FIXED_SECONDS).max(0.0);
-            self.physics.sync_out(&mut self.scene);
-            // TODO(Phase 9): dispatch collision events, then flush.
+            if !self.physics().events().is_empty() {
+                self.run_phase(ScriptPhase::Collisions);
+                self.context_mut().flush_commands()?;
+            }
         }
-        self.scene.propagate_transforms();
-        self.scene.update_render_transforms(self.alpha());
+        let alpha = self.alpha();
+        self.scene_mut().propagate_transforms();
+        self.scene_mut().update_render_transforms(alpha);
         Ok(())
     }
 
+    fn run_phase(&mut self, phase: ScriptPhase) {
+        if let Some(scripts) = &mut self.scripts {
+            let context = self
+                .context
+                .take()
+                .expect("Lua phases are synchronous and not nested");
+            self.context = Some(scripts.run_phase(context, phase));
+        }
+    }
+
     pub fn tick_paused(&mut self) {
-        // Leave the accumulator and all clean render poses frozen. Inspector
-        // changes become explicit teleports for the next live Sync IN.
-        self.scene.prepare_paused_physics();
+        // No script or fixed step; preserve the accumulator and frozen poses.
+        self.scene_mut().prepare_paused_physics();
     }
 
     fn alpha(&self) -> f32 {
@@ -79,7 +152,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checked_in_demo_loads_and_starts_physics() -> anyhow::Result<()> {
+    fn checked_in_demo_runs_platform_and_player_scripts() -> anyhow::Result<()> {
+        use anyhow::Context;
         use engine_scene::{ComponentRegistry, DeserializeContext, SceneFile, Uuid};
         use std::path::Path;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -88,21 +162,49 @@ mod tests {
             &mut DeserializeContext::new(&mut assets),
             &ComponentRegistry::new(),
         )?;
+        let platform_id = Uuid::from_u128(2);
+        let player_id = Uuid::from_u128(9);
+        let platform = scene.entity_by_uuid(platform_id).context("demo platform")?;
+        let player = scene.entity_by_uuid(player_id).context("demo player")?;
         let cube = scene
             .entity_by_uuid(Uuid::from_u128(4))
-            .expect("demo contains Falling cube A");
-        let y = |scene: &Scene| {
+            .context("demo falling cube")?;
+        let position = |scene: &Scene, entity| {
             scene
-                .component::<Transform>(cube)
-                .expect("demo cube has a local transform")
-                .position
-                .y
+                .component::<Transform>(entity)
+                .map(|transform| transform.position)
+                .context("demo entity's transform")
         };
-        let initial_y = y(&scene);
+        let initial_y = position(&scene, cube)?.y;
+        let initial_platform_z = position(&scene, platform)?.z;
         let mut simulation = Simulation::new(scene);
-        simulation.tick(Duration::from_millis(34), &assets)?;
-        assert!(simulation.physics().collider_count() >= 7);
-        assert!(y(simulation.scene()) < initial_y);
+        let step = Duration::from_nanos(16_666_667);
+        for _ in 0..60 {
+            simulation.tick(step, &assets)?;
+        }
+        assert_eq!(simulation.physics().collider_count(), 8);
+        assert!(position(simulation.scene(), cube)?.y < initial_y);
+        assert!(position(simulation.scene(), platform)?.z > initial_platform_z + 0.5);
+
+        let grounded = position(simulation.scene(), player)?;
+        assert!((grounded.y - 0.8).abs() < 0.03);
+        let mut input = InputState::default();
+        input.press(Key::W);
+        input.press(Key::Space);
+        for _ in 0..10 {
+            simulation.tick_with_input(step, &assets, &mut input)?;
+        }
+        let airborne = position(simulation.scene(), player)?;
+        assert!(
+            airborne.y > grounded.y + 0.2,
+            "grounded jump: {grounded} -> {airborne}"
+        );
+        assert!(
+            airborne.z < grounded.z - 0.1,
+            "W moves player forward: {grounded} -> {airborne}"
+        );
+        assert!(!simulation.is_script_faulted(platform_id));
+        assert!(!simulation.is_script_faulted(player_id));
         Ok(())
     }
 

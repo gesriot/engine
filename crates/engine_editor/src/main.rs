@@ -4,6 +4,7 @@ mod asset_browser;
 mod camera;
 mod console;
 mod dock;
+mod game_input;
 mod hierarchy;
 mod inspector;
 mod state;
@@ -15,12 +16,12 @@ use std::{process::ExitCode, sync::Arc, time::Instant};
 use anyhow::{Context, Result};
 use camera::{CameraInput, EditorCamera};
 use dock::{EditorDock, ViewportInput};
-use engine_core::{InputState, Time, logging};
+use engine_core::{InputState, Key, Time, logging};
 use engine_render::{
     GpuContext, PbrFrame, PbrRenderer, RenderStats, ViewportCamera, ViewportTarget, WindowSurface,
 };
 use glam::{Vec2, Vec3};
-use state::EditorState;
+use state::{EditorMode, EditorState};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -51,6 +52,8 @@ struct EditorWindow {
     camera: EditorCamera,
     time: Time,
     keys: InputState<KeyCode>,
+    gameplay_input: InputState<Key>,
+    gameplay_focused: bool,
     motion: Vec2,
     focused: bool,
     occluded: bool,
@@ -126,6 +129,8 @@ impl EditorWindow {
             camera: EditorCamera::default(),
             time: Time::default(),
             keys: InputState::default(),
+            gameplay_input: InputState::default(),
+            gameplay_focused: false,
             motion: Vec2::ZERO,
             focused,
             occluded: false,
@@ -145,6 +150,7 @@ impl EditorWindow {
             return;
         }
         self.flying = true;
+        self.reset_gameplay_focus();
         self.motion = Vec2::ZERO;
         self.egui_ctx.memory_mut(|memory| {
             if let Some(id) = memory.focused() {
@@ -184,6 +190,12 @@ impl EditorWindow {
         self.window.set_cursor_visible(true);
     }
 
+    fn reset_gameplay_focus(&mut self) {
+        self.gameplay_focused = false;
+        self.gameplay_input.release_all();
+        self.gameplay_input.end_frame();
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop, state: &mut EditorState) -> Result<()> {
         if !self.drawable() {
             return Ok(());
@@ -206,23 +218,35 @@ impl EditorWindow {
                 .show(ui, self.viewport_texture, state, self.flying);
             interaction.pixels = this_pass.pixels;
             interaction.hovered = this_pass.hovered;
+            interaction.game_focus = this_pass.game_focus;
             if first_pass {
                 interaction.start_flight = this_pass.start_flight;
                 interaction.scroll_points = this_pass.scroll_points;
                 first_pass = false;
             }
         });
-        if let Err(error) = state.update_scene(self.time.raw_delta()) {
-            tracing::error!(error = %format_args!("{error:#}"), "Physics error; Play paused");
+        let viewport_visible = !interaction.pixels.contains(&0);
+        if viewport_visible && interaction.start_flight {
+            self.start_flight();
         }
+        if viewport_visible
+            && interaction.game_focus
+            && self.focused
+            && !self.flying
+            && state.mode() == EditorMode::Play
+        {
+            self.gameplay_focused = true;
+        } else {
+            self.reset_gameplay_focus();
+        }
+        if let Err(error) = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input) {
+            tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
+        }
+        self.gameplay_input.end_frame();
         let title = state.title();
         if self.title != title {
             self.window.set_title(&title);
             self.title = title;
-        }
-        let viewport_visible = !interaction.pixels.contains(&0);
-        if viewport_visible && interaction.start_flight {
-            self.start_flight();
         }
         if self.flying {
             // The integration must not re-show the cursor while it is grabbed.
@@ -427,6 +451,7 @@ impl ApplicationHandler for EditorApp {
             WindowEvent::Occluded(occluded) => {
                 window.occluded = occluded;
                 if occluded {
+                    window.reset_gameplay_focus();
                     window.zoom_scroll_active = false;
                     window.stop_flight();
                 } else if window.drawable() {
@@ -437,15 +462,31 @@ impl ApplicationHandler for EditorApp {
                 window.focused = focused;
                 if !focused {
                     window.keys.release_all();
+                    window.reset_gameplay_focus();
                     window.zoom_scroll_active = false;
                     window.stop_flight();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    let logical = game_input::map_key(key);
                     match event.state {
-                        ElementState::Pressed => window.keys.press(key),
-                        ElementState::Released => window.keys.release(key),
+                        ElementState::Pressed => {
+                            window.keys.press(key);
+                            if let Some(logical) = logical
+                                && window.gameplay_focused
+                            {
+                                window.gameplay_input.press(logical);
+                            }
+                        }
+                        ElementState::Released => {
+                            window.keys.release(key);
+                            if let Some(logical) = logical
+                                && !game_input::alias_still_down(key, &window.keys)
+                            {
+                                window.gameplay_input.release(logical);
+                            }
+                        }
                     }
                 }
             }
@@ -472,10 +513,14 @@ impl ApplicationHandler for EditorApp {
         event: DeviceEvent,
     ) {
         if let Some(window) = &mut self.window
-            && window.flying
             && let DeviceEvent::MouseMotion { delta } = event
         {
-            window.motion += Vec2::new(delta.0 as f32, delta.1 as f32);
+            let motion = Vec2::new(delta.0 as f32, delta.1 as f32);
+            if window.flying {
+                window.motion += motion;
+            } else if window.gameplay_focused {
+                window.gameplay_input.add_mouse_delta(motion);
+            }
         }
     }
 

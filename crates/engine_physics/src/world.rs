@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Mutex};
 use engine_assets::AssetServer;
 use engine_scene::{
     BakedColliderShape, ColliderComponent, Entity, PhysicsTeleport, PreviousTransform,
-    RigidBodyComponent, RigidBodyKind, Scene, Transform,
+    RigidBodyComponent, RigidBodyKind, Scene, Transform, Uuid,
 };
 use glam::Vec3;
 use rapier3d::{
@@ -57,6 +57,12 @@ struct ColliderState {
     seen: u64,
 }
 
+#[derive(Clone, Copy)]
+struct ColliderIdentity {
+    entity: Entity,
+    uuid: Uuid,
+}
+
 #[repr(u8)]
 #[derive(Clone, Copy)]
 enum Warning {
@@ -83,11 +89,12 @@ pub struct PhysicsWorld {
     body_states: HashMap<Entity, BodyState>,
     body_entities: HashMap<RigidBodyHandle, Entity>,
     collider_states: HashMap<Entity, ColliderState>,
-    collider_entities: HashMap<ColliderHandle, Entity>,
+    collider_entities: HashMap<ColliderHandle, ColliderIdentity>,
     retired_colliders: Vec<ColliderHandle>,
     warnings: HashMap<Entity, u8>,
     epoch: u64,
     events: Vec<CollisionEvent>,
+    event_uuids: Vec<(Uuid, Uuid)>,
 }
 
 impl Default for PhysicsWorld {
@@ -120,6 +127,7 @@ impl PhysicsWorld {
             warnings: HashMap::new(),
             epoch: 0,
             events: Vec::new(),
+            event_uuids: Vec::new(),
         }
     }
 
@@ -407,6 +415,9 @@ impl PhysicsWorld {
             return Ok(());
         }
 
+        let Some(uuid) = scene.uuid(entity) else {
+            return Ok(());
+        };
         let Some(shared_shape) = make_shape(assets, entity, shape)? else {
             return Ok(());
         };
@@ -433,7 +444,8 @@ impl PhysicsWorld {
             }
             None => self.colliders.insert(builder.build()),
         };
-        self.collider_entities.insert(handle, entity);
+        self.collider_entities
+            .insert(handle, ColliderIdentity { entity, uuid });
         self.collider_states.insert(
             entity,
             ColliderState {
@@ -449,9 +461,13 @@ impl PhysicsWorld {
 
     pub fn step(&mut self) {
         self.events.clear();
+        self.event_uuids.clear();
         let collector = EventCollector {
             entities: &self.collider_entities,
-            events: Mutex::new(&mut self.events),
+            sink: Mutex::new(EventSink {
+                events: &mut self.events,
+                uuids: &mut self.event_uuids,
+            }),
         };
         self.pipeline.step(
             &vector(Vec3::new(0.0, -9.81, 0.0)),
@@ -493,6 +509,56 @@ impl PhysicsWorld {
         });
     }
 
+    /// Apply a world-space impulse to a synchronized Dynamic body.
+    /// Missing or non-dynamic bodies are ignored.
+    pub fn apply_impulse(&mut self, entity: Entity, impulse: Vec3) -> bool {
+        if !impulse.is_finite() {
+            return false;
+        }
+        let Some(state) = self.body_states.get(&entity) else {
+            return false;
+        };
+        let Some(body) = self.bodies.get_mut(state.handle) else {
+            return false;
+        };
+        if !body.is_dynamic() {
+            return false;
+        }
+        // Do not introduce infinities if finite script input acts on a very
+        // small mass or combines with an already extreme velocity.
+        // A collider or additional mass may have been created in the
+        // immediately preceding Sync IN, before Rapier's next pipeline step.
+        body.recompute_mass_properties_from_colliders(&self.colliders);
+        let mass = body.mass();
+        if !mass.is_finite()
+            || mass <= 0.0
+            || !(from_vector(body.linvel()) + impulse / mass).is_finite()
+        {
+            return false;
+        }
+        body.apply_impulse(vector(impulse), true);
+        true
+    }
+
+    /// Set the world-space velocity (m/s) of a synchronized Dynamic body.
+    /// Missing or non-dynamic bodies are ignored.
+    pub fn set_linear_velocity(&mut self, entity: Entity, velocity: Vec3) -> bool {
+        if !velocity.is_finite() {
+            return false;
+        }
+        let Some(state) = self.body_states.get(&entity) else {
+            return false;
+        };
+        let Some(body) = self.bodies.get_mut(state.handle) else {
+            return false;
+        };
+        if !body.is_dynamic() {
+            return false;
+        }
+        body.set_linvel(vector(velocity), true);
+        true
+    }
+
     /// Test the current backend shapes, including mutations not yet flushed by
     /// a step into Rapier's broad phase. The reported distance is in meters.
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
@@ -504,7 +570,7 @@ impl PhysicsWorld {
         let mut closest = max_dist;
         let mut result = None;
         for (handle, collider) in self.colliders.iter() {
-            let Some(&entity) = self.collider_entities.get(&handle) else {
+            let Some(identity) = self.collider_entities.get(&handle) else {
                 continue;
             };
             let position = if let (Some(parent), Some(local)) =
@@ -523,7 +589,7 @@ impl PhysicsWorld {
             {
                 closest = hit.time_of_impact;
                 result = Some(RayHit {
-                    entity,
+                    entity: identity.entity,
                     position: origin + direction * closest,
                     normal: from_vector(&hit.normal),
                     distance: closest,
@@ -544,6 +610,16 @@ impl PhysicsWorld {
     /// Collision events generated by the most recent fixed step.
     pub fn events(&self) -> &[CollisionEvent] {
         &self.events
+    }
+
+    /// Events with their UUIDs captured at collider creation. On a removal
+    /// event, either Entity may already be absent from the current Scene.
+    pub fn event_identities(&self) -> impl Iterator<Item = (CollisionEvent, Uuid, Uuid)> + '_ {
+        self.events
+            .iter()
+            .copied()
+            .zip(self.event_uuids.iter().copied())
+            .map(|(event, (a, b))| (event, a, b))
     }
 
     fn warn_once(&mut self, entity: Entity, category: Warning, message: &str) {
@@ -601,9 +677,14 @@ fn make_shape(
     }))
 }
 
+struct EventSink<'a> {
+    events: &'a mut Vec<CollisionEvent>,
+    uuids: &'a mut Vec<(Uuid, Uuid)>,
+}
+
 struct EventCollector<'a> {
-    entities: &'a HashMap<ColliderHandle, Entity>,
-    events: Mutex<&'a mut Vec<CollisionEvent>>,
+    entities: &'a HashMap<ColliderHandle, ColliderIdentity>,
+    sink: Mutex<EventSink<'a>>,
 }
 
 impl EventHandler for EventCollector<'_> {
@@ -620,12 +701,20 @@ impl EventHandler for EventCollector<'_> {
         let Some(&b) = self.entities.get(&event.collider2()) else {
             return;
         };
-        if let Ok(mut events) = self.events.lock() {
-            events.push(if event.started() {
-                CollisionEvent::CollisionStart { a, b }
+        if let Ok(mut sink) = self.sink.lock() {
+            let (a_entity, b_entity) = (a.entity, b.entity);
+            sink.events.push(if event.started() {
+                CollisionEvent::CollisionStart {
+                    a: a_entity,
+                    b: b_entity,
+                }
             } else {
-                CollisionEvent::CollisionEnd { a, b }
+                CollisionEvent::CollisionEnd {
+                    a: a_entity,
+                    b: b_entity,
+                }
             });
+            sink.uuids.push((a.uuid, b.uuid));
         }
     }
 

@@ -6,5 +6,5 @@ pub mod logging;
 mod time;
 
 pub use bounds::{Aabb, Frustum, Plane};
-pub use input::InputState;
+pub use input::{InputState, Key};
 pub use time::{MAX_FRAME_DELTA, Time};

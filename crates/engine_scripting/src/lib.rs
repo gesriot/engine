@@ -1,1 +1,9 @@
-//! TODO(Phase 9): Luau VM and scripting API.
+//! Shared sandboxed Luau runtime and deferred scene API.
+
+mod api;
+mod commands;
+mod source;
+mod vm;
+
+pub use api::{EntityHandle, ScriptContext};
+pub use vm::{ScriptPhase, ScriptRuntime, ScriptingError};

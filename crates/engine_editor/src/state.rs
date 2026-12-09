@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetPath, AssetServer};
-use engine_core::logging::LogBuffer;
+use engine_core::{InputState, Key, logging::LogBuffer};
 use engine_game::Simulation;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
@@ -119,11 +119,19 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn update_scene(&mut self, raw_dt: Duration) -> Result<()> {
+    pub(crate) fn update_scene(
+        &mut self,
+        raw_dt: Duration,
+        gameplay_input: &mut InputState<Key>,
+    ) -> Result<()> {
         if let Some(session) = &mut self.runtime {
             if session.paused {
                 session.simulation.tick_paused();
-            } else if let Err(error) = session.simulation.tick(raw_dt, &self.assets) {
+            } else if let Err(error) =
+                session
+                    .simulation
+                    .tick_with_input(raw_dt, &self.assets, gameplay_input)
+            {
                 session.paused = true;
                 return Err(error.into());
             }
@@ -575,7 +583,7 @@ mod tests {
             },
         )?;
         state.finish_edit()?;
-        state.update_scene(std::time::Duration::ZERO)?;
+        state.update_scene(std::time::Duration::ZERO, &mut InputState::default())?;
         let paused_pose = state
             .scene()
             .component::<GlobalTransform>(entity)

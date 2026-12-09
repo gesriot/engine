@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     CameraComponent, ColliderComponent, ColliderShape, Entity, EnvironmentComponent,
-    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError, Tag, Transform,
+    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag,
+    Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -206,7 +207,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 8],
+    entries: [ComponentEntry; 9],
 }
 
 impl Default for ComponentRegistry {
@@ -227,6 +228,7 @@ impl ComponentRegistry {
                 ComponentEntry::environment(),
                 ComponentEntry::rigid_body(),
                 ComponentEntry::collider(),
+                ComponentEntry::plain::<ScriptComponent>("ScriptComponent"),
             ],
         }
     }
@@ -523,6 +525,7 @@ mod tests {
                 "EnvironmentComponent",
                 "RigidBodyComponent",
                 "ColliderComponent",
+                "ScriptComponent",
             ],
         );
     }
@@ -565,6 +568,10 @@ mod tests {
         scene.set_environment(src, environment.clone())?;
         scene.set_rigid_body(src, RigidBodyComponent::default())?;
         scene.set_collider(src, ColliderComponent::default())?;
+        let script = ScriptComponent {
+            path: r"..\scripts\InvalidAssetPath.luau".into(),
+        };
+        scene.set_script(src, script.clone())?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry
@@ -603,6 +610,10 @@ mod tests {
             scene
                 .component::<TransformDirty>(dst)
                 .is_some_and(|flag| flag.0)
+        );
+        assert_eq!(
+            scene.component::<ScriptComponent>(dst).as_deref(),
+            Some(&script)
         );
         // Unit and struct light variants share the same RON representation contract.
         let directional = LightComponent::default();

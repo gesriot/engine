@@ -1,0 +1,756 @@
+//! Headless integration tests for the Luau/scene/physics frame boundary.
+
+use std::{
+    fs,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail};
+use engine_assets::AssetServer;
+use engine_core::{
+    InputState, Key,
+    logging::{LogBuffer, LogEntry},
+};
+use engine_scene::{
+    ColliderComponent, ColliderShape, Entity, GlobalTransform, RenderGlobalTransform,
+    RigidBodyComponent, Scene, ScriptComponent, Tag, Transform, Uuid,
+};
+use glam::{Quat, Vec2, Vec3};
+use tempfile::TempDir;
+use tracing::Level;
+use tracing_subscriber::prelude::*;
+
+use crate::Simulation;
+
+const FRAME: Duration = Duration::from_millis(10);
+const FIXED_FRAME: Duration = Duration::from_nanos(16_666_667);
+
+struct Fixture {
+    directory: TempDir,
+    assets: AssetServer,
+}
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let directory = tempfile::tempdir()?;
+        fs::create_dir(directory.path().join("scripts"))?;
+        let assets = AssetServer::with_root(directory.path())?;
+        Ok(Self { directory, assets })
+    }
+
+    fn write(&self, relative: &str, source: &str) -> Result<()> {
+        fs::write(self.directory.path().join(relative), source)?;
+        Ok(())
+    }
+
+    fn attach(&self, scene: &mut Scene, entity: Entity, name: &str, source: &str) -> Result<Uuid> {
+        let path = format!("scripts/{name}.luau");
+        self.write(&path, source)?;
+        scene.set_script(entity, ScriptComponent { path })?;
+        scene.uuid(entity).context("the test entity has a UUID")
+    }
+}
+
+fn position(sim: &Simulation, entity: Entity) -> Result<Vec3> {
+    Ok(sim
+        .scene()
+        .component::<Transform>(entity)
+        .context("the test entity has a Transform")?
+        .position)
+}
+
+fn named(scene: &Scene, name: &str) -> Option<Entity> {
+    scene.roots().iter().copied().find(|&entity| {
+        scene
+            .component::<Tag>(entity)
+            .is_some_and(|tag| tag.0 == name)
+    })
+}
+
+fn capture<T>(run: impl FnOnce() -> Result<T>) -> Result<(T, Vec<LogEntry>)> {
+    let logs = LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(logs.clone());
+    let output = tracing::subscriber::with_default(subscriber, run)?;
+    Ok((output, logs.snapshot()))
+}
+
+fn faults(logs: &[LogEntry]) -> Vec<&LogEntry> {
+    logs.iter()
+        .filter(|log| log.level == Level::ERROR && log.message.contains("Luau script faulted"))
+        .collect()
+}
+
+#[test]
+fn script_start_and_updates_change_local_world_and_render_pose_but_pause_does_not_tick()
+-> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let entity = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        entity,
+        "movement",
+        r#"
+return {
+    on_start = function(self)
+        self.state.initializations = (self.state.initializations or 0) + 1
+        self.state.speed = 5
+    end,
+    on_update = function(self, dt)
+        assert(self.state.initializations == 1)
+        self.entity:translate(self.state.speed * dt, 0, 0)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.tick(Duration::from_millis(25), &fixture.assets)?;
+    assert!(position(&sim, entity)?.abs_diff_eq(Vec3::X * 0.125, 1e-6));
+    sim.tick_paused();
+    sim.tick_paused();
+    assert!(position(&sim, entity)?.abs_diff_eq(Vec3::X * 0.125, 1e-6));
+    sim.tick(Duration::from_millis(25), &fixture.assets)?;
+    assert!(!sim.is_script_faulted(id));
+    assert!(position(&sim, entity)?.abs_diff_eq(Vec3::X * 0.25, 1e-6));
+    let global = sim
+        .scene()
+        .component::<GlobalTransform>(entity)
+        .context("fixture has a global transform")?;
+    let render = sim
+        .scene()
+        .component::<RenderGlobalTransform>(entity)
+        .context("fixture has a render transform")?;
+    assert!(global.0.w_axis.truncate().abs_diff_eq(Vec3::X * 0.25, 1e-6));
+    assert_eq!(global.0, render.0);
+    Ok(())
+}
+
+#[test]
+fn script_reads_current_parent_world_motion_before_transform_propagation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let parent = scene.spawn()?;
+    let child = scene.spawn()?;
+    scene.set_tag(parent, Tag("Ancestor".into()))?;
+    scene.set_transform(
+        parent,
+        Transform {
+            position: Vec3::X * 2.0,
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::splat(2.0),
+        },
+    )?;
+    scene.set_transform(
+        child,
+        Transform {
+            position: Vec3::X,
+            ..Default::default()
+        },
+    )?;
+    scene.set_parent(child, Some(parent))?;
+    let id = fixture.attach(
+        &mut scene,
+        child,
+        "fresh_world_transform",
+        r#"
+return {
+    on_update = function(self, dt)
+        local parent = assert(Scene.find_by_name("Ancestor"))
+        local x, y, z = self.entity:get_position()
+        assert(x == 1 and y == 0 and z == 0)
+        local before_x, before_y = self.entity:get_world_position()
+        assert(math.abs(before_x - 2) < 0.001 and math.abs(before_y - 2) < 0.001)
+        parent:set_position(6, 0, 0)
+        local after_x, after_y, after_z = self.entity:get_world_position()
+        assert(math.abs(after_x - 6) < 0.001 and math.abs(after_y - 2) < 0.001)
+        assert(math.abs(after_z) < 0.001)
+        self.entity:set_position(1, 0, after_x)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.tick(FRAME, &fixture.assets)?;
+    assert!(!sim.is_script_faulted(id));
+    assert_eq!(position(&sim, parent)?, Vec3::X * 6.0);
+    assert!(position(&sim, child)?.abs_diff_eq(Vec3::new(1.0, 0.0, 6.0), 1e-5));
+    Ok(())
+}
+
+#[test]
+fn script_stale_handle_is_nil_for_reads_and_mutators_warn_once_without_faulting() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let target = scene.spawn()?;
+    scene.set_tag(target, Tag("Target".into()))?;
+    let mover = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        mover,
+        "dead_handle",
+        r#"
+return {
+    on_start = function(self)
+        self.state.target = assert(Scene.find_by_name("Target"))
+    end,
+    on_update = function(self, dt)
+        local target = self.state.target
+        if target:is_valid() then return end
+        assert(target:get_position() == nil)
+        assert(target:get_world_position() == nil)
+        assert(target:get_rotation_euler() == nil)
+        target:set_position(0, 0, 0)
+        target:translate(900, 0, 0)
+        target:destroy()
+        self.entity:translate(1, 0, 0)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let (replacement, logs) = capture(|| {
+        sim.tick(FRAME, &fixture.assets)?;
+        sim.scene_mut().despawn_recursive(target)?;
+        let replacement = sim.scene_mut().spawn()?;
+        sim.scene_mut().set_transform(
+            replacement,
+            Transform {
+                position: Vec3::new(7.0, 8.0, 9.0),
+                ..Default::default()
+            },
+        )?;
+        for _ in 0..3 {
+            sim.tick(FRAME, &fixture.assets)?;
+        }
+        Ok(replacement)
+    })?;
+    let script_id = id.to_string();
+    let warnings: Vec<_> = logs
+        .iter()
+        .filter(|log| {
+            log.level == Level::WARN
+                && log.message.contains("stale entity")
+                && log.message.contains(&script_id)
+        })
+        .collect();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "one WARN per script despite repeated stale mutations: {logs:?}"
+    );
+    assert!(faults(&logs).is_empty());
+    assert!(!sim.is_script_faulted(id));
+    assert_eq!(position(&sim, mover)?, Vec3::X * 3.0);
+    assert_eq!(
+        position(&sim, replacement)?,
+        Vec3::new(7.0, 8.0, 9.0),
+        "retired handle must not address any replacement ECS entity"
+    );
+    Ok(())
+}
+
+#[test]
+fn script_deferred_spawn_is_unreadable_until_flush_and_writes_are_ordered() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let spawner = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        spawner,
+        "spawn",
+        r#"
+return {
+    on_update = function(self, dt)
+        local pending = self.state.pending
+        if pending then
+            assert(pending:is_valid())
+            assert(Scene.find_by_name("Bullet") ~= nil)
+            local x, y, z = pending:get_position()
+            assert(x == 1 and y == 2 and z == 3)
+            self.entity:set_position(1, 0, 0)
+            return
+        end
+
+        local shot = Scene.spawn_empty("Bullet")
+        self.state.pending = shot
+        shot:set_position(2, 2, 3)
+        shot:translate(-1, 0, 0)
+        assert(not shot:is_valid())
+        assert(Scene.find_by_name("Bullet") == nil)
+        assert(shot:get_position() == nil)
+        assert(shot:get_world_position() == nil)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    assert!(named(sim.scene(), "Bullet").is_none());
+    sim.tick(FRAME, &fixture.assets)?;
+    let bullet =
+        named(sim.scene(), "Bullet").context("the update command flush created the Bullet")?;
+    assert_eq!(position(&sim, bullet)?, Vec3::new(1.0, 2.0, 3.0));
+    sim.tick(FRAME, &fixture.assets)?;
+    assert!(!sim.is_script_faulted(id));
+    assert_eq!(position(&sim, spawner)?, Vec3::X);
+    assert_eq!(named(sim.scene(), "Bullet"), Some(bullet));
+    Ok(())
+}
+
+#[test]
+fn script_teleports_existing_rapier_body_and_destroy_removes_its_handles() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let player = scene.spawn()?;
+    scene.set_rigid_body(player, RigidBodyComponent::default())?;
+    scene.set_collider(
+        player,
+        ColliderComponent {
+            shape: ColliderShape::Ball { radius: 0.5 },
+            ..Default::default()
+        },
+    )?;
+    scene.set_transform(
+        player,
+        Transform {
+            position: Vec3::Y * 1.5,
+            ..Default::default()
+        },
+    )?;
+    let id = fixture.attach(
+        &mut scene,
+        player,
+        "rapier_actor",
+        r#"
+return {
+    on_start = function(self) self.state.ticks = 0 end,
+    on_update = function(self, dt)
+        self.state.ticks += 1
+        if self.state.ticks == 2 then
+            local hit = assert(Scene.raycast(0, 9, 0, 0, -1, 0, 20))
+            assert(hit.entity:is_valid() and hit.distance > 6 and hit.distance < 8)
+            self.entity:set_position(8, 3, 2)
+        elseif self.state.ticks == 3 then
+            assert(Scene.raycast(0, 9, 0, 0, -1, 0, 20) == nil)
+            local hit = assert(Scene.raycast(8, 9, 2, 0, -1, 0, 20))
+            assert(hit.entity:is_valid() and hit.distance > 5 and hit.distance < 6)
+            self.entity:destroy()
+            assert(self.entity:is_valid(), "destroy is deferred to flush")
+        end
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let old_ray = Vec3::new(0.0, 9.0, 0.0);
+    let new_ray = Vec3::new(8.0, 9.0, 2.0);
+
+    sim.tick(FIXED_FRAME, &fixture.assets)?;
+    assert_eq!(
+        (sim.physics().body_count(), sim.physics().collider_count()),
+        (1, 1)
+    );
+    assert_eq!(
+        sim.physics()
+            .raycast(old_ray, Vec3::NEG_Y, 20.0)
+            .map(|hit| hit.entity),
+        Some(player)
+    );
+
+    sim.tick(FIXED_FRAME, &fixture.assets)?;
+    assert!(!sim.is_script_faulted(id));
+    assert!(sim.physics().raycast(old_ray, Vec3::NEG_Y, 20.0).is_none());
+    assert_eq!(
+        sim.physics()
+            .raycast(new_ray, Vec3::NEG_Y, 20.0)
+            .map(|hit| hit.entity),
+        Some(player)
+    );
+    let current = position(&sim, player)?;
+    assert_eq!((current.x, current.z), (8.0, 2.0));
+    let render_x = sim
+        .scene()
+        .component::<RenderGlobalTransform>(player)
+        .context("teleported player has a render pose")?
+        .0
+        .w_axis
+        .x;
+    assert!(
+        render_x > 7.99,
+        "teleport must snap render history rather than interpolate from x=0"
+    );
+
+    sim.tick(FIXED_FRAME, &fixture.assets)?;
+    assert!(
+        sim.scene().entity_by_uuid(id).is_none(),
+        "Lua destroy must flush before Sync IN"
+    );
+    assert_eq!(
+        (sim.physics().body_count(), sim.physics().collider_count()),
+        (0, 0)
+    );
+    assert!(sim.physics().raycast(new_ray, Vec3::NEG_Y, 20.0).is_none());
+    Ok(())
+}
+
+#[test]
+fn script_collision_exit_keeps_the_removed_contact_identity_as_a_stale_handle() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let sensor = scene.spawn()?;
+    scene.set_collider(
+        sensor,
+        ColliderComponent {
+            shape: ColliderShape::Ball { radius: 1.0 },
+            is_sensor: true,
+            ..Default::default()
+        },
+    )?;
+    let visitor = scene.spawn()?;
+    let visitor_id = scene.uuid(visitor).context("visitor has a UUID")?;
+    scene.set_rigid_body(visitor, RigidBodyComponent::default())?;
+    scene.set_collider(
+        visitor,
+        ColliderComponent {
+            shape: ColliderShape::Ball { radius: 0.25 },
+            ..Default::default()
+        },
+    )?;
+    scene.set_transform(
+        visitor,
+        Transform {
+            position: Vec3::Y * 0.1,
+            ..Default::default()
+        },
+    )?;
+    let sensor_id = fixture.attach(
+        &mut scene,
+        sensor,
+        "sensor",
+        r#"
+return {
+    on_update = function(self, dt)
+        if self.state.contact and not self.state.removed then
+            self.state.contact:destroy()
+            self.state.removed = true
+        end
+    end,
+    on_collision_enter = function(self, other)
+        assert(other:is_valid())
+        self.state.contact = other
+        Log.info("fixture-sensor-enter")
+    end,
+    on_collision_exit = function(self, other)
+        assert(other == self.state.contact)
+        assert(not other:is_valid() and other:get_position() == nil)
+        self.entity:set_position(4, 0, 0)
+        Log.info("fixture-sensor-exit")
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let (_, logs) = capture(|| {
+        sim.tick(FIXED_FRAME, &fixture.assets)?;
+        assert_eq!(
+            (sim.physics().body_count(), sim.physics().collider_count()),
+            (1, 2)
+        );
+        for _ in 0..2 {
+            sim.tick(FIXED_FRAME, &fixture.assets)?;
+        }
+        Ok(())
+    })?;
+    assert!(
+        sim.scene().entity_by_uuid(visitor_id).is_none(),
+        "the stored collision handle destroys its original entity"
+    );
+    assert_eq!(
+        (sim.physics().body_count(), sim.physics().collider_count()),
+        (0, 1)
+    );
+    assert_eq!(
+        position(&sim, sensor)?,
+        Vec3::X * 4.0,
+        "the surviving sensor must receive the exit"
+    );
+    assert!(!sim.is_script_faulted(sensor_id), "{logs:?}");
+    let callbacks: Vec<_> = logs
+        .iter()
+        .filter(|entry| entry.level == Level::INFO)
+        .filter_map(|entry| {
+            ["fixture-sensor-enter", "fixture-sensor-exit"]
+                .into_iter()
+                .find(|marker| entry.message.contains(marker))
+        })
+        .collect();
+    assert_eq!(callbacks, ["fixture-sensor-enter", "fixture-sensor-exit"]);
+    Ok(())
+}
+
+#[test]
+fn script_fault_logs_once_over_ten_ticks_and_does_not_stop_other_instances() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let broken = scene.spawn()?;
+    let other = scene.spawn()?;
+    let broken_id = fixture.attach(
+        &mut scene,
+        broken,
+        "faulty",
+        r#"
+local function explode()
+    error("fixture-deliberate-actor-failure")
+end
+return { on_update = function(self, dt) explode() end }
+"#,
+    )?;
+    let other_id = fixture.attach(
+        &mut scene,
+        other,
+        "resilient",
+        r#"
+return { on_update = function(self, dt) self.entity:translate(1, 0, 0) end }
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let (_, logs) = capture(|| {
+        for _ in 0..10 {
+            sim.tick(FRAME, &fixture.assets)?;
+        }
+        Ok(())
+    })?;
+    let errors = faults(&logs);
+    assert_eq!(
+        errors.len(),
+        1,
+        "repeated ticks must not re-log a fault: {logs:?}"
+    );
+    assert!(
+        errors[0]
+            .message
+            .contains("fixture-deliberate-actor-failure")
+    );
+    assert!(
+        errors[0].message.contains("stack traceback") && errors[0].message.contains("faulty.luau")
+    );
+    assert!(sim.is_script_faulted(broken_id));
+    assert!(!sim.is_script_faulted(other_id));
+    assert_eq!(position(&sim, other)?, Vec3::X * 10.0);
+    Ok(())
+}
+
+fn wait_for_watcher(
+    sim: &mut Simulation,
+    assets: &AssetServer,
+    what: &str,
+    ready: impl Fn(&Simulation) -> Result<bool>,
+) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        sim.tick(FRAME, assets)?;
+        if ready(sim)? {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            bail!("notify did not report {what} within five seconds");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn script_file_watcher_recovers_fault_and_preserves_instance_state() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let entity = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        entity,
+        "reload_actor",
+        r#"
+return {
+    on_start = function(self)
+        self.state.seed = 31
+        self.state.payload = { bonus = 7 }
+    end,
+    on_update = function(self, dt)
+        self.entity:set_position(self.state.seed, 0, 0)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.tick(FRAME, &fixture.assets)?;
+    assert!(!sim.is_script_faulted(id));
+    assert_eq!(position(&sim, entity)?, Vec3::X * 31.0);
+
+    let (_, logs) = capture(|| {
+        fixture.write(
+            "scripts/reload_actor.luau",
+            "return { on_update = function(",
+        )?;
+        wait_for_watcher(
+            &mut sim,
+            &fixture.assets,
+            "the malformed script save",
+            |sim| Ok(sim.is_script_faulted(id)),
+        )?;
+        assert_eq!(position(&sim, entity)?, Vec3::X * 31.0);
+
+        fixture.write(
+            "scripts/reload_actor.luau",
+            r#"
+local reload_called = false
+return {
+    on_start = function(self) error("start must not replay during reload") end,
+    on_reload = function(self)
+        assert(self.state.seed == 31 and self.state.payload.bonus == 7)
+        reload_called = true
+    end,
+    on_update = function(self, dt)
+        assert(reload_called, "on_reload must run before the replacement update")
+        self.entity:set_position(self.state.seed + self.state.payload.bonus, 2, 0)
+    end,
+}
+"#,
+        )?;
+        wait_for_watcher(
+            &mut sim,
+            &fixture.assets,
+            "the repaired script save",
+            |sim| {
+                Ok(!sim.is_script_faulted(id)
+                    && position(sim, entity)? == Vec3::new(38.0, 2.0, 0.0))
+            },
+        )?;
+        Ok(())
+    })?;
+    let errors = faults(&logs);
+    assert_eq!(
+        errors.len(),
+        1,
+        "broken revision should fault once and the repaired revision should not fault: {logs:?}"
+    );
+    assert!(errors[0].message.contains("reload_actor.luau"));
+    Ok(())
+}
+
+fn budget_case() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let entity = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        entity,
+        "unbounded",
+        r#"
+return { on_update = function(self, dt) while true do end end }
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let (_, logs) = capture(|| {
+        sim.tick(FRAME, &fixture.assets)?;
+        sim.tick(FRAME, &fixture.assets)?;
+        Ok(())
+    })?;
+    let errors = faults(&logs);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("time budget"), "{logs:?}");
+    assert!(sim.is_script_faulted(id));
+    Ok(())
+}
+
+#[test]
+fn script_infinite_loop_is_interrupted_by_the_hook_budget() -> Result<()> {
+    // If the VM's interrupt is accidentally disabled the test must still
+    // fail promptly rather than blocking the test process on a join.
+    let (result_tx, result_rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = result_tx.send(budget_case());
+    });
+    result_rx
+        .recv_timeout(Duration::from_secs(5))
+        .context("the VM never returned from an infinite hook")?
+}
+
+#[test]
+fn script_unknown_key_faults_instead_of_returning_false() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let entity = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        entity,
+        "unknown_key",
+        r#"
+return { on_update = function(self, dt) Input.is_key_down("NotAnEngineKey") end }
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let (_, logs) = capture(|| {
+        sim.tick(FRAME, &fixture.assets)?;
+        Ok(())
+    })?;
+    assert!(sim.is_script_faulted(id));
+    let errors = faults(&logs);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("NotAnEngineKey"), "{logs:?}");
+    Ok(())
+}
+
+#[test]
+fn script_input_edges_and_mouse_motion_are_visible_for_one_tick_and_held_keys_remain() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let entity = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        entity,
+        "input",
+        r#"
+return {
+    on_update = function(self, dt)
+        local dx, dy = Input.get_mouse_delta()
+        local held = if Input.is_key_down("w") then 1 else 0
+        local edge = if Input.is_key_just_pressed("W") then 10 else 0
+        self.state.edge = edge
+        self.state.dx = dx
+        self.state.dy = dy
+        self.entity:set_position(held + edge, dx, dy)
+    end,
+    on_fixed_update = function(self, dt)
+        local dx, dy = Input.get_mouse_delta()
+        assert(dx == self.state.dx and dy == self.state.dy)
+        assert(Input.is_key_just_pressed("w") == (self.state.edge > 0))
+        assert(math.abs(dt - 1 / 60) < 0.00001)
+        self.entity:translate(0, 0, 0.5)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let mut input = InputState::<Key>::default();
+    input.press(Key::W);
+    input.add_mouse_delta(Vec2::new(4.0, -1.0));
+    input.add_mouse_delta(Vec2::new(3.0, -1.0));
+
+    sim.tick_with_input(FIXED_FRAME, &fixture.assets, &mut input)?;
+    assert!(!sim.is_script_faulted(id));
+    assert_eq!(position(&sim, entity)?, Vec3::new(11.0, 7.0, -1.5));
+    assert!(input.is_down(Key::W));
+    assert!(!input.just_pressed(Key::W));
+    assert_eq!(input.mouse_delta(), Vec2::ZERO);
+
+    sim.tick_with_input(FIXED_FRAME, &fixture.assets, &mut input)?;
+    assert!(!sim.is_script_faulted(id));
+    assert_eq!(position(&sim, entity)?, Vec3::new(1.0, 0.0, 0.5));
+    input.release(Key::W);
+    sim.tick_with_input(FIXED_FRAME, &fixture.assets, &mut input)?;
+    assert_eq!(position(&sim, entity)?, Vec3::Z * 0.5);
+    assert!(!input.just_released(Key::W));
+    assert!(!sim.is_script_faulted(id));
+    Ok(())
+}
