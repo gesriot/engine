@@ -32,6 +32,7 @@ struct MaterialUniform {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> objects: array<ObjectData>;
+@group(0) @binding(5) var<storage, read> instance_ids: array<u32>;
 @group(0) @binding(2) var<storage, read> points: array<PointData>;
 @group(0) @binding(3) var shadow_map: texture_depth_2d;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
@@ -69,9 +70,9 @@ fn vs_main(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec4<f32>,
-    @builtin(instance_index) object_index: u32,
+    @builtin(instance_index) instance_index: u32,
 ) -> VertexOut {
-    let object = objects[object_index];
+    let object = objects[instance_ids[instance_index]];
     let world = object.model * vec4<f32>(position, 1.0);
     let linear_model = mat3x3<f32>(object.model[0].xyz, object.model[1].xyz, object.model[2].xyz);
     let orientation = select(1.0, -1.0, determinant(linear_model) < 0.0);

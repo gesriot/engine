@@ -7,18 +7,19 @@ use std::{
 };
 
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle, MeshData};
+use engine_assets::{AssetServer, EnvironmentMapData, Handle, MeshData};
 use engine_core::Frustum;
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    ViewportTarget, WindowFrame,
-    batch::{self, DrawItem, DrawKey},
+    GpuTimestampFrame, GpuTimestampPass, ViewportTarget, WindowFrame,
+    batch::{self, DrawKey},
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
     collider_wire::{self, WireVertex},
     culling::{CullCandidate, Visibility},
+    frame_packing::{FramePacking, PackingSample, RawPair},
     ibl::{BakedEnvironment, IblBaker},
     picking::{self, PickingRay},
     shadow::{self, ShadowMap},
@@ -166,12 +167,12 @@ pub(crate) struct Frame {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ObjectData {
-    model: [[f32; 4]; 4],
+    pub(crate) model: [[f32; 4]; 4],
     normal_matrix: [[f32; 4]; 4],
 }
 
 impl ObjectData {
-    fn from_model(model: Mat4) -> Option<Self> {
+    pub(crate) fn from_model(model: Mat4) -> Option<Self> {
         let basis = Mat3::from_mat4(model);
         let det = basis.determinant();
         // A collapsed/singular transform has no well-defined normal transform.
@@ -194,24 +195,6 @@ impl ObjectData {
 struct PointData {
     position_range: [f32; 4],
     intensity: [f32; 4],
-}
-
-struct BlendDraw {
-    item: DrawItem,
-    distance_squared: f32,
-}
-
-impl BlendDraw {
-    fn new(item: DrawItem, world_center: Vec3, eye: Vec3) -> Self {
-        Self {
-            item,
-            distance_squared: world_center.distance_squared(eye),
-        }
-    }
-}
-
-fn sort_blends(draws: &mut [BlendDraw]) {
-    draws.sort_unstable_by(|a, b| b.distance_squared.total_cmp(&a.distance_squared));
 }
 
 /// Storage buffers have at least one slot so the binding is valid even in an
@@ -400,6 +383,7 @@ impl Layouts {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                buffer(5, Stages::VERTEX, storage, size_of::<u32>() as u64),
             ],
         });
         let material = material_layout(device);
@@ -581,6 +565,7 @@ impl ToneMap {
         encoder: &mut wgpu::CommandEncoder,
         group: &wgpu::BindGroup,
         target: PbrTarget<'_>,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let pipeline = self.pipelines.entry(target.format).or_insert_with(|| {
             let entry = if target.format.is_srgb() {
@@ -616,6 +601,7 @@ impl ToneMap {
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ACES fitted tone map"),
+            timestamp_writes,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target.view,
                 depth_slice: None,
@@ -639,6 +625,7 @@ fn frame_group(
     frame: &wgpu::Buffer,
     objects: &wgpu::Buffer,
     points: &wgpu::Buffer,
+    instance_ids: &wgpu::Buffer,
     shadow: &ShadowMap,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -664,6 +651,10 @@ fn frame_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: wgpu::BindingResource::Sampler(&shadow.comparison),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: instance_ids.as_entire_binding(),
             },
         ],
     })
@@ -767,6 +758,8 @@ pub struct PbrRenderer {
     environment: Option<CachedEnvironment>,
     frame_buffer: wgpu::Buffer,
     object_buffer: StorageBuffer,
+    camera_id_buffer: StorageBuffer,
+    shadow_id_buffer: StorageBuffer,
     point_buffer: StorageBuffer,
     frame_group: wgpu::BindGroup,
     shadow: ShadowMap,
@@ -779,14 +772,8 @@ pub struct PbrRenderer {
     has_encoded_frame: bool,
     visibility: Visibility,
     shadow_visibility: Visibility,
-    shadow_opaque: Vec<DrawItem>,
-    shadow_masked: Vec<DrawItem>,
-    staged_objects: Vec<ObjectData>,
-    objects: Vec<ObjectData>,
+    packing: FramePacking,
     points: Vec<PointData>,
-    opaque_draws: Vec<DrawItem>,
-    masked_draws: Vec<DrawItem>,
-    blended_draws: Vec<BlendDraw>,
     hierarchy_stack: Vec<Entity>,
     stats: RenderStats,
     timings: RenderTimings,
@@ -832,19 +819,30 @@ impl PbrRenderer {
             StorageBuffer::new(device, size_of::<ObjectData>() as u64, "object transforms");
         let point_buffer =
             StorageBuffer::new(device, size_of::<PointData>() as u64, "point lights");
+        let camera_id_buffer =
+            StorageBuffer::new(device, size_of::<u32>() as u64, "camera instance ids");
+        let shadow_id_buffer =
+            StorageBuffer::new(device, size_of::<u32>() as u64, "shadow instance ids");
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene frame uniform"),
             size: size_of::<Frame>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let shadow = ShadowMap::new(device, &layouts.material, &frame_buffer, &object_buffer.gpu);
+        let shadow = ShadowMap::new(
+            device,
+            &layouts.material,
+            &frame_buffer,
+            &object_buffer.gpu,
+            &shadow_id_buffer.gpu,
+        );
         let frame_group = frame_group(
             device,
             &layouts.frame,
             &frame_buffer,
             &object_buffer.gpu,
             &point_buffer.gpu,
+            &camera_id_buffer.gpu,
             &shadow,
         );
         let vertices = grid_vertices();
@@ -867,6 +865,8 @@ impl PbrRenderer {
             environment: None,
             frame_buffer,
             object_buffer,
+            camera_id_buffer,
+            shadow_id_buffer,
             point_buffer,
             frame_group,
             shadow,
@@ -879,14 +879,8 @@ impl PbrRenderer {
             has_encoded_frame: false,
             visibility: Visibility::default(),
             shadow_visibility: Visibility::default(),
-            shadow_opaque: Vec::new(),
-            shadow_masked: Vec::new(),
-            staged_objects: Vec::new(),
-            objects: Vec::new(),
+            packing: FramePacking::default(),
             points: Vec::new(),
-            opaque_draws: Vec::new(),
-            masked_draws: Vec::new(),
-            blended_draws: Vec::new(),
             hierarchy_stack: Vec::new(),
             stats: RenderStats::default(),
             timings: RenderTimings::default(),
@@ -949,12 +943,32 @@ impl PbrRenderer {
         entity
     }
 
+    /// Per-frame unique preparations, shared object bytes, and pass ID bytes.
+    pub fn packing_stats(&self) -> PackingSample {
+        if !self.has_encoded_frame {
+            return PackingSample::default();
+        }
+        self.packing
+            .sample(self.stats.draw_calls, self.stats.shadow_draw_calls)
+    }
+
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: PbrFrame<'_>,
+    ) -> Result<(), RenderError> {
+        self.encode_with_timestamps(device, queue, encoder, frame, None)
+    }
+
+    pub fn encode_with_timestamps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: PbrFrame<'_>,
+        timestamps: Option<GpuTimestampFrame<'_>>,
     ) -> Result<(), RenderError> {
         self.has_encoded_frame = false;
         let samples = if frame.settings.msaa && self.four_samples_supported {
@@ -995,11 +1009,6 @@ impl PbrRenderer {
         let camera_culling = culling_start.elapsed();
         let prep_start = Instant::now();
 
-        self.staged_objects.clear();
-        self.objects.clear();
-        self.opaque_draws.clear();
-        self.masked_draws.clear();
-        self.blended_draws.clear();
         let mut upload = UploadContext {
             device,
             queue,
@@ -1012,83 +1021,63 @@ impl PbrRenderer {
         for index in 0..self.visibility.items.len() {
             let visible = self.visibility.items[index];
             let candidate = self.candidates[visible.candidate];
-            let Some(data) = ObjectData::from_model(candidate.model) else {
-                continue;
-            };
-            self.visibility.items[drawable] = visible;
-            drawable += 1;
-            let (mesh, material) = self.cache.prepare(
-                &mut upload,
-                frame.assets,
-                candidate.key.mesh,
-                candidate.key.material,
-            )?;
-            let item = DrawItem {
-                key: DrawKey {
-                    mesh,
-                    material,
-                    ..candidate.key
-                },
-                index: self.staged_objects.len(),
-            };
-            self.staged_objects.push(data);
-            let material = self
-                .cache
-                .material(material)
-                .expect("prepared draw's material is in the GPU cache");
-            match material.alpha_mode {
-                AlphaMode::Opaque => self.opaque_draws.push(item),
-                AlphaMode::Mask { .. } => self.masked_draws.push(item),
-                AlphaMode::Blend => self.blended_draws.push(BlendDraw::new(
-                    item,
-                    visible.world_bounds.center(),
-                    frame.camera.position,
-                )),
+            if self.packing.add_camera(
+                visible.candidate,
+                candidate.model,
+                candidate.key.mirrored,
+                visible.world_bounds.center(),
+                frame.camera.position,
+                |raw| prepare_pair(&mut self.cache, &mut upload, frame.assets, raw),
+            )? {
+                self.visibility.items[drawable] = visible;
+                drawable += 1;
             }
         }
         self.visibility.items.truncate(drawable);
-        batch::sort(&mut self.opaque_draws);
-        batch::sort(&mut self.masked_draws);
-        sort_blends(&mut self.blended_draws);
-        self.objects.extend(
-            self.opaque_draws
-                .iter()
-                .chain(&self.masked_draws)
-                .map(|item| self.staged_objects[item.index])
-                .chain(
-                    self.blended_draws
-                        .iter()
-                        .map(|draw| self.staged_objects[draw.item.index]),
-                ),
-        );
 
-        // Append light-visible instances after the camera-visible ranges, then
-        // upload exactly once. Queue writes cannot replace the object buffer
-        // contents between two passes in the same submit.
-        let visible_objects = self.objects.len();
+        // Both independent passes refer to a common object slot by a compact
+        // u32 index; the overlapping camera/shadow set is packed only once.
+        let visible_objects = drawable;
         let (shadow_casters, shadow_culling) =
             self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
+        self.packing.finish();
 
         let objects_grew = self
             .object_buffer
-            .ensure_capacity(device, self.objects.len());
+            .ensure_capacity(device, self.packing.objects.len());
         let points_grew = self.point_buffer.ensure_capacity(device, self.points.len());
-        if matches!(objects_grew, Ok(true)) || matches!(points_grew, Ok(true)) {
+        let camera_ids_grew = self
+            .camera_id_buffer
+            .ensure_capacity(device, self.packing.camera_ids.len());
+        let shadow_ids_grew = self
+            .shadow_id_buffer
+            .ensure_capacity(device, self.packing.shadow_ids.len());
+        if matches!(objects_grew, Ok(true))
+            || matches!(points_grew, Ok(true))
+            || matches!(camera_ids_grew, Ok(true))
+        {
             self.frame_group = frame_group(
                 device,
                 &self.layouts.frame,
                 &self.frame_buffer,
                 &self.object_buffer.gpu,
                 &self.point_buffer.gpu,
+                &self.camera_id_buffer.gpu,
                 &self.shadow,
             );
         }
-        if matches!(objects_grew, Ok(true)) {
-            self.shadow
-                .rebind(device, &self.frame_buffer, &self.object_buffer.gpu);
+        if matches!(objects_grew, Ok(true)) || matches!(shadow_ids_grew, Ok(true)) {
+            self.shadow.rebind(
+                device,
+                &self.frame_buffer,
+                &self.object_buffer.gpu,
+                &self.shadow_id_buffer.gpu,
+            );
         }
         objects_grew?;
         points_grew?;
+        camera_ids_grew?;
+        shadow_ids_grew?;
         // Intensity is applied at shading time: changing it does not alter either
         // convolution, and an otherwise unchanged frame does no bake work.
         if self
@@ -1107,19 +1096,24 @@ impl PbrRenderer {
             .as_ref()
             .expect("an environment is baked before encoding the scene");
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniforms));
-        if !self.objects.is_empty() {
-            queue.write_buffer(
+        for (buffer, bytes) in [
+            (
                 &self.object_buffer.gpu,
-                0,
-                bytemuck::cast_slice(&self.objects),
-            );
-        }
-        if !self.points.is_empty() {
-            queue.write_buffer(
-                &self.point_buffer.gpu,
-                0,
-                bytemuck::cast_slice(&self.points),
-            );
+                bytemuck::cast_slice(&self.packing.objects),
+            ),
+            (&self.point_buffer.gpu, bytemuck::cast_slice(&self.points)),
+            (
+                &self.camera_id_buffer.gpu,
+                bytemuck::cast_slice(&self.packing.camera_ids),
+            ),
+            (
+                &self.shadow_id_buffer.gpu,
+                bytemuck::cast_slice(&self.packing.shadow_ids),
+            ),
+        ] {
+            if !bytes.is_empty() {
+                queue.write_buffer(buffer, 0, bytes);
+            }
         }
 
         let wire = self.collider_wire.prepare(device, queue, &frame)?;
@@ -1131,10 +1125,10 @@ impl PbrRenderer {
         } else {
             self.shadow.encode(
                 encoder,
-                &self.shadow_opaque,
-                &self.shadow_masked,
-                visible_objects as u32,
+                &self.packing.shadow_opaque,
+                &self.packing.shadow_masked,
                 &self.cache,
+                timestamps.map(|frame| frame.pass(GpuTimestampPass::Shadow)),
             )
         };
 
@@ -1146,6 +1140,7 @@ impl PbrRenderer {
             let resolve = hdr.multisampled.is_some();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("linear HDR scene"),
+                timestamp_writes: timestamps.map(|frame| frame.pass(GpuTimestampPass::Main)),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: hdr.multisampled.as_ref().unwrap_or(&hdr.resolved),
                     depth_slice: None,
@@ -1176,15 +1171,15 @@ impl PbrRenderer {
             let opaque_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.opaque,
-                batch::runs(&self.opaque_draws, 0),
+                batch::runs(&self.packing.opaque, 0),
             );
             // The total packed object count was validated against u32 and the GPU limits.
-            let masked_start = self.opaque_draws.len() as u32;
-            let blend_start = masked_start + self.masked_draws.len() as u32;
+            let masked_start = self.packing.opaque.len() as u32;
+            let blend_start = masked_start + self.packing.masked.len() as u32;
             let mask_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.mask,
-                batch::runs(&self.masked_draws, masked_start),
+                batch::runs(&self.packing.masked, masked_start),
             );
             pass.set_pipeline(&self.pipelines.sky);
             pass.set_bind_group(0, &self.frame_group, &[]);
@@ -1201,10 +1196,14 @@ impl PbrRenderer {
             let blend_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.blend,
-                self.blended_draws.iter().enumerate().map(|(index, draw)| {
-                    let instance = blend_start + index as u32;
-                    (draw.item.key, instance..instance + 1)
-                }),
+                self.packing
+                    .blended
+                    .iter()
+                    .enumerate()
+                    .map(|(index, draw)| {
+                        let instance = blend_start + index as u32;
+                        (draw.item.key, instance..instance + 1)
+                    }),
             );
             if let Some(count) = wire {
                 let buffer = self
@@ -1221,8 +1220,13 @@ impl PbrRenderer {
             }
             opaque_calls + mask_calls + blend_calls
         };
-        self.tonemap
-            .encode(device, encoder, &hdr.tonemap_group, frame.target);
+        self.tonemap.encode(
+            device,
+            encoder,
+            &hdr.tonemap_group,
+            frame.target,
+            timestamps.map(|frame| frame.pass(GpuTimestampPass::Tonemap)),
+        );
         self.stats = RenderStats {
             visible_objects,
             draw_calls,
@@ -1246,8 +1250,6 @@ impl PbrRenderer {
         frame: &PbrFrame<'_>,
         uniforms: &mut Frame,
     ) -> Result<(usize, Duration), RenderError> {
-        self.shadow_opaque.clear();
-        self.shadow_masked.clear();
         let distance = frame.settings.shadow_distance;
         let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
         let illuminance = Vec4::from_array(uniforms.sun_illuminance).truncate();
@@ -1274,7 +1276,6 @@ impl PbrRenderer {
             frame.settings.parallel_culling,
         );
         let shadow_culling = culling_start.elapsed();
-        self.staged_objects.clear();
         let mut upload = UploadContext {
             device,
             queue,
@@ -1283,51 +1284,14 @@ impl PbrRenderer {
         };
         for visible in &self.shadow_visibility.items {
             let candidate = self.candidates[visible.candidate];
-            // Blend never enters the depth-only pass, even if light-visible.
-            if frame
-                .assets
-                .material(candidate.key.material)
-                .is_some_and(|material| material.alpha_mode == AlphaMode::Blend)
-            {
-                continue;
-            }
-            let Some(data) = ObjectData::from_model(candidate.model) else {
-                continue;
-            };
-            let (mesh, material_handle) = self.cache.prepare(
-                &mut upload,
-                frame.assets,
-                candidate.key.mesh,
-                candidate.key.material,
+            self.packing.add_shadow(
+                visible.candidate,
+                candidate.model,
+                candidate.key.mirrored,
+                |raw| prepare_pair(&mut self.cache, &mut upload, frame.assets, raw),
             )?;
-            let material = self
-                .cache
-                .material(material_handle)
-                .expect("prepared shadow caster material is in the GPU cache");
-            let items = match material.alpha_mode {
-                AlphaMode::Opaque => &mut self.shadow_opaque,
-                AlphaMode::Mask { .. } => &mut self.shadow_masked,
-                AlphaMode::Blend => continue,
-            };
-            items.push(DrawItem {
-                key: DrawKey {
-                    mesh,
-                    material: material_handle,
-                    ..candidate.key
-                },
-                index: self.staged_objects.len(),
-            });
-            self.staged_objects.push(data);
         }
-        batch::sort(&mut self.shadow_opaque);
-        batch::sort(&mut self.shadow_masked);
-        self.objects.extend(
-            self.shadow_opaque
-                .iter()
-                .chain(&self.shadow_masked)
-                .map(|item| self.staged_objects[item.index]),
-        );
-        let count = self.shadow_opaque.len() + self.shadow_masked.len();
+        let count = self.packing.shadow_opaque.len() + self.packing.shadow_masked.len();
         if count > 0 {
             uniforms.shadow_view_projection = fit.view_projection.to_cols_array_2d();
             uniforms.shadow_params = [
@@ -1376,20 +1340,13 @@ impl PbrRenderer {
     fn collect_candidates(&mut self, scene: &Scene, assets: &AssetServer) {
         self.candidates.clear();
         self.picking_meta.clear();
-        let missing_mesh = assets.missing_mesh();
-        let missing_bounds = assets
-            .mesh(missing_mesh)
-            .expect("the placeholder mesh is an immutable built-in asset")
-            .bounds();
+        self.packing.clear();
         scene.visit_indexed_render_meshes(|entity, pose, mesh| {
             self.picking_meta.push((entity, mesh.mesh));
-            let (mesh_handle, local_bounds) = assets
-                .mesh(mesh.mesh)
-                .map_or((missing_mesh, missing_bounds), |data| {
-                    (mesh.mesh, data.bounds())
-                });
+            let key = DrawKey::new(mesh.mesh, mesh.material, pose.0);
+            let local_bounds = self.packing.register_candidate(assets, key.into());
             self.candidates.push(CullCandidate {
-                key: DrawKey::new(mesh_handle, mesh.material, pose.0),
+                key,
                 model: pose.0,
                 local_bounds,
             });
@@ -1478,8 +1435,19 @@ impl PbrRenderer {
         target: &ViewportTarget,
     ) {
         let group = texture_group(device, &self.layouts.tone, source);
-        self.tonemap.encode(device, encoder, &group, target.into());
+        self.tonemap
+            .encode(device, encoder, &group, target.into(), None);
     }
+}
+
+fn prepare_pair(
+    cache: &mut GpuAssetCache,
+    upload: &mut UploadContext<'_>,
+    assets: &AssetServer,
+    raw: RawPair,
+) -> Result<RawPair, RenderError> {
+    let (mesh, material) = cache.prepare(upload, assets, raw.mesh, raw.material)?;
+    Ok(RawPair { mesh, material })
 }
 
 #[cfg(test)]
@@ -1562,21 +1530,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sorted_blends_use_world_bounds_center_distance() -> anyhow::Result<()> {
-        let assets = AssetServer::new()?;
-        let key = DrawKey::new(
-            assets.missing_mesh(),
-            assets.missing_material(),
-            Mat4::IDENTITY,
-        );
-        let eye = Vec3::new(1.0, 1.0, 1.0);
-        let mut draws = [
-            BlendDraw::new(DrawItem { key, index: 0 }, eye + Vec3::Z * 2.0, eye),
-            BlendDraw::new(DrawItem { key, index: 1 }, eye + Vec3::X * 3.0, eye),
-            BlendDraw::new(DrawItem { key, index: 2 }, eye + Vec3::X * 8.0, eye),
-        ];
-        sort_blends(&mut draws);
-        assert_eq!(draws.map(|draw| draw.item.index), [2, 1, 0]);
+    fn instance_id_shader_arrays_have_the_host_u32_stride() -> anyhow::Result<()> {
+        for source in [PBR_SHADER, shadow::SHADER] {
+            let module = naga::front::wgsl::parse_str(source)?;
+            let (_, storage) = module
+                .global_variables
+                .iter()
+                .find(|(_, variable)| {
+                    variable
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.group == 0 && binding.binding == 5)
+                })
+                .ok_or_else(|| anyhow::anyhow!("shader is missing the instance ids binding"))?;
+            let naga::TypeInner::Array { base, stride, .. } = &module.types[storage.ty].inner
+            else {
+                anyhow::bail!("instance ids must be a WGSL storage array");
+            };
+            assert_eq!(*stride as usize, size_of::<u32>());
+            assert_eq!(
+                module.types[*base].inner,
+                naga::TypeInner::Scalar(naga::Scalar::U32)
+            );
+        }
         Ok(())
     }
 

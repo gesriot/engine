@@ -1,0 +1,139 @@
+//! Isolated allocator coverage for the renderer's CPU frame packing.
+
+use std::hint::black_box;
+
+use engine_assets::{AlphaMode, AssetServer, MaterialData};
+use engine_render::{PackingCandidate, PackingFixture, PackingSample};
+use glam::{Mat4, Quat, Vec3};
+
+#[path = "support/count_packing_allocations.rs"]
+mod count_packing_allocations;
+use count_packing_allocations::{CountingAllocator, measure};
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+fn slot_for(fixture: &PackingFixture, indices: &[u32], model: Mat4) -> Option<u32> {
+    indices
+        .iter()
+        .copied()
+        .find(|&slot| fixture.model_at(slot) == Some(model))
+}
+
+fn assert_frame(fixture: &PackingFixture, sample: &PackingSample, models: &[Mat4; 9]) {
+    // Two candidates are shared by camera and shadow. Two distinct camera
+    // objects share the same raw mesh/material pair but not a geometry slot.
+    assert_eq!(sample.objects, 6);
+    assert_eq!(sample.camera_instances, 5);
+    assert_eq!(sample.shadow_instances, 3);
+    assert_eq!(sample.prepare_calls, 3); // invisible, singular and shadow-only Blend add no preparations
+    assert_eq!(sample.object_bytes, 6 * 128);
+    assert_eq!(sample.instance_bytes, size_of::<[u32; 8]>());
+    let camera = fixture.camera_ids();
+    let shadow = fixture.shadow_ids();
+    assert_eq!(camera.len(), 5);
+    assert_eq!(shadow.len(), 3);
+    for shared in [0, 4] {
+        let camera_slot =
+            slot_for(fixture, camera, models[shared]).expect("shared model has a camera index");
+        let shadow_slot =
+            slot_for(fixture, shadow, models[shared]).expect("shared model has a shadow index");
+        assert_eq!(camera_slot, shadow_slot);
+    }
+    let camera_only = slot_for(fixture, camera, models[1]).expect("camera-only model is packed");
+    assert_ne!(Some(camera_only), slot_for(fixture, camera, models[0]));
+    assert_eq!(slot_for(fixture, shadow, models[1]), None);
+
+    assert!(slot_for(fixture, shadow, models[2]).is_some());
+    assert_eq!(slot_for(fixture, camera, models[2]), None);
+    // Transparent entries retain far-to-near order and must not cast shadows.
+    assert_eq!(fixture.model_at(camera[camera.len() - 2]), Some(models[5]));
+    assert_eq!(fixture.model_at(camera[camera.len() - 1]), Some(models[6]));
+    assert_eq!(slot_for(fixture, shadow, models[5]), None);
+    assert_eq!(slot_for(fixture, shadow, models[6]), None);
+    for unrendered in [3, 7, 8] {
+        assert_eq!(slot_for(fixture, camera, models[unrendered]), None);
+        assert_eq!(slot_for(fixture, shadow, models[unrendered]), None);
+    }
+}
+
+#[test]
+fn warmed_packing_shares_camera_and_shadow_objects_without_allocations() -> anyhow::Result<()> {
+    let (_, (calls, bytes)) = measure(|| drop(black_box(Box::new(black_box(19_u64)))));
+    assert!(calls >= 1 && bytes >= 8, "positive allocation control");
+
+    let mut assets = AssetServer::new()?;
+    let cube = assets.mesh_handle(&"builtin://cube".parse()?)?;
+    let plane = assets.mesh_handle(&"builtin://plane".parse()?)?;
+    let sphere = assets.mesh_handle(&"builtin://sphere".parse()?)?;
+    let opaque = assets.material_handle(&"builtin://default_material".parse()?)?;
+    let mask = assets.add_material(
+        "metrics/mask.ron".parse()?,
+        MaterialData {
+            alpha_mode: AlphaMode::Mask { cutoff: 0.5 },
+            ..MaterialData::default()
+        },
+    )?;
+    let blend = assets.add_material(
+        "metrics/blend.ron".parse()?,
+        MaterialData {
+            alpha_mode: AlphaMode::Blend,
+            ..MaterialData::default()
+        },
+    )?;
+    let mut models = std::array::from_fn(|index| {
+        Mat4::from_translation(Vec3::new(1.0, 2.0, -(index as f32 + 1.0)))
+    });
+    models[1] = Mat4::from_scale_rotation_translation(
+        Vec3::new(-1.0, 1.0, 1.0),
+        Quat::IDENTITY,
+        Vec3::new(1.0, 2.0, -2.0),
+    );
+    models.swap(5, 6); // index 5 is farther from the eye than index 6.
+    models[8] = Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0));
+    let forward = [
+        (cube, opaque, true, true),
+        (cube, opaque, true, false),
+        (cube, opaque, false, true),
+        (sphere, opaque, false, false),
+        (plane, mask, true, true),
+        (cube, blend, true, true),
+        (cube, blend, true, false),
+        (sphere, blend, false, true),
+        (sphere, mask, true, true),
+    ]
+    .into_iter()
+    .zip(models)
+    .map(
+        |((mesh, material, camera_visible, shadow_visible), model)| PackingCandidate {
+            mesh,
+            material,
+            model,
+            camera_visible,
+            shadow_visible,
+        },
+    )
+    .collect::<Vec<_>>();
+    let mut backward = forward.clone();
+    backward.reverse();
+    let mut fixture = PackingFixture::default();
+    let inputs = [&forward, &backward];
+    for candidates in inputs {
+        let sample = fixture.frame(&assets, candidates, Vec3::ZERO)?;
+        assert_frame(&fixture, &sample, &models);
+    }
+    const FRAMES: usize = 24;
+    for frame in 0..FRAMES {
+        let candidates = inputs[frame % inputs.len()];
+        let (sample, allocations) =
+            measure(|| black_box(fixture.frame(&assets, candidates, Vec3::ZERO)));
+        assert_eq!(
+            allocations,
+            (0, 0),
+            "packing allocated in warm frame {frame}"
+        );
+        assert_frame(&fixture, &sample?, &models);
+    }
+    eprintln!("{FRAMES} warmed packing frames: 0 allocations/reallocations, 0 bytes");
+    Ok(())
+}

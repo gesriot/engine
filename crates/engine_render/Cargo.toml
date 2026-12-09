@@ -27,3 +27,7 @@ pollster.workspace = true
 [[bench]]
 name = "cull_batch"
 harness = false
+
+[[bench]]
+name = "object_packing"
+harness = false

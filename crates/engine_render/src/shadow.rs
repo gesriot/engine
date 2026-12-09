@@ -28,6 +28,7 @@ impl ShadowMap {
         material: &wgpu::BindGroupLayout,
         frame: &wgpu::Buffer,
         objects: &wgpu::Buffer,
+        instance_ids: &wgpu::Buffer,
     ) -> Self {
         let view = device
             .create_texture(&wgpu::TextureDescriptor {
@@ -81,9 +82,14 @@ impl ShadowMap {
                     wgpu::BufferBindingType::Storage { read_only: true },
                     size_of::<ObjectData>() as u64,
                 ),
+                vertex_buffer(
+                    5,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                    size_of::<u32>() as u64,
+                ),
             ],
         });
-        let caster_group = caster_group(device, &caster_layout, frame, objects);
+        let caster_group = caster_group(device, &caster_layout, frame, objects, instance_ids);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("directional shadow casters"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -110,8 +116,9 @@ impl ShadowMap {
         device: &wgpu::Device,
         frame: &wgpu::Buffer,
         objects: &wgpu::Buffer,
+        instance_ids: &wgpu::Buffer,
     ) {
-        self.caster_group = caster_group(device, &self.caster_layout, frame, objects);
+        self.caster_group = caster_group(device, &self.caster_layout, frame, objects, instance_ids);
     }
 
     pub(crate) fn encode(
@@ -119,11 +126,12 @@ impl ShadowMap {
         encoder: &mut wgpu::CommandEncoder,
         opaque: &[DrawItem],
         masked: &[DrawItem],
-        first_instance: u32,
         cache: &GpuAssetCache,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) -> usize {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("directional shadow depth"),
+            timestamp_writes,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.view,
                 depth_ops: Some(wgpu::Operations {
@@ -137,13 +145,8 @@ impl ShadowMap {
         let mut calls = 0;
         pass.set_bind_group(0, &self.caster_group, &[]);
         for (items, start, pipeline, use_material) in [
-            (opaque, first_instance, &self.opaque, false),
-            (
-                masked,
-                first_instance + opaque.len() as u32,
-                &self.masked,
-                true,
-            ),
+            (opaque, 0, &self.opaque, false),
+            (masked, opaque.len() as u32, &self.masked, true),
         ] {
             if items.is_empty() {
                 continue;
@@ -174,6 +177,7 @@ fn caster_group(
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
     objects: &wgpu::Buffer,
+    instance_ids: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shadow-only frame bind group"),
@@ -186,6 +190,10 @@ fn caster_group(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: objects.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: instance_ids.as_entire_binding(),
             },
         ],
     })

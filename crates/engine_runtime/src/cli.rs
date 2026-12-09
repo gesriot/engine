@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--assets DIR] [--frames N]\n\
     Defaults: assets/scenes/main.ron, --assets assets.\n\
     --stress displays 1–1000000 procedural mesh instances at a requested 1920×1080.\n\
-    With --frames, report timing statistics after N presented frames.";
+    With --frames, report timing statistics after N presented frames (first 60 are warmup).";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Options {

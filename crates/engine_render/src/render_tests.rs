@@ -540,6 +540,8 @@ fn missing_material_stays_magenta_at_both_exposures() -> Result<()> {
 #[test]
 #[ignore = "requires a working native graphics adapter, but not a display server"]
 fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
+    use engine_assets::{TextureData, TextureSlot};
+
     let name = "gpu_cache_reuses_uploads_and_clears_only_user_assets";
     let gpu = test_gpu(name)?;
     let mut assets = AssetServer::new()?;
@@ -557,31 +559,46 @@ fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
             ..Default::default()
         },
     )?;
-    let mesh = assets.add_mesh(
-        "regression.glb#triangle".parse()?,
-        MeshData::new(
-            vec![
-                Vec3::new(-0.5, -0.5, 0.0),
-                Vec3::new(0.5, -0.5, 0.0),
-                Vec3::Y * 0.5,
-            ],
-            vec![Vec3::Z; 3],
-            vec![Vec2::Y, Vec2::ONE, Vec2::X * 0.5],
-            vec![Vec3::X.extend(1.0); 3],
-            vec![0, 1, 2],
-        )?,
-    )?;
-    let material =
-        assets.add_material("regression.glb#material".parse()?, MaterialData::default())?;
+    let add_user_assets = |assets: &mut AssetServer, color: [u8; 4], y: f32| -> Result<_> {
+        let mesh = assets.add_mesh(
+            "regression.glb#triangle".parse()?,
+            MeshData::new(
+                vec![
+                    Vec3::new(-0.5, y - 0.5, 0.0),
+                    Vec3::new(0.5, y - 0.5, 0.0),
+                    Vec3::Y * (y + 0.5),
+                ],
+                vec![Vec3::Z; 3],
+                vec![Vec2::Y, Vec2::ONE, Vec2::X * 0.5],
+                vec![Vec3::X.extend(1.0); 3],
+                vec![0, 1, 2],
+            )?,
+        )?;
+        let texture = assets.add_texture(
+            "regression.glb#texture".parse()?,
+            TextureData::new(1, 1, color.to_vec())?,
+        )?;
+        let material = assets.add_material(
+            "regression.glb#material".parse()?,
+            MaterialData {
+                unlit: true,
+                base_color_texture: Some(TextureSlot {
+                    texture,
+                    sampler: Default::default(),
+                }),
+                ..Default::default()
+            },
+        )?;
+        Ok((mesh, material, texture))
+    };
+    let (mesh, material, texture) = add_user_assets(&mut assets, [255, 0, 0, 255], 0.0)?;
     let user = scene.spawn()?;
     scene.set_mesh(user, MeshComponent::new(mesh, material))?;
-    scene.set_transform(
-        user,
-        Transform {
-            position: Vec3::X * 0.8,
-            ..Default::default()
-        },
-    )?;
+    let user_pose = Transform {
+        position: Vec3::X * 0.8,
+        ..Default::default()
+    };
+    scene.set_transform(user, user_pose)?;
     scene.propagate_transforms();
 
     let stats = |renderer: &PbrRenderer| {
@@ -589,13 +606,15 @@ fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
         (
             s.mesh_uploads,
             s.material_uploads,
+            s.texture_uploads,
             s.resident_meshes,
             s.resident_materials,
+            s.resident_textures,
         )
     };
     assert_eq!(
         stats(&renderer),
-        (0, 0, 0, 0),
+        (0, 0, 0, 0, 0, 0),
         "the renderer should not upload CPU assets eagerly"
     );
     let first = frame(&gpu, &mut renderer, &viewport, &scene, &assets, settings())?;
@@ -605,12 +624,9 @@ fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
         first.get_pixel(0, 0),
         "built-in cube rendered"
     );
-    assert_ne!(
-        first.get_pixel(105, 48),
-        first.get_pixel(0, 0),
-        "user triangle rendered"
-    );
-    assert_eq!(stats(&renderer), (2, 2, 2, 2));
+    let red = first.get_pixel(105, 48);
+    assert!(red[0] > red[1] && red[0] > red[2], "user texture: {red:?}");
+    assert_eq!(stats(&renderer), (2, 2, 1, 2, 2, 1));
     let second = frame(&gpu, &mut renderer, &viewport, &scene, &assets, settings())?;
     assert_eq!(
         first, second,
@@ -618,26 +634,59 @@ fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
     );
     assert_eq!(
         stats(&renderer),
-        (2, 2, 2, 2),
+        (2, 2, 1, 2, 2, 1),
         "a repeated frame must reuse uploaded data"
     );
 
-    scene.despawn_recursive(user)?;
+    // An invalid CPU generation must select the real placeholder even if the
+    // old generation's GPU buffers and bindings have not yet been cleared.
     assets.clear_non_builtin();
+    let stale = frame(&gpu, &mut renderer, &viewport, &scene, &assets, settings())?;
+    assert_purple(stale.get_pixel(105, 48));
+    save_png(&format!("{name}_stale"), &stale)?;
+
+    scene.despawn_recursive(user)?;
     renderer.clear_non_builtin();
     assert_eq!(
         stats(&renderer),
-        (2, 2, 1, 1),
-        "clearing keeps only the built-in mesh and material resident"
+        (3, 2, 1, 2, 1, 0),
+        "clearing keeps only built-in meshes and material resident"
     );
     let cleared = frame(&gpu, &mut renderer, &viewport, &scene, &assets, settings())?;
     assert_eq!(cleared.get_pixel(23, 48), first.get_pixel(23, 48));
     assert_eq!(cleared.get_pixel(105, 48), first.get_pixel(0, 0));
     assert_eq!(
         stats(&renderer),
-        (2, 2, 1, 1),
+        (3, 2, 1, 2, 1, 0),
         "drawing a retained asset must not upload it again"
     );
+
+    // Load swaps to a fresh server, which can issue identical raw handles for
+    // different data. The later frame must use both the new vertices and the
+    // new texture rather than either of the old uploads.
+    let mut replacement = AssetServer::new()?;
+    let reloaded = add_user_assets(&mut replacement, [0, 255, 0, 255], 0.35)?;
+    assert_eq!(reloaded, (mesh, material, texture));
+    let user = scene.spawn()?;
+    scene.set_mesh(user, MeshComponent::new(reloaded.0, reloaded.1))?;
+    scene.set_transform(user, user_pose)?;
+    scene.propagate_transforms();
+    let loaded = frame(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &replacement,
+        settings(),
+    )?;
+    assert_eq!(first.get_pixel(105, 20), first.get_pixel(0, 0));
+    let green = loaded.get_pixel(105, 20);
+    assert!(
+        green[1] > green[0] && green[1] > green[2],
+        "reloaded texture: {green:?}"
+    );
+    assert_eq!(stats(&renderer), (4, 3, 2, 3, 2, 1));
+    save_png(&format!("{name}_reloaded"), &loaded)?;
     Ok(())
 }
 

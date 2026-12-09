@@ -20,7 +20,8 @@ use engine_assets::AssetServer;
 use engine_core::{InputState, Key, Time, logging};
 use engine_game::{Simulation, SimulationTimings};
 use engine_render::{
-    GpuContext, PbrFrame, PbrRenderer, ViewportSettings, WindowSurface, initialize_culling_workers,
+    GpuContext, GpuContextOptions, GpuTimestampProfiler, PbrFrame, PbrRenderer, ViewportSettings,
+    WindowSurface, initialize_culling_workers,
 };
 use engine_scene::{ComponentRegistry, DeserializeContext, Entity, Scene, SceneFile};
 use glam::Vec2;
@@ -92,6 +93,7 @@ struct GameWindow {
     occluded: bool,
     stress_reported: bool,
     culling_workers_available: bool,
+    gpu_timestamps: Option<GpuTimestampProfiler>,
 }
 
 impl GameWindow {
@@ -99,6 +101,7 @@ impl GameWindow {
         event_loop: &ActiveEventLoop,
         stress: bool,
         culling_workers_available: bool,
+        gpu_sample_capacity: usize,
     ) -> Result<Self> {
         let (title, size) = if stress {
             (
@@ -124,12 +127,15 @@ impl GameWindow {
         let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ));
-        let (gpu, mut surface) = pollster::block_on(GpuContext::for_window(
+        let (gpu, mut surface) = pollster::block_on(GpuContext::for_window_with_options(
             descriptor,
             window.clone(),
             size.width,
             size.height,
             surface_format,
+            GpuContextOptions {
+                timestamp_queries: gpu_sample_capacity > 0,
+            },
         ))
         .context("initializing the runtime GPU and surface")?;
         if stress {
@@ -138,6 +144,17 @@ impl GameWindow {
                 .context("selecting a low-latency stress present mode")?;
         }
         let renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+        let gpu_timestamps = if gpu_sample_capacity == 0 {
+            None
+        } else {
+            match GpuTimestampProfiler::new(&gpu.device, &gpu.queue, gpu_sample_capacity) {
+                Ok(profiler) => profiler,
+                Err(error) => {
+                    eprintln!("warning: GPU timestamp profiler unavailable: {error}");
+                    None
+                }
+            }
+        };
         let focused = window.has_focus();
         Ok(Self {
             surface,
@@ -153,6 +170,7 @@ impl GameWindow {
             occluded: false,
             stress_reported: false,
             culling_workers_available,
+            gpu_timestamps,
         })
     }
 
@@ -199,6 +217,7 @@ impl GameWindow {
         world: &mut GameWorld,
         assets: &AssetServer,
         profiling: bool,
+        time_gpu_frame: bool,
     ) -> Result<Option<FrameSample>> {
         if !self.drawable() {
             return Ok(None);
@@ -228,7 +247,15 @@ impl GameWindow {
             settings.shadow_distance = stress.shadow_distance;
         }
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        self.renderer.encode(
+        let timestamps = if time_gpu_frame {
+            self.gpu_timestamps
+                .as_ref()
+                .and_then(GpuTimestampProfiler::frame)
+        } else {
+            None
+        };
+        let captured_gpu = timestamps.is_some();
+        self.renderer.encode_with_timestamps(
             &self.gpu.device,
             &self.gpu.queue,
             &mut encoder,
@@ -239,7 +266,15 @@ impl GameWindow {
                 camera,
                 settings,
             },
+            timestamps,
         )?;
+        if captured_gpu
+            && let Some(profiler) = &mut self.gpu_timestamps
+            && let Err(error) = profiler.end_frame(&mut encoder)
+        {
+            eprintln!("warning: GPU timestamp capture disabled: {error}");
+            self.gpu_timestamps = None;
+        }
         self.window.pre_present_notify();
         self.surface
             .present(&self.gpu, surface_frame, encoder.finish())
@@ -278,6 +313,15 @@ impl GameWindow {
             entities: world.scene().entity_count(),
         }))
     }
+
+    fn drain_gpu_samples(&mut self, profile: &mut Profile) {
+        if let Some(profiler) = self.gpu_timestamps.take() {
+            match profiler.finish(&self.gpu.device, &self.gpu.queue) {
+                Ok(samples) => profile.add_gpu_samples(samples),
+                Err(error) => eprintln!("warning: GPU timestamp readback unavailable: {error}"),
+            }
+        }
+    }
 }
 
 fn surface_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat> {
@@ -312,6 +356,9 @@ impl ApplicationHandler for RuntimeApp {
                 event_loop,
                 self.world.is_stress(),
                 self.culling_workers_available,
+                self.profile
+                    .as_ref()
+                    .map_or(0, Profile::remaining_gpu_samples),
             ) {
                 Ok(window) => {
                     window.window.request_redraw();
@@ -323,7 +370,11 @@ impl ApplicationHandler for RuntimeApp {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.window = None;
+        if let Some(mut window) = self.window.take()
+            && let Some(profile) = &mut self.profile
+        {
+            window.drain_gpu_samples(profile);
+        }
     }
 
     fn window_event(
@@ -370,15 +421,35 @@ impl ApplicationHandler for RuntimeApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                match window.redraw(&mut self.world, &self.assets, self.profile.is_some()) {
+                let time_gpu_frame = self
+                    .profile
+                    .as_ref()
+                    .is_some_and(Profile::time_next_gpu_frame);
+                match window.redraw(
+                    &mut self.world,
+                    &self.assets,
+                    self.profile.is_some(),
+                    time_gpu_frame,
+                ) {
                     Ok(Some(sample)) => {
                         if self
                             .profile
                             .as_mut()
                             .is_some_and(|profile| profile.record(sample))
-                            && let Some(profile) = self.profile.take()
+                            && let Some(mut profile) = self.profile.take()
                         {
+                            window.drain_gpu_samples(&mut profile);
                             profile.report();
+                            let packed = window.renderer.packing_stats();
+                            println!(
+                                "Final packing: {} prepared pairs | {} object rows ({} bytes) | {}/{} camera/shadow instances ({} index bytes)",
+                                packed.prepare_calls,
+                                packed.objects,
+                                packed.object_bytes,
+                                packed.camera_instances,
+                                packed.shadow_instances,
+                                packed.instance_bytes,
+                            );
                             event_loop.exit();
                         }
                     }

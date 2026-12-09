@@ -25,6 +25,7 @@ struct MaterialUniform {
 // The caster pass never binds the shadow texture while writing its depth.
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> objects: array<ObjectData>;
+@group(0) @binding(5) var<storage, read> instance_ids: array<u32>;
 @group(1) @binding(0) var<uniform> material: MaterialUniform;
 @group(1) @binding(1) var base_color_texture: texture_2d<f32>;
 @group(1) @binding(2) var base_color_sampler: sampler;
@@ -38,9 +39,10 @@ struct CasterVertex {
 fn vs_main(
     @location(0) position: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @builtin(instance_index) object_index: u32,
+    @builtin(instance_index) instance_index: u32,
 ) -> CasterVertex {
-    let world = objects[object_index].model * vec4<f32>(position, 1.0);
+    let model = objects[instance_ids[instance_index]].model;
+    let world = model * vec4<f32>(position, 1.0);
     return CasterVertex(frame.shadow_view_projection * world, uv);
 }
 

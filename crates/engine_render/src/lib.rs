@@ -19,6 +19,7 @@ mod collider_wire;
 mod culling;
 #[cfg(test)]
 mod culling_tests;
+mod frame_packing;
 #[cfg(test)]
 mod gltf_tests;
 mod ibl;
@@ -35,17 +36,32 @@ mod shadow_math;
 #[cfg(test)]
 mod shadow_tests;
 mod texture;
+mod timestamp;
 mod viewport;
 
 #[doc(hidden)]
 pub use benchmark_support::{CullingFixture, CullingFixtureError, CullingSample};
 pub use culling::initialize_culling_workers;
+#[doc(hidden)]
+pub use frame_packing::{PackingCandidate, PackingFixture, PackingSample};
 pub use pbr::{
     PbrFrame, PbrRenderer, PbrTarget, RenderError, RenderStats, RenderTimings, ViewportCamera,
     ViewportSettings,
 };
 pub use picking::PickingRay;
+pub use timestamp::{
+    GpuTimestampError, GpuTimestampFrame, GpuTimestampPass, GpuTimestampProfiler,
+    GpuTimestampSample,
+};
 pub use viewport::ViewportTarget;
+
+/// Optional capabilities requested when opening a window.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GpuContextOptions {
+    /// Enable render-pass timestamp queries when the adapter supports them.
+    /// This does not require timestamp writes inside passes or encoders.
+    pub timestamp_queries: bool,
+}
 
 /// Owns the device independently of any individual swapchain.
 pub struct GpuContext {
@@ -114,6 +130,28 @@ impl GpuContext {
     where
         W: wgpu::DisplayAndWindowHandle + Clone + 'static,
     {
+        Self::for_window_with_options(
+            descriptor,
+            window,
+            width,
+            height,
+            choose_format,
+            GpuContextOptions::default(),
+        )
+        .await
+    }
+
+    pub async fn for_window_with_options<W>(
+        descriptor: wgpu::InstanceDescriptor,
+        window: W,
+        width: u32,
+        height: u32,
+        choose_format: impl FnOnce(&[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat>,
+        options: GpuContextOptions,
+    ) -> Result<(Self, WindowSurface<W>)>
+    where
+        W: wgpu::DisplayAndWindowHandle + Clone + 'static,
+    {
         let instance = wgpu::Instance::new(descriptor);
         let surface = instance
             .create_surface(window.clone())
@@ -125,9 +163,15 @@ impl GpuContext {
             })
             .await
             .context("no compatible graphics adapter for the window")?;
+        let required_features = if options.timestamp_queries {
+            adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine device"),
+                required_features,
                 ..Default::default()
             })
             .await

@@ -1,5 +1,7 @@
 //! Lazy GPU resources keyed by the CPU server's typed, generational handles.
 
+mod handle_hash;
+
 use std::collections::{HashMap, hash_map::Entry};
 
 use bytemuck::{Pod, Zeroable};
@@ -10,6 +12,10 @@ use engine_assets::{
 use wgpu::util::DeviceExt;
 
 use crate::{RenderError, texture::MipGenerator};
+
+pub(crate) use handle_hash::HandleBuildHasher;
+
+type HandleMap<K, V> = HashMap<K, V, HandleBuildHasher>;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -121,7 +127,6 @@ impl GpuMesh {
 
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
-    pub(crate) alpha_mode: AlphaMode,
     pub(crate) double_sided: bool,
     builtin: bool,
 }
@@ -144,7 +149,7 @@ struct GpuTexture {
 }
 
 struct TextureCache {
-    textures: HashMap<TextureKey, GpuTexture>,
+    textures: HandleMap<TextureKey, GpuTexture>,
     samplers: HashMap<TextureSampler, wgpu::Sampler>,
     fallback_view: wgpu::TextureView,
     fallback_sampler: wgpu::Sampler,
@@ -178,7 +183,7 @@ impl TextureCache {
             view_formats: &[],
         });
         Self {
-            textures: HashMap::new(),
+            textures: HandleMap::default(),
             samplers: HashMap::new(),
             fallback_view: texture.create_view(&Default::default()),
             fallback_sampler: device.create_sampler(&wgpu::SamplerDescriptor::default()),
@@ -395,7 +400,6 @@ impl GpuMaterial {
         });
         Ok(Self {
             bind_group,
-            alpha_mode: material.alpha_mode,
             double_sided: material.double_sided,
             builtin,
         })
@@ -406,8 +410,8 @@ impl GpuMaterial {
 /// before rendering a scene with a replacement server: handle identity is
 /// local to that server.
 pub(crate) struct GpuAssetCache {
-    meshes: HashMap<Handle<MeshData>, GpuMesh>,
-    materials: HashMap<Handle<MaterialData>, GpuMaterial>,
+    meshes: HandleMap<Handle<MeshData>, GpuMesh>,
+    materials: HandleMap<Handle<MaterialData>, GpuMaterial>,
     textures: TextureCache,
     #[cfg(test)]
     mesh_uploads: usize,
@@ -418,8 +422,8 @@ pub(crate) struct GpuAssetCache {
 impl GpuAssetCache {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         Self {
-            meshes: HashMap::new(),
-            materials: HashMap::new(),
+            meshes: HandleMap::default(),
+            materials: HandleMap::default(),
             textures: TextureCache::new(device),
             #[cfg(test)]
             mesh_uploads: 0,
@@ -527,7 +531,31 @@ pub(crate) struct CacheStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_assets::AssetStorage;
     use glam::{Vec3, Vec4};
+
+    #[test]
+    fn texture_key_keeps_handle_generation_and_color_space_distinct() -> anyhow::Result<()> {
+        let texture = || TextureData::new(1, 1, vec![255; 4]);
+        let mut storage = AssetStorage::new();
+        let stale = storage.insert(texture()?)?;
+        assert!(storage.remove(stale).is_some());
+        let live = storage.insert(texture()?)?;
+        assert_ne!(stale, live);
+
+        let key = |handle, color_space| TextureKey {
+            handle,
+            color_space,
+        };
+        let mut resident = HandleMap::default();
+        resident.insert(key(live, ColorSpace::Linear), 1);
+        resident.insert(key(live, ColorSpace::Srgb), 2);
+        assert_eq!(resident.get(&key(live, ColorSpace::Linear)), Some(&1));
+        assert_eq!(resident.get(&key(live, ColorSpace::Srgb)), Some(&2));
+        assert!(!resident.contains_key(&key(stale, ColorSpace::Linear)));
+        assert!(!resident.contains_key(&key(stale, ColorSpace::Srgb)));
+        Ok(())
+    }
 
     #[test]
     fn vertex_buffer_layout_matches_interleaved_positions_and_normals() {
