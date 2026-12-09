@@ -1,10 +1,10 @@
-//! CPU scene model, hierarchy, and component reflection. File-level scene
-//! serialization is intentionally not part of this layer.
+//! CPU scene model, hierarchy, component reflection, and versioned RON scenes.
 
 mod components;
 mod error;
 mod registry;
 mod scene;
+mod scene_file;
 
 pub use components::{
     CameraComponent, Children, GlobalTransform, LightComponent, LightKind, MeshComponent, Parent,
@@ -14,4 +14,5 @@ pub use error::SceneError;
 pub use hecs::Entity;
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
 pub use scene::Scene;
+pub use scene_file::{SceneFile, SerializedEntity};
 pub use uuid::Uuid;

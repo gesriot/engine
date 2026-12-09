@@ -179,7 +179,7 @@ pub(crate) fn deserialize_component(
         scene,
         entity,
         value,
-        &mut DeserializeContext { assets },
+        &mut DeserializeContext::new(assets),
     )?;
     Ok(())
 }
@@ -345,7 +345,6 @@ impl UndoStack {
         self.cursor = self.history.len();
     }
 
-    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         self.history.clear();
         self.cursor = 0;

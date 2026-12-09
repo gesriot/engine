@@ -1,3 +1,5 @@
+use std::{io, path::PathBuf};
+
 use crate::{Entity, Uuid};
 
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +18,18 @@ pub enum SceneError {
     RequiredComponent(&'static str),
     #[error("no asset path for the {0} handle")]
     UnmappedAssetHandle(&'static str),
+    #[error("unsupported scene file version {0}; expected version 1")]
+    UnsupportedSceneVersion(u32),
+    #[error("unknown component {0:?} in scene file")]
+    UnknownComponent(String),
+    #[error("entity {entity} references unknown parent {parent}")]
+    UnknownParent { entity: Uuid, parent: Uuid },
+    #[error("scene file I/O failed for {path:?}: {source}")]
+    SceneIo {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error(transparent)]
     Asset(#[from] engine_assets::AssetError),
     #[error(transparent)]

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Tag(pub String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Transform {
     pub position: Vec3,
     pub rotation: Quat,
@@ -46,6 +47,7 @@ pub struct Parent(pub Entity);
 pub struct Children(pub Vec<Entity>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CameraComponent {
     /// Vertical field of view in radians.
     pub vertical_fov: f32,
@@ -64,7 +66,7 @@ impl Default for CameraComponent {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind")]
+#[serde(tag = "kind", deny_unknown_fields)]
 pub enum LightKind {
     #[default]
     Directional,
@@ -74,6 +76,7 @@ pub enum LightKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LightComponent {
     pub kind: LightKind,
     /// Linear RGB.

@@ -13,9 +13,26 @@ pub struct SerializeContext<'a> {
 
 pub struct DeserializeContext<'a> {
     pub assets: &'a mut AssetServer,
+    builtins_only: bool,
 }
 
-impl DeserializeContext<'_> {
+impl<'a> DeserializeContext<'a> {
+    pub fn new(assets: &'a mut AssetServer) -> Self {
+        Self {
+            assets,
+            builtins_only: false,
+        }
+    }
+
+    /// Resolve a scene against only the assets that survive New/Load, without
+    /// clearing user assets until the entire incoming scene has validated.
+    pub fn builtins_only(assets: &'a mut AssetServer) -> Self {
+        Self {
+            assets,
+            builtins_only: true,
+        }
+    }
+
     fn resolve_asset<T>(
         &self,
         address: String,
@@ -23,7 +40,12 @@ impl DeserializeContext<'_> {
         fallback: Handle<T>,
         field: &'static str,
     ) -> (Handle<T>, Option<String>) {
-        match address.parse().and_then(|path| find(self.assets, &path)) {
+        match address.parse::<AssetPath>().and_then(|path| {
+            if self.builtins_only && !path.is_builtin() {
+                return Err(AssetError::NotLoaded(path));
+            }
+            find(self.assets, &path)
+        }) {
             Ok(handle) => (handle, None),
             Err(error) => {
                 tracing::error!(path = %address, field, %error, "using placeholder for unavailable asset");
@@ -206,6 +228,7 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, SceneError> {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MeshAddresses<'a> {
     mesh: std::borrow::Cow<'a, str>,
     material: std::borrow::Cow<'a, str>,
@@ -357,9 +380,7 @@ mod tests {
                 &mut scene,
                 dst,
                 &value,
-                &mut DeserializeContext {
-                    assets: &mut assets,
-                },
+                &mut DeserializeContext::new(&mut assets),
             )?;
             let roundtrip =
                 entry.serialize_entity(&scene, dst, &SerializeContext { assets: &assets })?;
@@ -418,9 +439,7 @@ mod tests {
                 &mut scene,
                 entity,
                 &authored,
-                &mut DeserializeContext {
-                    assets: &mut assets,
-                },
+                &mut DeserializeContext::new(&mut assets),
             )
         })?;
         let mesh = scene

@@ -46,6 +46,10 @@ impl Default for AssetBrowser {
 }
 
 impl AssetBrowser {
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn selected(&self) -> Option<&AssetPath> {
         self.selected.as_ref()
     }
@@ -113,7 +117,7 @@ impl AssetBrowser {
         }
     }
 
-    fn refresh(&mut self) {
+    pub(crate) fn refresh(&mut self) {
         self.listing = list_directory(&self.root, &self.directory);
         if let Ok(listing) = &self.listing {
             for (path, reason) in &listing.skipped {

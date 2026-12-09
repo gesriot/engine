@@ -7,6 +7,7 @@ mod dock;
 mod hierarchy;
 mod inspector;
 mod state;
+mod toolbar;
 mod undo;
 
 use std::{process::ExitCode, sync::Arc, time::Instant};
@@ -39,6 +40,7 @@ struct EditorWindow {
     egui_renderer: egui_wgpu::Renderer,
     gpu: GpuContext,
     window: Arc<Window>,
+    title: String,
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
     viewport_texture: egui::TextureId,
@@ -112,6 +114,7 @@ impl EditorWindow {
             egui_renderer,
             gpu,
             window,
+            title: "Engine Editor".into(),
             egui_ctx,
             egui_winit,
             viewport_texture,
@@ -205,7 +208,12 @@ impl EditorWindow {
                 first_pass = false;
             }
         });
-        state.scene_mut().propagate_transforms();
+        state.update_scene();
+        let title = state.title();
+        if self.title != title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
         let viewport_visible = !interaction.pixels.contains(&0);
         if viewport_visible && interaction.start_flight {
             self.start_flight();

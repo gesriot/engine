@@ -1,7 +1,12 @@
 use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 
-use crate::{hierarchy::Hierarchy, inspector, state::EditorState};
+use crate::{
+    hierarchy::Hierarchy,
+    inspector,
+    state::{EditorMode, EditorState},
+    toolbar::Toolbar,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -27,6 +32,7 @@ impl Tab {
 pub struct EditorDock {
     state: DockState<Tab>,
     hierarchy: Hierarchy,
+    toolbar: Toolbar,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -47,6 +53,7 @@ impl Default for EditorDock {
         Self {
             state,
             hierarchy: Hierarchy::default(),
+            toolbar: Toolbar::default(),
         }
     }
 }
@@ -60,19 +67,15 @@ impl EditorDock {
         flying: bool,
     ) -> ViewportInput {
         editor.reconcile_selection();
-        if let Some(redo) = history_shortcut(ui.ctx(), flying) {
+        if editor.mode() == EditorMode::Edit
+            && !self.toolbar.modal_open()
+            && let Some(redo) = history_shortcut(ui.ctx(), flying)
+        {
             let _ = editor.undo_or_redo(redo);
         }
-        // egui 0.36 uses Panel::top in place of TopBottomPanel::top.
-        egui::Panel::top(Id::new("toolbar")).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(editor.mode.label());
-                for action in ["Play", "Pause", "Stop"] {
-                    ui.add_enabled(false, egui::Button::new(action));
-                }
-                ui.weak("TODO(Phase 4)");
-            });
-        });
+        let action = egui::Panel::top(Id::new("toolbar"))
+            .show(ui, |ui| self.toolbar.buttons(ui, editor))
+            .inner;
         let mut viewer = Viewer {
             viewport_texture,
             input: ViewportInput::default(),
@@ -92,6 +95,12 @@ impl EditorDock {
             && let Err(error) = viewer.editor.finish_edit()
         {
             tracing::error!(%error, "Could not finish inspector edit");
+        }
+        self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
+        if self.toolbar.modal_open() {
+            viewer.input.start_flight = false;
+            viewer.input.scroll_points = 0.0;
+            viewer.input.hovered = false;
         }
         viewer.input
     }

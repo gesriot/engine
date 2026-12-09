@@ -1,7 +1,12 @@
-use anyhow::{Context, Result};
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::logging::LogBuffer;
-use engine_scene::{ComponentRegistry, Entity, MeshComponent, Scene, Tag, Uuid};
+use engine_scene::{
+    ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
+    SerializeContext, Tag, Uuid,
+};
 
 use crate::{
     asset_browser::AssetBrowser,
@@ -10,15 +15,19 @@ use crate::{
     undo::{self, EditCoalescer, EditorCommand, Placement, SubtreeSnapshot, UndoStack},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditorMode {
     Edit,
+    Play,
+    Paused,
 }
 
 impl EditorMode {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Edit => "Edit",
+            Self::Play => "Play",
+            Self::Paused => "Paused",
         }
     }
 }
@@ -40,8 +49,16 @@ impl Primitive {
     }
 }
 
-pub(crate) struct EditorState {
+struct PlaySession {
     scene: Scene,
+    paused: bool,
+}
+
+pub(crate) struct EditorState {
+    editor_scene: Scene,
+    runtime: Option<PlaySession>,
+    scene_path: Option<AssetPath>,
+    dirty: bool,
     pub(crate) assets: AssetServer,
     pub(crate) components: ComponentRegistry,
     pub(crate) inspector: InspectorRegistry,
@@ -49,9 +66,8 @@ pub(crate) struct EditorState {
     pub(crate) asset_browser: AssetBrowser,
     pub(crate) console: Console,
     pub(crate) logs: LogBuffer,
-    pub(crate) mode: EditorMode,
     pub(crate) selected: Option<Uuid>,
-    pub(crate) undo: UndoStack,
+    undo: UndoStack,
     editing: Option<(Uuid, &'static str)>,
     coalescer: EditCoalescer,
 }
@@ -59,7 +75,10 @@ pub(crate) struct EditorState {
 impl EditorState {
     pub(crate) fn new(logs: LogBuffer) -> Result<Self> {
         Ok(Self {
-            scene: Scene::new(),
+            editor_scene: Scene::new(),
+            runtime: None,
+            scene_path: None,
+            dirty: false,
             assets: AssetServer::new()?,
             components: ComponentRegistry::new(),
             inspector: InspectorRegistry::default(),
@@ -67,7 +86,6 @@ impl EditorState {
             asset_browser: AssetBrowser::default(),
             console: Console::default(),
             logs,
-            mode: EditorMode::Edit,
             selected: None,
             undo: UndoStack::default(),
             editing: None,
@@ -75,12 +93,137 @@ impl EditorState {
         })
     }
 
+    pub(crate) fn mode(&self) -> EditorMode {
+        match &self.runtime {
+            None => EditorMode::Edit,
+            Some(session) if session.paused => EditorMode::Paused,
+            Some(_) => EditorMode::Play,
+        }
+    }
+
     pub(crate) fn scene(&self) -> &Scene {
-        &self.scene
+        self.runtime
+            .as_ref()
+            .map_or(&self.editor_scene, |session| &session.scene)
     }
 
     pub(crate) fn scene_mut(&mut self) -> &mut Scene {
-        &mut self.scene
+        match &mut self.runtime {
+            Some(session) => &mut session.scene,
+            None => &mut self.editor_scene,
+        }
+    }
+
+    pub(crate) fn update_scene(&mut self) {
+        self.scene_mut().propagate_transforms();
+        // TODO(Phase 9): Simulation::tick in Play; Simulation::tick_paused in Paused.
+    }
+
+    pub(crate) fn play(&mut self) -> Result<()> {
+        self.finish_edit()?;
+        if let Some(session) = &mut self.runtime {
+            session.paused = false;
+        } else {
+            let mut scene = self.editor_scene.clone_scene(&self.components)?;
+            scene.propagate_transforms();
+            self.runtime = Some(PlaySession {
+                scene,
+                paused: false,
+            });
+        }
+        self.inspector_session = InspectorSession::default();
+        Ok(())
+    }
+
+    pub(crate) fn pause(&mut self) -> Result<()> {
+        self.finish_edit()?;
+        if let Some(session) = &mut self.runtime {
+            session.paused = true;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop(&mut self) {
+        self.runtime = None;
+        self.reset_inspector();
+        self.reconcile_selection();
+        // Stop does not clear the scene's user assets or edit-mode history.
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(crate) fn scene_path(&self) -> Option<&AssetPath> {
+        self.scene_path.as_ref()
+    }
+
+    pub(crate) fn title(&self) -> String {
+        let prefix = if self.dirty { "*" } else { "" };
+        match &self.scene_path {
+            Some(path) => format!("{prefix}{path} | Engine Editor"),
+            None => format!("{prefix}Untitled | Engine Editor"),
+        }
+    }
+
+    fn require_edit(&self) -> Result<()> {
+        ensure!(
+            self.runtime.is_none(),
+            "scene files are only editable in Edit mode"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn new_scene(&mut self) -> Result<()> {
+        self.require_edit()?;
+        self.install_scene(Scene::new(), None);
+        Ok(())
+    }
+
+    pub(crate) fn save_scene(&mut self, address: AssetPath, target: &Path) -> Result<()> {
+        self.require_edit()?;
+        self.finish_edit()?;
+        SceneFile::from_scene(
+            &self.editor_scene,
+            &SerializeContext {
+                assets: &self.assets,
+            },
+            &self.components,
+        )?
+        .write_atomic(target)?;
+        self.scene_path = Some(address);
+        self.dirty = false;
+        self.asset_browser.refresh();
+        Ok(())
+    }
+
+    pub(crate) fn load_scene(&mut self, address: AssetPath, file: SceneFile) -> Result<()> {
+        self.require_edit()?;
+        // A loaded scene sees the same assets that will survive the reset, but
+        // a failed load must leave the current scene and its assets untouched.
+        let scene = file.into_scene(
+            &mut DeserializeContext::builtins_only(&mut self.assets),
+            &self.components,
+        )?;
+        self.install_scene(scene, Some(address));
+        Ok(())
+    }
+
+    fn install_scene(&mut self, scene: Scene, path: Option<AssetPath>) {
+        self.editor_scene = scene;
+        self.scene_path = path;
+        self.selected = None;
+        self.dirty = false;
+        self.undo.clear();
+        self.assets.clear_non_builtin();
+        self.reset_inspector();
+        // TODO(Phase 5a): GpuAssetCache::clear_non_builtin.
+    }
+
+    fn reset_inspector(&mut self) {
+        self.editing = None;
+        self.coalescer.cancel();
+        self.inspector_session = InspectorSession::default();
     }
 
     pub(crate) fn resolve(&self, uuid: Uuid) -> Result<Entity> {
@@ -110,19 +253,27 @@ impl EditorState {
     }
 
     pub(crate) fn push(&mut self, command: EditorCommand) {
-        self.undo.push(command);
+        if self.runtime.is_none() {
+            self.undo.push(command);
+            self.dirty = true;
+        }
     }
 
     pub(crate) fn undo_or_redo(&mut self, redo: bool) -> Result<()> {
+        if self.runtime.is_some() {
+            return Ok(());
+        }
         self.finish_edit()
             .inspect_err(|error| tracing::error!(%error, "Could not finish inspector edit"))?;
-        if redo && self.undo.can_redo() {
+        let changed = if redo {
             self.undo
-                .redo(&mut self.scene, &mut self.assets, &self.components)?;
-        } else if !redo && self.undo.can_undo() {
+                .redo(&mut self.editor_scene, &mut self.assets, &self.components)?
+        } else {
             self.undo
-                .undo(&mut self.scene, &mut self.assets, &self.components)?;
-        }
+                .undo(&mut self.editor_scene, &mut self.assets, &self.components)?
+        };
+        // An undo after Save can itself create unsaved edits.
+        self.dirty |= changed;
         self.reconcile_selection();
         Ok(())
     }
@@ -132,14 +283,11 @@ impl EditorState {
     }
 
     pub(crate) fn deserialize(&mut self, uuid: Uuid, name: &str, value: &ron::Value) -> Result<()> {
-        undo::deserialize_component(
-            &mut self.scene,
-            &mut self.assets,
-            &self.components,
-            uuid,
-            name,
-            value,
-        )
+        let scene = match &mut self.runtime {
+            Some(session) => &mut session.scene,
+            None => &mut self.editor_scene,
+        };
+        undo::deserialize_component(scene, &mut self.assets, &self.components, uuid, name, value)
     }
 
     pub(crate) fn begin_edit(&mut self, uuid: Uuid, component: &'static str) -> Result<()> {
@@ -251,7 +399,11 @@ impl EditorState {
             .components
             .get(component)
             .context("unknown component")?;
-        entry.insert_default(&mut self.scene, entity, &self.assets)?;
+        let scene = match &mut self.runtime {
+            Some(session) => &mut session.scene,
+            None => &mut self.editor_scene,
+        };
+        entry.insert_default(scene, entity, &self.assets)?;
         let value = self
             .serialize(uuid, component)?
             .context("the inserted component must be serializable")?;
@@ -273,7 +425,11 @@ impl EditorState {
             .components
             .get(component)
             .context("unknown component")?;
-        entry.remove(&mut self.scene, entity)?;
+        let scene = match &mut self.runtime {
+            Some(session) => &mut session.scene,
+            None => &mut self.editor_scene,
+        };
+        entry.remove(scene, entity)?;
         self.push(EditorCommand::RemoveComponent {
             entity: uuid,
             component,
@@ -286,6 +442,179 @@ impl EditorState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use engine_assets::MaterialData;
+    use engine_scene::{GlobalTransform, SerializedEntity, Transform};
+    use glam::Vec3;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn play_pause_and_stop_isolate_edits_without_resetting_assets_or_history() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let path: AssetPath = "test/custom.glb#material".parse()?;
+        let material = state
+            .assets
+            .add_material(path.clone(), MaterialData::default())?;
+        state.create_entity(None, Some(Primitive::Cube))?;
+        let root = state.selected.context("fixture root")?;
+        state.create_entity(Some(root), None)?;
+        let child = state.selected.context("fixture child")?;
+        assert!(state.undo.can_undo());
+        state.select(root)?;
+
+        state.play()?;
+        assert_eq!(state.mode(), EditorMode::Play);
+        assert_eq!(state.selected, Some(root));
+        state.delete_entity(child)?;
+        state.undo_or_redo(false)?;
+        assert!(state.scene().entity_by_uuid(child).is_none());
+
+        state.pause()?;
+        assert_eq!(state.mode(), EditorMode::Paused);
+        let entity = state.resolve(root)?;
+        state.begin_edit(root, "Transform")?;
+        state.scene_mut().set_transform(
+            entity,
+            Transform {
+                position: Vec3::X,
+                ..Transform::default()
+            },
+        )?;
+        state.finish_edit()?;
+        state.update_scene();
+        let paused_pose = state
+            .scene()
+            .component::<GlobalTransform>(entity)
+            .context("clone has world pose")?
+            .0;
+        assert_eq!(paused_pose.transform_point3(Vec3::ZERO), Vec3::X);
+        assert!(state.new_scene().is_err());
+
+        state.play()?;
+        assert_eq!(state.mode(), EditorMode::Play);
+        assert!(state.scene().entity_by_uuid(child).is_none());
+        state.stop();
+        assert_eq!(state.mode(), EditorMode::Edit);
+        assert_eq!(state.selected, Some(root));
+        let original = state.resolve(root)?;
+        assert_eq!(
+            *state
+                .scene()
+                .component::<Transform>(original)
+                .context("original has Transform")?,
+            Transform::default()
+        );
+        assert!(state.scene().entity_by_uuid(child).is_some());
+        assert_eq!(state.assets.material_handle(&path)?, material);
+        assert!(state.assets.material(material).is_some());
+        // The last editor command is still creating the child, not any Play edit.
+        state.undo_or_redo(false)?;
+        assert!(state.scene().entity_by_uuid(child).is_none());
+        assert!(state.scene().entity_by_uuid(root).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn successful_load_clears_user_assets_and_history_but_failed_load_changes_neither() -> Result<()>
+    {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        state.create_entity(None, None)?;
+        let original = state.selected.context("original scene is populated")?;
+        let address: AssetPath = "scenes/other.ron".parse()?;
+        let user_path: AssetPath = "models/model.glb#CustomMaterial".parse()?;
+        let custom = state
+            .assets
+            .add_material(user_path.clone(), MaterialData::default())?;
+
+        let bad_component = SceneFile {
+            version: 1,
+            entities: vec![SerializedEntity {
+                uuid: Uuid::new_v4(),
+                parent: None,
+                components: BTreeMap::from([("Undefined".into(), ron::Value::Unit)]),
+            }],
+        };
+        assert!(state.load_scene(address.clone(), bad_component).is_err());
+        assert!(
+            state
+                .load_scene(
+                    address.clone(),
+                    SceneFile {
+                        version: 99,
+                        entities: vec![]
+                    }
+                )
+                .is_err()
+        );
+        assert!(state.scene().entity_by_uuid(original).is_some());
+        assert_eq!(state.selected, Some(original));
+        assert!(state.is_dirty() && state.title().starts_with('*') && state.undo.can_undo());
+        assert_eq!(state.assets.material_handle(&user_path)?, custom);
+        assert!(state.scene_path().is_none());
+
+        let uuid = Uuid::new_v4();
+        let mesh_addresses = [
+            ("mesh", "builtin://sphere".to_owned()),
+            ("material", user_path.to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let file = SceneFile {
+            version: 1,
+            entities: vec![SerializedEntity {
+                uuid,
+                parent: None,
+                components: BTreeMap::from([("MeshComponent".into(), mesh_addresses)]),
+            }],
+        };
+        let placeholder = state.assets.missing_material();
+        state.load_scene(address.clone(), file)?;
+        assert_eq!(state.scene_path(), Some(&address));
+        assert_eq!(state.selected, None);
+        assert!(!state.is_dirty() && !state.title().starts_with('*'));
+        assert!(!state.undo.can_undo() && !state.undo.can_redo());
+        assert!(state.assets.material(custom).is_none());
+        assert!(state.assets.material_handle(&user_path).is_err());
+        let loaded_mesh = state
+            .scene()
+            .component::<MeshComponent>(state.resolve(uuid)?)
+            .context("loaded mesh component exists")?;
+        assert_eq!(loaded_mesh.material, placeholder);
+        assert_eq!(
+            loaded_mesh.source_material_path.as_deref(),
+            Some("models/model.glb#CustomMaterial")
+        );
+        assert!(state.assets.mesh(loaded_mesh.mesh).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn new_discards_history_and_user_assets_and_restores_untitled() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        state.load_scene(
+            "scenes/old.ron".parse()?,
+            SceneFile {
+                version: 1,
+                entities: Vec::new(),
+            },
+        )?;
+        state.create_entity(None, Some(Primitive::Plane))?;
+        state.undo_or_redo(false)?;
+        assert!(state.undo.can_redo() && state.is_dirty());
+        let custom = state
+            .assets
+            .add_material("materials/a.glb".parse()?, MaterialData::default())?;
+        let placeholder = state.assets.missing_material();
+        state.new_scene()?;
+        assert!(state.scene().roots().is_empty());
+        assert_eq!(state.scene_path(), None);
+        assert_eq!(state.selected, None);
+        assert_eq!(state.title(), "Untitled | Engine Editor");
+        assert!(!state.undo.can_undo() && !state.undo.can_redo());
+        assert!(state.assets.material(custom).is_none());
+        assert_eq!(state.assets.missing_material(), placeholder);
+        Ok(())
+    }
 
     #[test]
     fn selection_is_cleared_on_delete_and_restored_uuid_resolves_after_undo() -> Result<()> {
