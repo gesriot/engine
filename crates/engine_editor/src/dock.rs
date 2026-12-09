@@ -87,7 +87,10 @@ impl EditorDock {
             let _ = editor.undo_or_redo(redo);
         }
         let action = egui::Panel::top(Id::new("toolbar"))
-            .show(ui, |ui| self.toolbar.buttons(ui, editor))
+            .show(ui, |ui| {
+                self.toolbar
+                    .buttons(ui, editor, &mut self.viewport_settings.collider_wireframe)
+            })
             .inner;
         let mut viewer = Viewer {
             viewport_texture,

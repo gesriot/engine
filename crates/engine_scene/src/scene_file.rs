@@ -105,6 +105,7 @@ impl SceneFile {
                 scene.set_parent(entity, Some(parent))?;
             }
         }
+        scene.reset_physics_history();
         scene.propagate_transforms();
         Ok(scene)
     }

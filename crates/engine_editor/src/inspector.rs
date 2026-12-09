@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
 use engine_scene::{
-    CameraComponent, EnvironmentComponent, LightComponent, LightKind, MeshComponent, Tag,
-    Transform, Uuid,
+    CameraComponent, ColliderComponent, ColliderShape, EnvironmentComponent, LightComponent,
+    LightKind, MeshComponent, RigidBodyComponent, RigidBodyKind, Tag, Transform, Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -15,7 +15,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 6],
+    entries: [InspectorEntry; 8],
 }
 
 impl Default for InspectorRegistry {
@@ -46,6 +46,14 @@ impl Default for InspectorRegistry {
                     name: "EnvironmentComponent",
                     draw: draw_environment,
                 },
+                InspectorEntry {
+                    name: "RigidBodyComponent",
+                    draw: draw_rigid_body,
+                },
+                InspectorEntry {
+                    name: "ColliderComponent",
+                    draw: draw_collider,
+                },
             ],
         }
     }
@@ -56,6 +64,7 @@ pub(crate) struct InspectorSession {
     euler: EulerCache,
     mesh: Option<MeshFields>,
     environment: Option<EnvironmentFields>,
+    collider_path: Option<(Uuid, String, String)>,
 }
 
 #[derive(Default)]
@@ -133,6 +142,9 @@ impl Edit {
 enum Update {
     Tag(Tag),
     Transform(Transform),
+    Body(RigidBodyComponent),
+    Collider(ColliderComponent),
+    ColliderPath(ColliderComponent, String),
     Camera(CameraComponent),
     Light(LightComponent),
     Mesh(ron::Value),
@@ -216,12 +228,28 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Tag(value) => state.scene_mut().set_tag(entity, value)?,
                     Update::Transform(value) => {
                         state.scene_mut().set_transform(entity, value)?;
-                        // TODO(Phase 8): signal PhysicsTeleport for dynamic bodies.
+                        if state.mode() != crate::state::EditorMode::Edit {
+                            state.scene_mut().mark_physics_teleport(entity)?;
+                        }
                     }
                     Update::Camera(value) => state.scene_mut().set_camera(entity, value)?,
                     Update::Light(value) => state.scene_mut().set_light(entity, value)?,
                     Update::Mesh(value) | Update::Environment(value) => {
                         state.deserialize(uuid, entry.name, &value)?
+                    }
+                    Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
+                    Update::Collider(collider) => state.scene_mut().set_collider(entity, collider)?,
+                    Update::ColliderPath(mut collider, source) => {
+                        let (mesh, source_mesh_path) = match source.parse::<engine_assets::AssetPath>()
+                            .and_then(|path| state.assets.load_mesh(&path)) {
+                            Ok(mesh) => (mesh, None),
+                            Err(error) => {
+                                tracing::error!(path = %source, %error, "Collider mesh unavailable; collider is disabled");
+                                (state.assets.missing_mesh(), Some(source))
+                            }
+                        };
+                        collider.shape = ColliderShape::TriMesh { mesh, source_mesh_path };
+                        state.scene_mut().set_collider(entity, collider)?;
                     }
                     Update::EnvironmentIntensity(intensity) => {
                         let mut environment = (*state
@@ -573,6 +601,195 @@ fn draw_environment(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<
         edit.update = Some(Update::EnvironmentIntensity(intensity));
     }
     Ok(edit)
+}
+
+fn draw_rigid_body(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut body = *state
+        .scene()
+        .component::<RigidBodyComponent>(state.resolve(uuid)?)
+        .context("registered RigidBodyComponent is present")?;
+    let mut edit = Edit::default();
+    let mut changed = false;
+    let label = |kind| match kind {
+        RigidBodyKind::Dynamic => "Dynamic",
+        RigidBodyKind::Fixed => "Fixed",
+        RigidBodyKind::KinematicPositionBased => "Kinematic",
+    };
+    egui::ComboBox::from_id_salt("body-kind")
+        .selected_text(label(body.kind))
+        .show_ui(ui, |ui| {
+            for kind in [
+                RigidBodyKind::Dynamic,
+                RigidBodyKind::Fixed,
+                RigidBodyKind::KinematicPositionBased,
+            ] {
+                changed |= ui
+                    .selectable_value(&mut body.kind, kind, label(kind))
+                    .changed();
+            }
+        });
+    changed |= edit.drag(
+        &ui.add(
+            egui::DragValue::new(&mut body.mass)
+                .range(0.001..=100_000.0)
+                .speed(0.05)
+                .prefix("Mass (kg) "),
+        ),
+    );
+    changed |= edit.drag(
+        &ui.add(
+            egui::DragValue::new(&mut body.linear_damping)
+                .range(0.0..=1000.0)
+                .speed(0.02)
+                .prefix("Linear damping "),
+        ),
+    );
+    changed |= edit.drag(
+        &ui.add(
+            egui::DragValue::new(&mut body.angular_damping)
+                .range(0.0..=1000.0)
+                .speed(0.02)
+                .prefix("Angular damping "),
+        ),
+    );
+    changed |= ui
+        .checkbox(&mut body.lock_rotations, "Lock rotations")
+        .changed();
+    if changed {
+        body.mass = body.mass.clamp(0.001, 100_000.0);
+        edit.update = Some(Update::Body(body));
+    }
+    Ok(edit)
+}
+
+fn draw_collider(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut collider = (*state
+        .scene()
+        .component::<ColliderComponent>(state.resolve(uuid)?)
+        .context("registered ColliderComponent is present")?)
+    .clone();
+    let mut edit = Edit::default();
+    let mut changed = false;
+    let mut choice = None;
+    let label = match collider.shape {
+        ColliderShape::Cuboid { .. } => "Cuboid",
+        ColliderShape::Ball { .. } => "Ball",
+        ColliderShape::Capsule { .. } => "Capsule",
+        ColliderShape::TriMesh { .. } => "TriMesh",
+    };
+    egui::ComboBox::from_id_salt("collider-shape")
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            for (index, name) in ["Cuboid", "Ball", "Capsule", "TriMesh"]
+                .into_iter()
+                .enumerate()
+            {
+                if ui.selectable_label(name == label, name).clicked() && name != label {
+                    choice = Some(index);
+                }
+            }
+        });
+    if let Some(choice) = choice {
+        collider.shape = match choice {
+            0 => ColliderShape::Cuboid {
+                half_extents: Vec3::splat(0.5),
+            },
+            1 => ColliderShape::Ball { radius: 0.5 },
+            2 => ColliderShape::Capsule {
+                half_height: 0.5,
+                radius: 0.3,
+            },
+            _ => ColliderShape::TriMesh {
+                mesh: state.assets.mesh_handle(&"builtin://plane".parse()?)?,
+                source_mesh_path: None,
+            },
+        };
+        changed = true;
+    }
+    let mut new_path = None;
+    match &mut collider.shape {
+        ColliderShape::Cuboid { half_extents } => {
+            let sizes_changed = drag_vec3(ui, "Half extents (m)", half_extents, 0.02, &mut edit);
+            if sizes_changed {
+                *half_extents = half_extents.max(Vec3::splat(0.001));
+                changed = true;
+            }
+        }
+        ColliderShape::Ball { radius } => {
+            changed |= drag_positive(ui, "Radius (m)", radius, &mut edit)
+        }
+        ColliderShape::Capsule {
+            half_height,
+            radius,
+        } => {
+            changed |= drag_positive(ui, "Radius (m)", radius, &mut edit);
+            changed |= drag_positive(ui, "Half height (m)", half_height, &mut edit);
+        }
+        ColliderShape::TriMesh {
+            mesh,
+            source_mesh_path,
+        } => {
+            let saved = source_mesh_path
+                .clone()
+                .or_else(|| state.assets.mesh_path(*mesh).map(ToString::to_string))
+                .unwrap_or_default();
+            let field = state
+                .inspector_session
+                .collider_path
+                .get_or_insert_with(|| (uuid, saved.clone(), saved.clone()));
+            if field.0 != uuid || field.1 != saved {
+                *field = (uuid, saved.clone(), saved.clone());
+            }
+            let browse = state.asset_browser.selected().map(ToString::to_string);
+            if asset_path_field(
+                ui,
+                "Collider mesh",
+                &mut field.2,
+                browse.as_deref(),
+                &["builtin://plane", "builtin://sphere", "builtin://cube"],
+                &mut edit,
+            ) && field.2 != saved
+            {
+                new_path = Some(field.2.clone());
+            }
+            if source_mesh_path.is_some() {
+                ui.weak("Missing mesh: collider inactive.");
+            }
+        }
+    }
+    changed |= edit.drag(
+        &ui.add(
+            egui::DragValue::new(&mut collider.friction)
+                .range(0.0..=32.0)
+                .speed(0.02)
+                .prefix("Friction "),
+        ),
+    );
+    changed |= edit.drag(
+        &ui.add(
+            egui::DragValue::new(&mut collider.restitution)
+                .range(0.0..=1.0)
+                .speed(0.02)
+                .prefix("Restitution "),
+        ),
+    );
+    changed |= ui.checkbox(&mut collider.is_sensor, "Sensor").changed();
+    edit.update = if let Some(path) = new_path {
+        Some(Update::ColliderPath(collider, path))
+    } else if changed {
+        Some(Update::Collider(collider))
+    } else {
+        None
+    };
+    Ok(edit)
+}
+
+fn drag_positive(ui: &mut Ui, label: &str, value: &mut f32, edit: &mut Edit) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        edit.drag(&ui.add(DragValue::new(value).range(0.001..=10_000.0).speed(0.02)))
+    })
+    .inner
 }
 
 fn asset_path_field(

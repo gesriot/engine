@@ -4,3 +4,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[dependencies]
+engine_assets.workspace = true
+engine_core.workspace = true
+engine_scene.workspace = true
+engine_physics.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+glam.workspace = true

@@ -1,0 +1,641 @@
+use std::{collections::HashMap, sync::Mutex};
+
+use engine_assets::AssetServer;
+use engine_scene::{
+    BakedColliderShape, ColliderComponent, Entity, PhysicsTeleport, PreviousTransform,
+    RigidBodyComponent, RigidBodyKind, Scene, Transform,
+};
+use glam::Vec3;
+use rapier3d::{
+    geometry::ContactPair, na::Isometry3, parry::shape::TriMeshBuilderError, prelude::*,
+};
+
+use crate::conversion::{from_pose, from_vector, point, pose, vector};
+
+pub const FIXED_DT: f32 = 1.0 / 60.0;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PhysicsError {
+    #[error("could not build TriMesh collider for {entity:?}")]
+    TriMesh {
+        entity: Entity,
+        #[source]
+        source: TriMeshBuilderError,
+    },
+    #[error("scaled TriMesh collider for {entity:?} contains a non-finite vertex")]
+    NonFiniteTriMesh { entity: Entity },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayHit {
+    pub entity: Entity,
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub distance: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollisionEvent {
+    CollisionStart { a: Entity, b: Entity },
+    CollisionEnd { a: Entity, b: Entity },
+}
+
+#[derive(Clone, Copy)]
+struct BodyState {
+    handle: RigidBodyHandle,
+    config: RigidBodyComponent,
+    additional_mass: f32,
+    seen: u64,
+}
+
+#[derive(Clone, Copy)]
+struct ColliderState {
+    handle: ColliderHandle,
+    parent: Option<RigidBodyHandle>,
+    shape: BakedColliderShape,
+    attached_mass: Option<f32>,
+    seen: u64,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy)]
+enum Warning {
+    NonrootBody,
+    ColliderBelowBody,
+    DynamicTriMesh,
+    RoundScale,
+    InvalidPose,
+    MissingMesh,
+}
+
+/// A Rapier world independent of Scene ownership and render frame timing.
+pub struct PhysicsWorld {
+    pipeline: PhysicsPipeline,
+    integration: IntegrationParameters,
+    islands: IslandManager,
+    broad_phase: BroadPhaseBvh,
+    narrow_phase: NarrowPhase,
+    bodies: RigidBodySet,
+    colliders: ColliderSet,
+    impulse_joints: ImpulseJointSet,
+    multibody_joints: MultibodyJointSet,
+    ccd_solver: CCDSolver,
+    body_states: HashMap<Entity, BodyState>,
+    body_entities: HashMap<RigidBodyHandle, Entity>,
+    collider_states: HashMap<Entity, ColliderState>,
+    collider_entities: HashMap<ColliderHandle, Entity>,
+    retired_colliders: Vec<ColliderHandle>,
+    warnings: HashMap<Entity, u8>,
+    epoch: u64,
+    events: Vec<CollisionEvent>,
+}
+
+impl Default for PhysicsWorld {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PhysicsWorld {
+    pub fn new() -> Self {
+        Self {
+            pipeline: PhysicsPipeline::new(),
+            integration: IntegrationParameters {
+                dt: FIXED_DT,
+                ..IntegrationParameters::default()
+            },
+            islands: IslandManager::new(),
+            broad_phase: BroadPhaseBvh::new(),
+            narrow_phase: NarrowPhase::new(),
+            bodies: RigidBodySet::new(),
+            colliders: ColliderSet::new(),
+            impulse_joints: ImpulseJointSet::new(),
+            multibody_joints: MultibodyJointSet::new(),
+            ccd_solver: CCDSolver::new(),
+            body_states: HashMap::new(),
+            body_entities: HashMap::new(),
+            collider_states: HashMap::new(),
+            collider_entities: HashMap::new(),
+            retired_colliders: Vec::new(),
+            warnings: HashMap::new(),
+            epoch: 0,
+            events: Vec::new(),
+        }
+    }
+
+    /// Reconcile authored transforms, body parameters and colliders. The
+    /// epoch marks existing entries in-place, without temporary sets per tick.
+    pub fn sync_in(&mut self, scene: &mut Scene, assets: &AssetServer) -> Result<(), PhysicsError> {
+        self.epoch = self.epoch.wrapping_add(1);
+
+        scene.visit_physics_bodies_mut(
+            |entity, config, transform, previous, teleport, _dirty, has_parent| {
+                if has_parent {
+                    self.warn_once(
+                        entity,
+                        Warning::NonrootBody,
+                        "RigidBody on a nonroot entity is ignored",
+                    );
+                } else {
+                    self.sync_body(entity, *config, *transform, previous, teleport);
+                }
+            },
+        );
+
+        let mut failure = None;
+        scene.visit_physics_colliders(|entity, transform, config, has_parent| {
+            if let Err(error) =
+                self.sync_collider(scene, assets, entity, transform, config, has_parent)
+                && failure.is_none()
+            {
+                failure = Some(error);
+            }
+        });
+
+        let epoch = self.epoch;
+        self.collider_states.retain(|_, state| {
+            if state.seen == epoch {
+                return true;
+            }
+            self.colliders
+                .remove(state.handle, &mut self.islands, &mut self.bodies, true);
+            self.retired_colliders.push(state.handle);
+            false
+        });
+        self.body_states.retain(|entity, state| {
+            if state.seen != epoch {
+                self.bodies.remove(
+                    state.handle,
+                    &mut self.islands,
+                    &mut self.colliders,
+                    &mut self.impulse_joints,
+                    &mut self.multibody_joints,
+                    true,
+                );
+                self.body_entities.remove(&state.handle);
+                return false;
+            }
+            // Colliders carry their body's exact authored mass (and shape-
+            // derived inertia). A colliderless dynamic body still has mass.
+            let attached = self.collider_states.get(entity).is_some_and(|collider| {
+                collider.seen == epoch && collider.parent == Some(state.handle)
+            });
+            let additional_mass = if state.config.kind == RigidBodyKind::Dynamic && !attached {
+                state.config.mass
+            } else {
+                0.0
+            };
+            if state.additional_mass != additional_mass {
+                if let Some(body) = self.bodies.get_mut(state.handle) {
+                    body.set_additional_mass(additional_mass, true);
+                }
+                state.additional_mass = additional_mass;
+            }
+            true
+        });
+
+        self.warnings
+            .retain(|entity, _| scene.uuid(*entity).is_some());
+        failure.map_or(Ok(()), Err)
+    }
+
+    fn sync_body(
+        &mut self,
+        entity: Entity,
+        config: RigidBodyComponent,
+        transform: Transform,
+        previous: &mut PreviousTransform,
+        teleport: &mut PhysicsTeleport,
+    ) {
+        let Some(target) = pose(transform) else {
+            self.warn_once(
+                entity,
+                Warning::InvalidPose,
+                "Non-finite rigid-body pose is ignored",
+            );
+            return;
+        };
+        let state = self.body_states.entry(entity).or_insert_with(|| {
+            let start = if config.kind == RigidBodyKind::KinematicPositionBased && !teleport.0 {
+                // The first fixed hook can already provide a new kinematic
+                // target before this body exists in Rapier.
+                pose(previous.0).unwrap_or(target)
+            } else {
+                previous.0 = transform;
+                target
+            };
+            let mut builder = RigidBodyBuilder::new(body_type(config.kind))
+                .pose(start)
+                .linear_damping(config.linear_damping)
+                .angular_damping(config.angular_damping);
+            if config.lock_rotations {
+                builder = builder.lock_rotations();
+            }
+            let handle = self.bodies.insert(builder.build());
+            self.body_entities.insert(handle, entity);
+            BodyState {
+                handle,
+                config,
+                additional_mass: 0.0,
+                seen: self.epoch,
+            }
+        });
+
+        let Some(body) = self.bodies.get(state.handle) else {
+            return;
+        };
+        let kind_changed = config.kind != state.config.kind;
+        let fixed_moved = config.kind == RigidBodyKind::Fixed && body.position() != &target;
+        let touch_backend = fixed_moved
+            || config.kind == RigidBodyKind::KinematicPositionBased
+            || teleport.0
+            || kind_changed
+            || config.linear_damping != state.config.linear_damping
+            || config.angular_damping != state.config.angular_damping
+            || config.lock_rotations != state.config.lock_rotations;
+        if !touch_backend {
+            state.config = config;
+            state.seen = self.epoch;
+            return;
+        }
+        let Some(body) = self.bodies.get_mut(state.handle) else {
+            return;
+        };
+        if kind_changed {
+            body.set_body_type(body_type(config.kind), true);
+        }
+        if config.linear_damping != state.config.linear_damping {
+            body.set_linear_damping(config.linear_damping);
+        }
+        if config.angular_damping != state.config.angular_damping {
+            body.set_angular_damping(config.angular_damping);
+        }
+        if config.lock_rotations != state.config.lock_rotations {
+            body.lock_rotations(config.lock_rotations, true);
+        }
+        if teleport.0 || kind_changed {
+            body.set_position(target, true);
+            previous.0 = transform;
+            teleport.0 = false;
+        } else {
+            match config.kind {
+                RigidBodyKind::Fixed => body.set_position(target, true),
+                RigidBodyKind::KinematicPositionBased => body.set_next_kinematic_position(target),
+                RigidBodyKind::Dynamic => {}
+            }
+        }
+        state.config = config;
+        state.seen = self.epoch;
+    }
+
+    fn sync_collider(
+        &mut self,
+        scene: &Scene,
+        assets: &AssetServer,
+        entity: Entity,
+        local: Transform,
+        config: &ColliderComponent,
+        has_parent: bool,
+    ) -> Result<(), PhysicsError> {
+        if has_parent && scene.has_physics_body_ancestor(entity) {
+            self.warn_once(
+                entity,
+                Warning::ColliderBelowBody,
+                "Collider on a descendant of a rigid body is ignored",
+            );
+            return Ok(());
+        }
+
+        let body = self
+            .body_states
+            .get(&entity)
+            .copied()
+            .filter(|state| state.seen == self.epoch);
+        if body.is_none() && scene.component::<RigidBodyComponent>(entity).is_some() {
+            // A body rejected during sync does not silently create a fixed collider.
+            return Ok(());
+        }
+
+        let world = if has_parent {
+            scene.physics_collider_pose(entity)
+        } else {
+            Some(local)
+        };
+        let Some(world) = world else {
+            return Ok(());
+        };
+        let Some((shape, round_scale)) = config.shape.bake(world.scale) else {
+            return Ok(());
+        };
+        if let BakedColliderShape::TriMesh { mesh, .. } = shape {
+            if body.is_some_and(|body| body.config.kind == RigidBodyKind::Dynamic) {
+                self.warn_once(
+                    entity,
+                    Warning::DynamicTriMesh,
+                    "TriMesh collider on a Dynamic body is ignored",
+                );
+                return Ok(());
+            }
+            if assets.mesh(mesh).is_none() {
+                self.warn_once(
+                    entity,
+                    Warning::MissingMesh,
+                    "TriMesh asset is unavailable; collider is ignored",
+                );
+                return Ok(());
+            }
+        }
+        if round_scale {
+            self.warn_once(
+                entity,
+                Warning::RoundScale,
+                "Nonuniform round collider scale uses its largest axis",
+            );
+        }
+
+        let parent = body.map(|state| state.handle);
+        let attached_mass = body.map(|state| state.config.mass);
+        let collider_pose = if parent.is_some() {
+            Isometry3::identity()
+        } else if let Some(world) = pose(world) {
+            world
+        } else {
+            self.warn_once(
+                entity,
+                Warning::InvalidPose,
+                "Non-finite collider pose is ignored",
+            );
+            return Ok(());
+        };
+
+        let existing = self.collider_states.get_mut(&entity);
+        if let Some(state) = existing
+            && state.parent == parent
+            && state.shape == shape
+            && let Some(collider) = self.colliders.get(state.handle)
+        {
+            let position_changed = parent.is_none() && *collider.position() != collider_pose;
+            let friction_changed = collider.friction() != config.friction;
+            let restitution_changed = collider.restitution() != config.restitution;
+            let sensor_changed = collider.is_sensor() != config.is_sensor;
+            let mass_changed = state.attached_mass != attached_mass;
+            if (position_changed
+                || friction_changed
+                || restitution_changed
+                || sensor_changed
+                || mass_changed)
+                && let Some(collider) = self.colliders.get_mut(state.handle)
+            {
+                if position_changed {
+                    collider.set_position(collider_pose);
+                }
+                if friction_changed {
+                    collider.set_friction(config.friction);
+                }
+                if restitution_changed {
+                    collider.set_restitution(config.restitution);
+                }
+                if sensor_changed {
+                    collider.set_sensor(config.is_sensor);
+                }
+                if mass_changed && let Some(mass) = attached_mass {
+                    collider.set_mass(mass);
+                }
+            }
+            state.attached_mass = attached_mass;
+            state.seen = self.epoch;
+            return Ok(());
+        }
+
+        let Some(shared_shape) = make_shape(assets, entity, shape)? else {
+            return Ok(());
+        };
+        if let Some(replaced) = self.collider_states.remove(&entity) {
+            self.colliders
+                .remove(replaced.handle, &mut self.islands, &mut self.bodies, true);
+            self.retired_colliders.push(replaced.handle);
+        }
+
+        let mut builder = ColliderBuilder::new(shared_shape)
+            .position(collider_pose)
+            .friction(config.friction)
+            .restitution(config.restitution)
+            .sensor(config.is_sensor)
+            .active_collision_types(ActiveCollisionTypes::all())
+            .active_events(ActiveEvents::COLLISION_EVENTS);
+        if let Some(mass) = attached_mass {
+            builder = builder.mass(mass);
+        }
+        let handle = match parent {
+            Some(parent) => {
+                self.colliders
+                    .insert_with_parent(builder.build(), parent, &mut self.bodies)
+            }
+            None => self.colliders.insert(builder.build()),
+        };
+        self.collider_entities.insert(handle, entity);
+        self.collider_states.insert(
+            entity,
+            ColliderState {
+                handle,
+                parent,
+                shape,
+                attached_mass,
+                seen: self.epoch,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn step(&mut self) {
+        self.events.clear();
+        let collector = EventCollector {
+            entities: &self.collider_entities,
+            events: Mutex::new(&mut self.events),
+        };
+        self.pipeline.step(
+            &vector(Vec3::new(0.0, -9.81, 0.0)),
+            &self.integration,
+            &mut self.islands,
+            &mut self.broad_phase,
+            &mut self.narrow_phase,
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.impulse_joints,
+            &mut self.multibody_joints,
+            &mut self.ccd_solver,
+            &(),
+            &collector,
+        );
+
+        // Retain identities of removed colliders until Rapier has reported
+        // CollisionEnd for any of their existing intersections.
+        for handle in self.retired_colliders.drain(..) {
+            self.collider_entities.remove(&handle);
+        }
+    }
+
+    pub fn sync_out(&mut self, scene: &mut Scene) {
+        scene.visit_physics_bodies_mut(|entity, config, transform, _, _, dirty, has_parent| {
+            if has_parent || config.kind != RigidBodyKind::Dynamic {
+                return;
+            }
+            if let Some(state) = self.body_states.get(&entity)
+                && let Some(body) = self.bodies.get(state.handle)
+            {
+                let (position, rotation) = from_pose(body.position());
+                if transform.position != position || transform.rotation != rotation {
+                    transform.position = position;
+                    transform.rotation = rotation;
+                    dirty.0 = true;
+                }
+            }
+        });
+    }
+
+    /// Test the current backend shapes, including mutations not yet flushed by
+    /// a step into Rapier's broad phase. The reported distance is in meters.
+    pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+        if !origin.is_finite() || !max_dist.is_finite() || max_dist < 0.0 {
+            return None;
+        }
+        let direction = dir.try_normalize()?;
+        let ray = Ray::new(point(origin), vector(direction));
+        let mut closest = max_dist;
+        let mut result = None;
+        for (handle, collider) in self.colliders.iter() {
+            let Some(&entity) = self.collider_entities.get(&handle) else {
+                continue;
+            };
+            let position = if let (Some(parent), Some(local)) =
+                (collider.parent(), collider.position_wrt_parent())
+            {
+                let Some(parent) = self.bodies.get(parent) else {
+                    continue;
+                };
+                parent.position() * local
+            } else {
+                *collider.position()
+            };
+            if let Some(hit) = collider
+                .shape()
+                .cast_ray_and_get_normal(&position, &ray, closest, true)
+            {
+                closest = hit.time_of_impact;
+                result = Some(RayHit {
+                    entity,
+                    position: origin + direction * closest,
+                    normal: from_vector(&hit.normal),
+                    distance: closest,
+                });
+            }
+        }
+        result
+    }
+
+    pub fn body_count(&self) -> usize {
+        self.bodies.len()
+    }
+
+    pub fn collider_count(&self) -> usize {
+        self.colliders.len()
+    }
+
+    /// Collision events generated by the most recent fixed step.
+    pub fn events(&self) -> &[CollisionEvent] {
+        &self.events
+    }
+
+    fn warn_once(&mut self, entity: Entity, category: Warning, message: &str) {
+        let flags = self.warnings.entry(entity).or_default();
+        let bit = 1 << category as u8;
+        if *flags & bit == 0 {
+            *flags |= bit;
+            tracing::warn!(?entity, "{message}");
+        }
+    }
+}
+
+fn body_type(kind: RigidBodyKind) -> RigidBodyType {
+    match kind {
+        RigidBodyKind::Dynamic => RigidBodyType::Dynamic,
+        RigidBodyKind::Fixed => RigidBodyType::Fixed,
+        RigidBodyKind::KinematicPositionBased => RigidBodyType::KinematicPositionBased,
+    }
+}
+
+fn make_shape(
+    assets: &AssetServer,
+    entity: Entity,
+    shape: BakedColliderShape,
+) -> Result<Option<SharedShape>, PhysicsError> {
+    Ok(Some(match shape {
+        BakedColliderShape::Cuboid { half_extents } => {
+            SharedShape::cuboid(half_extents.x, half_extents.y, half_extents.z)
+        }
+        BakedColliderShape::Ball { radius } => SharedShape::ball(radius),
+        BakedColliderShape::Capsule {
+            half_height,
+            radius,
+        } => SharedShape::capsule_y(half_height, radius),
+        BakedColliderShape::TriMesh { mesh, scale } => {
+            let Some(mesh) = assets.mesh(mesh) else {
+                return Ok(None);
+            };
+            let vertices = mesh
+                .positions()
+                .iter()
+                .map(|&v| {
+                    let scaled = v * scale;
+                    if scaled.is_finite() {
+                        Ok(point(scaled))
+                    } else {
+                        Err(PhysicsError::NonFiniteTriMesh { entity })
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let indices = mesh.indices().as_chunks::<3>().0.to_vec();
+            SharedShape::trimesh(vertices, indices)
+                .map_err(|source| PhysicsError::TriMesh { entity, source })?
+        }
+    }))
+}
+
+struct EventCollector<'a> {
+    entities: &'a HashMap<ColliderHandle, Entity>,
+    events: Mutex<&'a mut Vec<CollisionEvent>>,
+}
+
+impl EventHandler for EventCollector<'_> {
+    fn handle_collision_event(
+        &self,
+        _bodies: &RigidBodySet,
+        _colliders: &ColliderSet,
+        event: rapier3d::geometry::CollisionEvent,
+        _contact_pair: Option<&ContactPair>,
+    ) {
+        let Some(&a) = self.entities.get(&event.collider1()) else {
+            return;
+        };
+        let Some(&b) = self.entities.get(&event.collider2()) else {
+            return;
+        };
+        if let Ok(mut events) = self.events.lock() {
+            events.push(if event.started() {
+                CollisionEvent::CollisionStart { a, b }
+            } else {
+                CollisionEvent::CollisionEnd { a, b }
+            });
+        }
+    }
+
+    fn handle_contact_force_event(
+        &self,
+        _dt: f32,
+        _bodies: &RigidBodySet,
+        _colliders: &ColliderSet,
+        _contact_pair: &ContactPair,
+        _total_force_magnitude: f32,
+    ) {
+    }
+}

@@ -3,6 +3,7 @@
 mod components;
 mod error;
 mod gltf_scene;
+mod physics_components;
 mod registry;
 mod scene;
 mod scene_file;
@@ -13,6 +14,10 @@ pub use components::{
 };
 pub use error::SceneError;
 pub use hecs::Entity;
+pub use physics_components::{
+    BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,
+    RigidBodyComponent, RigidBodyKind,
+};
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
 pub use scene::Scene;
 pub use scene_file::{SceneFile, SerializedEntity};

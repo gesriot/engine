@@ -13,6 +13,7 @@ use crate::{
     ViewportTarget,
     batch::{self, DrawItem, DrawKey},
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
+    collider_wire::{self, WireVertex},
     culling::{CullCandidate, Visibility},
     ibl::{BakedEnvironment, IblBaker},
     shadow::{self, ShadowMap},
@@ -55,6 +56,7 @@ pub struct ViewportSettings {
     pub parallel_culling: bool,
     /// Camera-space distance in meters covered by directional shadows; 0 disables them.
     pub shadow_distance: f32,
+    pub collider_wireframe: bool,
 }
 
 impl Default for ViewportSettings {
@@ -65,6 +67,7 @@ impl Default for ViewportSettings {
             ev100: 9.7,
             parallel_culling: true,
             shadow_distance: 50.0,
+            collider_wireframe: false,
         }
     }
 }
@@ -134,13 +137,6 @@ impl ObjectData {
 struct PointData {
     position_range: [f32; 4],
     intensity: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GridVertex {
-    position: [f32; 3],
-    color: [f32; 3],
 }
 
 struct BlendDraw {
@@ -475,7 +471,7 @@ impl ScenePipelines {
             &layouts.grid_pipeline,
             &shaders.grid,
             &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<GridVertex>() as u64,
+                array_stride: size_of::<WireVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &GRID_ATTRS,
             })],
@@ -571,7 +567,7 @@ fn frame_group(
     })
 }
 
-fn grid_vertices() -> Vec<GridVertex> {
+fn grid_vertices() -> Vec<WireVertex> {
     const EXTENT: i32 = 10;
     let e = EXTENT as f32;
     let gray = [0.125, 0.15, 0.205];
@@ -588,10 +584,65 @@ fn grid_vertices() -> Vec<GridVertex> {
             ([n, 0.0, -e], z_color),
             ([n, 0.0, e], z_color),
         ] {
-            grid.push(GridVertex { position, color });
+            grid.push(WireVertex { position, color });
         }
     }
     grid
+}
+
+/// Reuse CPU storage and allocate a GPU buffer only when the overlay is first
+/// shown or its high-water vertex count grows.
+#[derive(Default)]
+struct ColliderWireOverlay {
+    vertices: Vec<WireVertex>,
+    buffer: Option<wgpu::Buffer>,
+}
+
+impl ColliderWireOverlay {
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &PbrFrame<'_>,
+    ) -> Result<Option<u32>, RenderError> {
+        if !frame.settings.collider_wireframe {
+            return Ok(None);
+        }
+        collider_wire::collect_lines(frame.scene, frame.assets, &mut self.vertices);
+        if self.vertices.is_empty() {
+            return Ok(None);
+        }
+        const LABEL: &str = "collider wireframe";
+        const STRIDE: u64 = size_of::<WireVertex>() as u64;
+        debug_assert!(
+            self.vertices.len().is_multiple_of(2),
+            "wireframe vertices form pairs"
+        );
+        let count = u32::try_from(self.vertices.len()).map_err(|_| RenderError::Capacity(LABEL))?;
+        let needed = u64::from(count) * STRIDE;
+        if self
+            .buffer
+            .as_ref()
+            .is_none_or(|buffer| buffer.size() < needed)
+        {
+            let limit = device.limits().max_buffer_size / STRIDE;
+            if u64::from(count) > limit {
+                return Err(RenderError::Capacity(LABEL));
+            }
+            self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(LABEL),
+                size: u64::from(count).next_power_of_two().min(limit) * STRIDE,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let buffer = self
+            .buffer
+            .as_ref()
+            .expect("nonempty wireframe has a vertex buffer");
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.vertices));
+        Ok(Some(count))
+    }
 }
 
 struct CachedEnvironment {
@@ -619,6 +670,7 @@ pub struct PbrRenderer {
     shadow: ShadowMap,
     grid: wgpu::Buffer,
     grid_vertices: u32,
+    collider_wire: ColliderWireOverlay,
     cache: GpuAssetCache,
     candidates: Vec<CullCandidate>,
     visibility: Visibility,
@@ -715,6 +767,7 @@ impl PbrRenderer {
             shadow,
             grid,
             grid_vertices: vertices.len() as u32,
+            collider_wire: ColliderWireOverlay::default(),
             cache: GpuAssetCache::new(device),
             candidates: Vec::new(),
             visibility: Visibility::default(),
@@ -924,6 +977,7 @@ impl PbrRenderer {
             )
         };
 
+        let wire = self.collider_wire.prepare(device, queue, &frame)?;
         let hdr = self
             .hdr
             .as_ref()
@@ -992,6 +1046,19 @@ impl PbrRenderer {
                     (draw.item.key, instance..instance + 1)
                 }),
             );
+            if let Some(count) = wire {
+                let buffer = self
+                    .collider_wire
+                    .buffer
+                    .as_ref()
+                    .expect("prepared wireframe has a vertex buffer");
+                // Draw after transparency with the grid's unlit line pipeline.
+                // This is editor state, not a geometry draw in the scene stats.
+                pass.set_pipeline(&self.pipelines.grid);
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..count, 0..1);
+            }
             opaque_calls + mask_calls + blend_calls
         };
         self.encode_tonemap(encoder, &hdr.tonemap_group, frame.target);

@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::logging::LogBuffer;
+use engine_game::Simulation;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
     SerializeContext, Tag, Uuid,
@@ -50,7 +51,7 @@ impl Primitive {
 }
 
 struct PlaySession {
-    scene: Scene,
+    simulation: Simulation,
     paused: bool,
 }
 
@@ -108,19 +109,28 @@ impl EditorState {
     pub(crate) fn scene(&self) -> &Scene {
         self.runtime
             .as_ref()
-            .map_or(&self.editor_scene, |session| &session.scene)
+            .map_or(&self.editor_scene, |session| session.simulation.scene())
     }
 
     pub(crate) fn scene_mut(&mut self) -> &mut Scene {
         match &mut self.runtime {
-            Some(session) => &mut session.scene,
+            Some(session) => session.simulation.scene_mut(),
             None => &mut self.editor_scene,
         }
     }
 
-    pub(crate) fn update_scene(&mut self) {
-        self.scene_mut().propagate_transforms();
-        // TODO(Phase 9): Simulation::tick in Play; Simulation::tick_paused in Paused.
+    pub(crate) fn update_scene(&mut self, raw_dt: Duration) -> Result<()> {
+        if let Some(session) = &mut self.runtime {
+            if session.paused {
+                session.simulation.tick_paused();
+            } else if let Err(error) = session.simulation.tick(raw_dt, &self.assets) {
+                session.paused = true;
+                return Err(error.into());
+            }
+        } else {
+            self.editor_scene.propagate_transforms();
+        }
+        Ok(())
     }
 
     pub(crate) fn play(&mut self) -> Result<()> {
@@ -128,10 +138,9 @@ impl EditorState {
         if let Some(session) = &mut self.runtime {
             session.paused = false;
         } else {
-            let mut scene = self.editor_scene.clone_scene(&self.components)?;
-            scene.propagate_transforms();
+            let scene = self.editor_scene.clone_scene(&self.components)?;
             self.runtime = Some(PlaySession {
-                scene,
+                simulation: Simulation::new(scene),
                 paused: false,
             });
         }
@@ -295,7 +304,7 @@ impl EditorState {
 
     pub(crate) fn deserialize(&mut self, uuid: Uuid, name: &str, value: &ron::Value) -> Result<()> {
         let scene = match &mut self.runtime {
-            Some(session) => &mut session.scene,
+            Some(session) => session.simulation.scene_mut(),
             None => &mut self.editor_scene,
         };
         undo::deserialize_component(scene, &mut self.assets, &self.components, uuid, name, value)
@@ -385,7 +394,7 @@ impl EditorState {
             .gltf_scene(blueprint)
             .context("the loaded glTF blueprint is in the asset cache")?;
         let scene = match &mut self.runtime {
-            Some(session) => &mut session.scene,
+            Some(session) => session.simulation.scene_mut(),
             None => &mut self.editor_scene,
         };
         let entity = scene.instantiate_blueprint(blueprint)?;
@@ -445,7 +454,7 @@ impl EditorState {
             .get(component)
             .context("unknown component")?;
         let scene = match &mut self.runtime {
-            Some(session) => &mut session.scene,
+            Some(session) => session.simulation.scene_mut(),
             None => &mut self.editor_scene,
         };
         entry.insert_default(scene, entity, &self.assets)?;
@@ -471,7 +480,7 @@ impl EditorState {
             .get(component)
             .context("unknown component")?;
         let scene = match &mut self.runtime {
-            Some(session) => &mut session.scene,
+            Some(session) => session.simulation.scene_mut(),
             None => &mut self.editor_scene,
         };
         entry.remove(scene, entity)?;
@@ -566,7 +575,7 @@ mod tests {
             },
         )?;
         state.finish_edit()?;
-        state.update_scene();
+        state.update_scene(std::time::Duration::ZERO)?;
         let paused_pose = state
             .scene()
             .component::<GlobalTransform>(entity)

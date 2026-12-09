@@ -1,11 +1,12 @@
 use engine_assets::{AssetError, AssetPath, AssetServer, Handle};
+use glam::Vec3;
 use hecs::Component;
 use ron::Value;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    CameraComponent, Entity, EnvironmentComponent, LightComponent, MeshComponent, Scene,
-    SceneError, Tag, Transform,
+    CameraComponent, ColliderComponent, ColliderShape, Entity, EnvironmentComponent,
+    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError, Tag, Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -153,6 +154,36 @@ impl ComponentEntry {
             has: has_component::<MeshComponent>,
         }
     }
+    fn rigid_body() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_rigid_body(entity, value.clone().into_rust::<RigidBodyComponent>()?)
+            },
+            clone_component: |source, from, dest, to| {
+                if let Some(body) = source.component::<RigidBodyComponent>(from) {
+                    dest.set_rigid_body(to, *body)
+                } else {
+                    dest.remove_rigid_body(to)
+                }
+            },
+            default: |scene, entity, _| scene.set_rigid_body(entity, RigidBodyComponent::default()),
+            remove_component: Scene::remove_rigid_body,
+            ..Self::plain::<RigidBodyComponent>("RigidBodyComponent")
+        }
+    }
+
+    fn collider() -> Self {
+        Self {
+            type_name: "ColliderComponent",
+            serialize: serialize_collider,
+            deserialize: deserialize_collider,
+            clone_component: clone_component::<ColliderComponent>,
+            default: |scene, entity, _| scene.set_collider(entity, ColliderComponent::default()),
+            remove_component: Scene::remove_component::<ColliderComponent>,
+            has: has_component::<ColliderComponent>,
+        }
+    }
+
     fn environment() -> Self {
         Self {
             type_name: "EnvironmentComponent",
@@ -175,7 +206,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 6],
+    entries: [ComponentEntry; 8],
 }
 
 impl Default for ComponentRegistry {
@@ -194,6 +225,8 @@ impl ComponentRegistry {
                 ComponentEntry::mesh(),
                 ComponentEntry::plain::<LightComponent>("LightComponent"),
                 ComponentEntry::environment(),
+                ComponentEntry::rigid_body(),
+                ComponentEntry::collider(),
             ],
         }
     }
@@ -310,6 +343,104 @@ fn deserialize_mesh(
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ColliderState<'a> {
+    shape: ColliderShapeState<'a>,
+    friction: f32,
+    restitution: f32,
+    is_sensor: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum ColliderShapeState<'a> {
+    Cuboid { half_extents: Vec3 },
+    Ball { radius: f32 },
+    Capsule { half_height: f32, radius: f32 },
+    TriMesh { mesh: std::borrow::Cow<'a, str> },
+}
+
+fn serialize_collider(
+    scene: &Scene,
+    entity: Entity,
+    context: &SerializeContext<'_>,
+) -> Result<Option<Value>, SceneError> {
+    let Some(collider) = scene.component::<ColliderComponent>(entity) else {
+        return Ok(None);
+    };
+    let shape = match &collider.shape {
+        ColliderShape::Cuboid { half_extents } => ColliderShapeState::Cuboid {
+            half_extents: *half_extents,
+        },
+        ColliderShape::Ball { radius } => ColliderShapeState::Ball { radius: *radius },
+        ColliderShape::Capsule {
+            half_height,
+            radius,
+        } => ColliderShapeState::Capsule {
+            half_height: *half_height,
+            radius: *radius,
+        },
+        ColliderShape::TriMesh {
+            mesh,
+            source_mesh_path,
+        } => ColliderShapeState::TriMesh {
+            mesh: asset_address(
+                source_mesh_path.as_deref(),
+                context.assets.mesh_path(*mesh),
+                "collider mesh",
+            )?,
+        },
+    };
+    Ok(Some(to_value(&ColliderState {
+        shape,
+        friction: collider.friction,
+        restitution: collider.restitution,
+        is_sensor: collider.is_sensor,
+    })?))
+}
+
+fn deserialize_collider(
+    scene: &mut Scene,
+    entity: Entity,
+    value: &Value,
+    context: &mut DeserializeContext<'_>,
+) -> Result<(), SceneError> {
+    let state: ColliderState<'static> = value.clone().into_rust()?;
+    let shape = match state.shape {
+        ColliderShapeState::Cuboid { half_extents } => ColliderShape::Cuboid { half_extents },
+        ColliderShapeState::Ball { radius } => ColliderShape::Ball { radius },
+        ColliderShapeState::Capsule {
+            half_height,
+            radius,
+        } => ColliderShape::Capsule {
+            half_height,
+            radius,
+        },
+        ColliderShapeState::TriMesh { mesh } => {
+            let (mesh, source_mesh_path) = context.resolve_asset(
+                mesh.into_owned(),
+                AssetServer::load_mesh,
+                context.assets.missing_mesh(),
+                "collider mesh",
+            );
+            ColliderShape::TriMesh {
+                mesh,
+                source_mesh_path,
+            }
+        }
+    };
+    scene.set_collider(
+        entity,
+        ColliderComponent {
+            shape,
+            friction: state.friction,
+            restitution: state.restitution,
+            is_sensor: state.is_sensor,
+        },
+    )
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EnvironmentAddress<'a> {
     map: std::borrow::Cow<'a, str>,
     intensity: f32,
@@ -390,6 +521,8 @@ mod tests {
                 "MeshComponent",
                 "LightComponent",
                 "EnvironmentComponent",
+                "RigidBodyComponent",
+                "ColliderComponent",
             ],
         );
     }
@@ -430,6 +563,8 @@ mod tests {
         scene.set_mesh(src, mesh.clone())?;
         let environment = EnvironmentComponent::new(assets.procedural_sky(), 800.0);
         scene.set_environment(src, environment.clone())?;
+        scene.set_rigid_body(src, RigidBodyComponent::default())?;
+        scene.set_collider(src, ColliderComponent::default())?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry
@@ -644,6 +779,150 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+    #[test]
+    fn physics_components_round_trip_authored_data_but_not_runtime_state() -> Result<(), SceneError>
+    {
+        use crate::{PhysicsTeleport, PreviousTransform, RigidBodyKind, SceneFile};
+
+        let registry = ComponentRegistry::new();
+        let assets = AssetServer::new()?;
+        let mesh_path = "builtin://plane".parse()?;
+        let mesh = assets.mesh_handle(&mesh_path)?;
+        let mut scene = Scene::new();
+        let shapes = [
+            ColliderShape::Cuboid {
+                half_extents: Vec3::new(1.0, 2.0, 3.0),
+            },
+            ColliderShape::Ball { radius: 0.75 },
+            ColliderShape::Capsule {
+                half_height: 2.0,
+                radius: 0.75,
+            },
+            ColliderShape::TriMesh {
+                mesh,
+                source_mesh_path: None,
+            },
+        ];
+        let kinds = [
+            RigidBodyKind::Dynamic,
+            RigidBodyKind::Fixed,
+            RigidBodyKind::KinematicPositionBased,
+            RigidBodyKind::Fixed,
+        ];
+        let mut expected = Vec::new();
+        for (index, (shape, kind)) in shapes.into_iter().zip(kinds).enumerate() {
+            let entity = scene.spawn()?;
+            let body = RigidBodyComponent {
+                kind,
+                mass: 4.0,
+                linear_damping: 0.125,
+                angular_damping: 0.375,
+                lock_rotations: true,
+            };
+            let collider = ColliderComponent {
+                shape,
+                friction: 2.0,
+                restitution: 0.625,
+                is_sensor: true,
+            };
+            let local = Transform {
+                position: Vec3::X * (1 + index) as f32,
+                ..Transform::default()
+            };
+            scene.set_rigid_body(entity, body)?;
+            scene.set_collider(entity, collider.clone())?;
+            scene.set_transform(entity, local)?;
+            scene.mark_physics_teleport(entity)?;
+            expected.push((body, collider, local));
+        }
+        let context = SerializeContext { assets: &assets };
+        let text = SceneFile::from_scene(&scene, &context, &registry)?.to_ron()?;
+        assert!(text.contains("\"builtin://plane\""));
+        for runtime in ["PhysicsTeleport", "PreviousTransform"] {
+            assert!(!text.contains(runtime));
+        }
+
+        let mut fresh = AssetServer::new()?;
+        let loaded = SceneFile::from_ron(&text)?
+            .into_scene(&mut DeserializeContext::new(&mut fresh), &registry)?;
+        assert_eq!(loaded.roots().len(), expected.len());
+        for (&entity, (body, collider, local)) in loaded.roots().iter().zip(expected) {
+            assert_eq!(
+                loaded.component::<RigidBodyComponent>(entity).as_deref(),
+                Some(&body)
+            );
+            assert_eq!(
+                loaded.component::<ColliderComponent>(entity).as_deref(),
+                Some(&collider)
+            );
+            assert_eq!(
+                loaded.component::<PreviousTransform>(entity).as_deref(),
+                Some(&PreviousTransform(local))
+            );
+            assert_eq!(
+                loaded.component::<PhysicsTeleport>(entity).as_deref(),
+                Some(&PhysicsTeleport(false))
+            );
+        }
+        let context = SerializeContext { assets: &fresh };
+        assert_eq!(
+            SceneFile::from_scene(&loaded, &context, &registry)?.to_ron()?,
+            text
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unresolved_collider_mesh_round_trips_but_cannot_bake_placeholder_geometry()
+    -> Result<(), SceneError> {
+        let mut assets = AssetServer::new()?;
+        let mut scene = Scene::new();
+        let entity = scene.spawn()?;
+        let registry = ComponentRegistry::new();
+        let entry = registry
+            .get("ColliderComponent")
+            .expect("collider is registered");
+        let address = r"missing\Collider.GLb#mesh0.0";
+        let authored = to_value(&ColliderState {
+            shape: ColliderShapeState::TriMesh {
+                mesh: address.into(),
+            },
+            friction: 0.5,
+            restitution: 0.0,
+            is_sensor: false,
+        })?;
+        let buffer = LogBuffer::new(8);
+        let subscriber = tracing_subscriber::registry().with(buffer.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            entry.deserialize_into(
+                &mut scene,
+                entity,
+                &authored,
+                &mut DeserializeContext::new(&mut assets),
+            )
+        })?;
+
+        let collider = scene
+            .component::<ColliderComponent>(entity)
+            .expect("authored data survives the missing mesh");
+        assert_eq!(
+            collider.shape,
+            ColliderShape::TriMesh {
+                mesh: assets.missing_mesh(),
+                source_mesh_path: Some(address.to_owned()),
+            },
+        );
+        assert!(collider.shape.bake(Vec3::ONE).is_none());
+        assert_eq!(
+            entry.serialize_entity(&scene, entity, &SerializeContext { assets: &assets })?,
+            Some(authored),
+        );
+        let logs = buffer.snapshot();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].level, Level::ERROR);
+        assert!(logs[0].message.contains(address));
         Ok(())
     }
 }

@@ -43,13 +43,19 @@ impl Toolbar {
         self.dialog.is_some()
     }
 
-    pub(crate) fn buttons(&self, ui: &mut Ui, state: &EditorState) -> Option<Action> {
+    pub(crate) fn buttons(
+        &self,
+        ui: &mut Ui,
+        state: &EditorState,
+        collider_wireframe: &mut bool,
+    ) -> Option<Action> {
         let mode = state.mode();
         let edit = mode == EditorMode::Edit;
         let available = !self.modal_open();
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             ui.strong(mode.label());
+            ui.checkbox(collider_wireframe, "Collider wireframe");
             ui.separator();
             for (label, operation) in [
                 ("New", Action::New),

@@ -212,7 +212,9 @@ impl EditorWindow {
                 first_pass = false;
             }
         });
-        state.update_scene();
+        if let Err(error) = state.update_scene(self.time.raw_delta()) {
+            tracing::error!(error = %format_args!("{error:#}"), "Physics error; Play paused");
+        }
         let title = state.title();
         if self.title != title {
             self.window.set_title(&title);

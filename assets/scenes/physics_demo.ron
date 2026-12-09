@@ -1,0 +1,386 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000001",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Fixed",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Floor (Fixed)",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.25,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        12.0,
+                        0.5,
+                        9.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000002",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "KinematicPositionBased",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Platform (Kinematic)",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.7,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.6,
+                        0.32,
+                        2.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000003",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "builtin://sphere",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://sphere",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Fixed",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Scaled TriMesh relief",
+                "Transform": {
+                    "position": [
+                        3.15,
+                        0.0,
+                        -0.75,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.5,
+                        1.2,
+                        2.4,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000004",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Falling cube A",
+                "Transform": {
+                    "position": [
+                        -2.9,
+                        2.4,
+                        0.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000005",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Falling cube B",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        3.4,
+                        0.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000006",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "Ball",
+                        "radius": 0.5,
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://sphere",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Falling ball on TriMesh",
+                "Transform": {
+                    "position": [
+                        3.1,
+                        3.0,
+                        -0.7,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000007",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "Ball",
+                        "radius": 0.5,
+                    },
+                },
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://sphere",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Falling ball",
+                "Transform": {
+                    "position": [
+                        -1.6,
+                        2.9,
+                        -1.7,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000008",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "intensity": 10000.0,
+                    "kind": {
+                        "kind": "Directional",
+                    },
+                },
+                "Tag": "Sun",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        -0.45918787,
+                        0.22959393,
+                        0.0,
+                        0.8581568,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

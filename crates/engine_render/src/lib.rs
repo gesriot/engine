@@ -12,6 +12,9 @@ use anyhow::{Context, Result, ensure};
 
 mod batch;
 mod cache;
+#[cfg(test)]
+mod collider_tests;
+mod collider_wire;
 mod culling;
 #[cfg(test)]
 mod culling_tests;
