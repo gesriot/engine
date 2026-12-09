@@ -1,6 +1,6 @@
 use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
-use engine_render::ViewportSettings;
+use engine_render::{RenderStats, ViewportSettings};
 
 use crate::{
     hierarchy::Hierarchy,
@@ -35,6 +35,7 @@ pub struct EditorDock {
     hierarchy: Hierarchy,
     toolbar: Toolbar,
     viewport_settings: ViewportSettings,
+    render_stats: RenderStats,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -57,6 +58,7 @@ impl Default for EditorDock {
             hierarchy: Hierarchy::default(),
             toolbar: Toolbar::default(),
             viewport_settings: ViewportSettings::default(),
+            render_stats: RenderStats::default(),
         }
     }
 }
@@ -64,6 +66,10 @@ impl Default for EditorDock {
 impl EditorDock {
     pub(crate) fn viewport_settings(&self) -> ViewportSettings {
         self.viewport_settings
+    }
+
+    pub(crate) fn set_render_stats(&mut self, stats: RenderStats) {
+        self.render_stats = stats;
     }
 
     pub fn show(
@@ -90,6 +96,7 @@ impl EditorDock {
             hierarchy: &mut self.hierarchy,
             inspector_visible: false,
             settings: &mut self.viewport_settings,
+            stats: self.render_stats,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -119,6 +126,7 @@ struct Viewer<'a> {
     hierarchy: &'a mut Hierarchy,
     inspector_visible: bool,
     settings: &'a mut ViewportSettings,
+    stats: RenderStats,
     viewport_texture: TextureId,
     input: ViewportInput,
 }
@@ -165,7 +173,7 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        viewport_header(ui, self.settings);
+        viewport_header(ui, self.settings, self.stats);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::hover());
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
@@ -197,7 +205,7 @@ impl TabViewer for Viewer<'_> {
     }
 }
 
-fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings) {
+fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings, stats: RenderStats) {
     ui.horizontal_wrapped(|ui| {
         ui.label("MSAA");
         ui.selectable_value(&mut settings.msaa, false, "1×");
@@ -208,6 +216,23 @@ fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings) {
                 .max_decimals(1),
         );
         ui.checkbox(&mut settings.grid, "Grid");
+        egui::ComboBox::from_id_salt("frustum-culling")
+            .selected_text(if settings.parallel_culling {
+                "Cull: Rayon"
+            } else {
+                "Cull: single"
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut settings.parallel_culling, false, "Single thread");
+                ui.selectable_value(&mut settings.parallel_culling, true, "Rayon");
+            });
+        ui.weak(format!(
+            "Visible: {}  ·  Draws: {}",
+            stats.visible_objects, stats.draw_calls
+        ))
+        .on_hover_text(
+            "Scene mesh entities and indexed scene draws; excludes sky and editor grid.",
+        );
     });
 }
 

@@ -1,14 +1,19 @@
 //! Scene rendering into a linear HDR attachment, then ACES into the gamma-coded viewport.
 
+use std::ops::Range;
+
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle, MaterialData, MeshData};
+use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle};
+use engine_core::Frustum;
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::{
     ViewportTarget,
+    batch::{self, DrawItem, DrawKey},
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
+    culling::{CullCandidate, Visibility},
     ibl::{BakedEnvironment, IblBaker},
 };
 
@@ -45,6 +50,7 @@ pub struct ViewportSettings {
     pub msaa: bool,
     pub grid: bool,
     pub ev100: f32,
+    pub parallel_culling: bool,
 }
 
 impl Default for ViewportSettings {
@@ -53,8 +59,17 @@ impl Default for ViewportSettings {
             msaa: true,
             grid: true,
             ev100: 9.7,
+            parallel_culling: true,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderStats {
+    /// Renderable instances that survived the camera-frustum test.
+    pub visible_objects: usize,
+    /// Mesh draw calls in the color passes (not the sky, grid, or tone mapping).
+    pub draw_calls: usize,
 }
 
 pub struct PbrFrame<'a> {
@@ -117,23 +132,16 @@ struct GridVertex {
     color: [f32; 3],
 }
 
-struct Draw {
-    mesh: Handle<MeshData>,
-    material: Handle<MaterialData>,
-}
-
 struct BlendDraw {
-    index: usize,
+    item: DrawItem,
     distance_squared: f32,
 }
 
 impl BlendDraw {
-    fn new(index: usize, model: Mat4, local_center: Vec3, eye: Vec3) -> Self {
-        // The center of the transformed AABB is the transformed local center.
-        // Its half-extents don't affect ordering and need not be calculated.
+    fn new(item: DrawItem, world_center: Vec3, eye: Vec3) -> Self {
         Self {
-            index,
-            distance_squared: model.transform_point3(local_center).distance_squared(eye),
+            item,
+            distance_squared: world_center.distance_squared(eye),
         }
     }
 }
@@ -569,13 +577,16 @@ pub struct PbrRenderer {
     grid: wgpu::Buffer,
     grid_vertices: u32,
     cache: GpuAssetCache,
+    candidates: Vec<CullCandidate>,
+    visibility: Visibility,
+    staged_objects: Vec<ObjectData>,
     objects: Vec<ObjectData>,
     points: Vec<PointData>,
-    draws: Vec<Draw>,
-    opaque_draws: Vec<usize>,
-    masked_draws: Vec<usize>,
+    opaque_draws: Vec<DrawItem>,
+    masked_draws: Vec<DrawItem>,
     blended_draws: Vec<BlendDraw>,
     hierarchy_stack: Vec<Entity>,
+    stats: RenderStats,
 }
 
 impl PbrRenderer {
@@ -656,13 +667,16 @@ impl PbrRenderer {
             grid,
             grid_vertices: vertices.len() as u32,
             cache: GpuAssetCache::new(device),
+            candidates: Vec::new(),
+            visibility: Visibility::default(),
+            staged_objects: Vec::new(),
             objects: Vec::new(),
             points: Vec::new(),
-            draws: Vec::new(),
             opaque_draws: Vec::new(),
             masked_draws: Vec::new(),
             blended_draws: Vec::new(),
             hierarchy_stack: Vec::new(),
+            stats: RenderStats::default(),
         }
     }
 
@@ -681,6 +695,10 @@ impl PbrRenderer {
     #[cfg(test)]
     pub(crate) fn cache_stats(&self) -> crate::cache::CacheStats {
         self.cache.stats()
+    }
+
+    pub fn stats(&self) -> RenderStats {
+        self.stats
     }
 
     pub fn encode(
@@ -713,7 +731,17 @@ impl PbrRenderer {
 
         let (environment_handle, intensity, map) =
             self.select_environment(frame.scene, frame.assets);
-        let uniforms = self.collect_scene(frame.scene, frame.camera, frame.settings, intensity)?;
+        let uniforms = self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
+        self.collect_candidates(frame.scene, frame.assets);
+        let frustum = Frustum::from_view_projection(frame.camera.view_projection);
+        self.visibility.cull(
+            &self.candidates,
+            frustum.as_ref(),
+            frame.settings.parallel_culling,
+        );
+
+        self.staged_objects.clear();
+        self.objects.clear();
         self.opaque_draws.clear();
         self.masked_draws.clear();
         self.blended_draws.clear();
@@ -723,32 +751,51 @@ impl PbrRenderer {
             encoder,
             material_layout: &self.layouts.material,
         };
-        for (index, draw) in self.draws.iter_mut().enumerate() {
-            (draw.mesh, draw.material) =
-                self.cache
-                    .prepare(&mut upload, frame.assets, draw.mesh, draw.material)?;
+        for visible in &self.visibility.items {
+            let candidate = self.candidates[visible.candidate];
+            let Some(data) = ObjectData::from_model(candidate.model) else {
+                continue;
+            };
+            let (mesh, material) = self.cache.prepare(
+                &mut upload,
+                frame.assets,
+                candidate.key.mesh,
+                candidate.key.material,
+            )?;
+            let item = DrawItem {
+                key: DrawKey { mesh, material },
+                index: self.staged_objects.len(),
+            };
+            self.staged_objects.push(data);
             let material = self
                 .cache
-                .material(draw.material)
+                .material(material)
                 .expect("prepared draw's material is in the GPU cache");
             match material.alpha_mode {
-                AlphaMode::Opaque => self.opaque_draws.push(index),
-                AlphaMode::Mask { .. } => self.masked_draws.push(index),
-                AlphaMode::Blend => {
-                    let mesh = self
-                        .cache
-                        .mesh(draw.mesh)
-                        .expect("prepared draw's mesh is in the GPU cache");
-                    self.blended_draws.push(BlendDraw::new(
-                        index,
-                        Mat4::from_cols_array_2d(&self.objects[index].model),
-                        mesh.bounds_center,
-                        frame.camera.position,
-                    ));
-                }
+                AlphaMode::Opaque => self.opaque_draws.push(item),
+                AlphaMode::Mask { .. } => self.masked_draws.push(item),
+                AlphaMode::Blend => self.blended_draws.push(BlendDraw::new(
+                    item,
+                    visible.world_bounds.center(),
+                    frame.camera.position,
+                )),
             }
         }
+        batch::sort(&mut self.opaque_draws);
+        batch::sort(&mut self.masked_draws);
         sort_blends(&mut self.blended_draws);
+        self.objects.extend(
+            self.opaque_draws
+                .iter()
+                .chain(&self.masked_draws)
+                .map(|item| self.staged_objects[item.index])
+                .chain(
+                    self.blended_draws
+                        .iter()
+                        .map(|draw| self.staged_objects[draw.item.index]),
+                ),
+        );
+
         let objects_grew = self
             .object_buffer
             .ensure_capacity(device, self.objects.len());
@@ -801,7 +848,7 @@ impl PbrRenderer {
             .hdr
             .as_ref()
             .expect("HDR targets were allocated for the current frame");
-        {
+        let draw_calls = {
             let resolve = hdr.multisampled.is_some();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("linear HDR scene"),
@@ -832,15 +879,18 @@ impl PbrRenderer {
             // resolves only once, after transparency has been composited in linear space.
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(2, &environment.baked.bind_group, &[]);
-            self.draw_meshes(
+            let opaque_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.opaque,
-                self.opaque_draws.iter().copied(),
+                batch::runs(&self.opaque_draws, 0),
             );
-            self.draw_meshes(
+            // The total packed object count was validated against u32 and the GPU limits.
+            let masked_start = self.opaque_draws.len() as u32;
+            let blend_start = masked_start + self.masked_draws.len() as u32;
+            let mask_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.mask,
-                self.masked_draws.iter().copied(),
+                batch::runs(&self.masked_draws, masked_start),
             );
             pass.set_pipeline(&self.pipelines.sky);
             pass.set_bind_group(0, &self.frame_group, &[]);
@@ -854,13 +904,21 @@ impl PbrRenderer {
             }
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(2, &environment.baked.bind_group, &[]);
-            self.draw_meshes(
+            let blend_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.blend,
-                self.blended_draws.iter().map(|draw| draw.index),
+                self.blended_draws.iter().enumerate().map(|(index, draw)| {
+                    let instance = blend_start + index as u32;
+                    (draw.item.key, instance..instance + 1)
+                }),
             );
-        }
+            opaque_calls + mask_calls + blend_calls
+        };
         self.encode_tonemap(encoder, &hdr.tonemap_group, frame.target);
+        self.stats = RenderStats {
+            visible_objects: self.objects.len(),
+            draw_calls,
+        };
         Ok(())
     }
 
@@ -868,18 +926,18 @@ impl PbrRenderer {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &[wgpu::RenderPipeline; 2],
-        draws: impl Iterator<Item = usize>,
-    ) {
+        draws: impl Iterator<Item = (DrawKey, Range<u32>)>,
+    ) -> usize {
         let mut previous_side_mode = None;
-        for index in draws {
-            let draw = &self.draws[index];
+        let mut calls = 0;
+        for (key, instances) in draws {
             let mesh = self
                 .cache
-                .mesh(draw.mesh)
+                .mesh(key.mesh)
                 .expect("prepared draw's mesh is in the GPU cache");
             let material = self
                 .cache
-                .material(draw.material)
+                .material(key.material)
                 .expect("prepared draw's material is in the GPU cache");
             if previous_side_mode != Some(material.double_sided) {
                 pass.set_pipeline(&pipelines[usize::from(material.double_sided)]);
@@ -888,9 +946,34 @@ impl PbrRenderer {
             pass.set_bind_group(1, &material.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
             pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            let instance = index as u32; // count validated by StorageBuffer before encoding
-            pass.draw_indexed(0..mesh.index_count, 0, instance..instance + 1);
+            pass.draw_indexed(0..mesh.index_count, 0, instances);
+            calls += 1;
         }
+        calls
+    }
+
+    fn collect_candidates(&mut self, scene: &Scene, assets: &AssetServer) {
+        self.candidates.clear();
+        let missing_mesh = assets.missing_mesh();
+        let missing_bounds = assets
+            .mesh(missing_mesh)
+            .expect("the placeholder mesh is an immutable built-in asset")
+            .bounds();
+        scene.visit_render_meshes(|pose, mesh| {
+            let (mesh_handle, local_bounds) = assets
+                .mesh(mesh.mesh)
+                .map_or((missing_mesh, missing_bounds), |data| {
+                    (mesh.mesh, data.bounds())
+                });
+            self.candidates.push(CullCandidate {
+                key: DrawKey {
+                    mesh: mesh_handle,
+                    material: mesh.material,
+                },
+                model: pose.0,
+                local_bounds,
+            });
+        });
     }
 
     fn select_environment<'a>(
@@ -920,25 +1003,14 @@ impl PbrRenderer {
         }
     }
 
-    fn collect_scene(
+    fn collect_frame(
         &mut self,
         scene: &Scene,
         camera: ViewportCamera,
         settings: ViewportSettings,
         intensity: f32,
     ) -> Result<Frame, RenderError> {
-        self.objects.clear();
-        self.draws.clear();
         self.points.clear();
-        scene.visit_render_meshes(|pose, mesh| {
-            if let Some(object) = ObjectData::from_model(pose.0) {
-                self.objects.push(object);
-                self.draws.push(Draw {
-                    mesh: mesh.mesh,
-                    material: mesh.material,
-                });
-            }
-        });
         let mut sun = None;
         scene.visit_render_lights(&mut self.hierarchy_stack, |pose, light| match light.kind {
             LightKind::Directional => {
@@ -1088,35 +1160,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sorted_blends_use_world_bounds_center_distance() {
+    fn sorted_blends_use_world_bounds_center_distance() -> anyhow::Result<()> {
+        let assets = AssetServer::new()?;
+        let key = DrawKey {
+            mesh: assets.missing_mesh(),
+            material: assets.missing_material(),
+        };
         let eye = Vec3::new(1.0, 1.0, 1.0);
         let mut draws = [
-            BlendDraw::new(
-                0,
-                Mat4::from_translation(eye + Vec3::Z * 2.0),
-                Vec3::ZERO,
-                eye,
-            ),
-            BlendDraw::new(
-                1,
-                Mat4::from_translation(eye + Vec3::X * 3.0),
-                Vec3::ZERO,
-                eye,
-            ),
-            // A large local center offset puts this mesh farthest despite its near origin.
-            BlendDraw::new(
-                2,
-                Mat4::from_scale_rotation_translation(
-                    Vec3::new(2.0, 1.0, 1.0),
-                    glam::Quat::from_rotation_y(0.5),
-                    eye,
-                ),
-                Vec3::X * 4.0,
-                eye,
-            ),
+            BlendDraw::new(DrawItem { key, index: 0 }, eye + Vec3::Z * 2.0, eye),
+            BlendDraw::new(DrawItem { key, index: 1 }, eye + Vec3::X * 3.0, eye),
+            BlendDraw::new(DrawItem { key, index: 2 }, eye + Vec3::X * 8.0, eye),
         ];
         sort_blends(&mut draws);
-        assert_eq!(draws.map(|draw| draw.index), [2, 1, 0]);
+        assert_eq!(draws.map(|draw| draw.item.index), [2, 1, 0]);
+        Ok(())
     }
 
     #[test]

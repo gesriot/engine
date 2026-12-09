@@ -7,7 +7,6 @@ use engine_assets::{
     AlphaMode, AssetServer, Handle, MaterialData, MeshData, TextureData, TextureFilter,
     TextureSampler, TextureSlot, TextureWrap,
 };
-use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::{RenderError, texture::MipGenerator};
@@ -65,7 +64,6 @@ pub(crate) struct GpuMesh {
     pub(crate) vertex_buffer: wgpu::Buffer,
     pub(crate) index_buffer: wgpu::Buffer,
     pub(crate) index_count: u32,
-    pub(crate) bounds_center: Vec3,
     builtin: bool,
 }
 
@@ -116,7 +114,6 @@ impl GpuMesh {
             vertex_buffer,
             index_buffer,
             index_count,
-            bounds_center: mesh.bounds().center(),
             builtin,
         })
     }
@@ -530,7 +527,7 @@ pub(crate) struct CacheStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec4;
+    use glam::{Vec3, Vec4};
 
     #[test]
     fn vertex_buffer_layout_matches_interleaved_positions_and_normals() {

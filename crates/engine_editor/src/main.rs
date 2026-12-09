@@ -17,7 +17,7 @@ use camera::{CameraInput, EditorCamera};
 use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Time, logging};
 use engine_render::{
-    GpuContext, PbrFrame, PbrRenderer, ViewportCamera, ViewportTarget, WindowSurface,
+    GpuContext, PbrFrame, PbrRenderer, RenderStats, ViewportCamera, ViewportTarget, WindowSurface,
 };
 use glam::{Vec2, Vec3};
 use state::EditorState;
@@ -315,6 +315,9 @@ impl EditorWindow {
                     settings: self.dock.viewport_settings(),
                 },
             )?;
+            self.dock.set_render_stats(self.renderer.stats());
+        } else {
+            self.dock.set_render_stats(RenderStats::default());
         }
         let callbacks = self.egui_renderer.update_buffers(
             &self.gpu.device,

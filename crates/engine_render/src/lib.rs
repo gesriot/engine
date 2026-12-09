@@ -10,7 +10,11 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
+mod batch;
 mod cache;
+mod culling;
+#[cfg(test)]
+mod culling_tests;
 #[cfg(test)]
 mod gltf_tests;
 mod ibl;
@@ -22,7 +26,7 @@ mod render_tests;
 mod texture;
 mod viewport;
 
-pub use pbr::{PbrFrame, PbrRenderer, RenderError, ViewportCamera, ViewportSettings};
+pub use pbr::{PbrFrame, PbrRenderer, RenderError, RenderStats, ViewportCamera, ViewportSettings};
 pub use viewport::ViewportTarget;
 
 /// Owns the device independently of any individual swapchain.
