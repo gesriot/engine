@@ -1,1 +1,4 @@
 assets/scenes/csm_test.ron text eol=lf
+assets/scenes/main.ron text eol=lf
+*.bp.ron text eol=lf
+*.luau text eol=lf

@@ -6,7 +6,13 @@ use std::{
 
 use engine_assets::AssetPath;
 
-use crate::hierarchy::HierarchyDrag;
+use crate::{blueprint, hierarchy::HierarchyDrag};
+
+pub(crate) enum AssetAction {
+    Import(AssetPath),
+    OpenBlueprint(AssetPath),
+    NewBlueprint,
+}
 
 struct ListedEntry {
     name: String,
@@ -56,7 +62,7 @@ impl AssetBrowser {
         self.selected.as_ref()
     }
 
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> Option<AssetPath> {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> Option<AssetAction> {
         ui.heading("Asset Browser");
         ui.label(self.root.display().to_string());
         let mut next_directory = None;
@@ -131,7 +137,18 @@ impl AssetBrowser {
             .on_disabled_hover_text("Select a .glb or .gltf file.")
             .clicked()
         {
-            return selection.cloned();
+            return selection.cloned().map(AssetAction::Import);
+        }
+        let selection = self.selected().filter(|path| blueprint::is_blueprint(path));
+        if ui
+            .add_enabled(selection.is_some(), egui::Button::new("Open Blueprint"))
+            .on_disabled_hover_text("Select a .bp.ron file.")
+            .clicked()
+        {
+            return selection.cloned().map(AssetAction::OpenBlueprint);
+        }
+        if ui.button("New Blueprint").clicked() {
+            return Some(AssetAction::NewBlueprint);
         }
         None
     }
@@ -263,6 +280,7 @@ mod tests {
             "D.gltf",
             "readme.txt",
             "Hidden.ron.bak",
+            "mover.bp.ron",
             ".hidden.ron",
             "Alpha/Nested.GLTF",
             "asset#label.glb",
@@ -278,7 +296,14 @@ mod tests {
                 .map(|entry| entry.name.as_str())
                 .collect::<Vec<_>>(),
             [
-                "Alpha", "z-folder", "a.ron", "b.LUAU", "C.glb", "D.gltf", "z.hdr"
+                "Alpha",
+                "z-folder",
+                "a.ron",
+                "b.LUAU",
+                "C.glb",
+                "D.gltf",
+                "mover.bp.ron",
+                "z.hdr"
             ]
         );
         assert_eq!(listing.skipped.len(), 1);

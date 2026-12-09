@@ -316,10 +316,7 @@ impl ScriptRuntime {
             }
             let reactivated = module.last_seen != Some(previous);
             module.last_seen = Some(epoch);
-            if reactivated
-                || self.requested_reload.contains(path)
-                || (files_changed && Sources::watched_path(path))
-            {
+            if reactivated || self.requested_reload.contains(path) || files_changed {
                 module.refresh(&self.lua, &self.deadline, &self.sources, path);
             }
         }

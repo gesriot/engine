@@ -8,7 +8,10 @@ use std::{
 };
 
 use engine_assets::AssetPath;
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+    event::{ModifyKind, RemoveKind},
+};
 
 const RETRY_WATCH: Duration = Duration::from_millis(250);
 
@@ -17,13 +20,7 @@ use crate::ScriptingError;
 pub(crate) fn parse_script_path(raw: &str) -> Result<AssetPath, ScriptingError> {
     let path = raw.parse::<AssetPath>()?;
     let canonical = path.to_string();
-    if path.is_builtin()
-        || canonical.contains('#')
-        || !Path::new(&canonical)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("luau"))
-    {
+    if path.is_builtin() || canonical.contains('#') || !is_luau(Path::new(&canonical)) {
         return Err(ScriptingError::NotScriptPath);
     }
     Ok(path)
@@ -34,18 +31,44 @@ pub(crate) struct SourceRevision {
     pub(crate) bytes: io::Result<Vec<u8>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum WatchSignal {
-    ScriptsDirectory,
+    Root,
     Source,
+}
+
+fn is_luau(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("luau"))
+}
+
+fn watch_signal(root: &Path, event: &Event) -> Option<WatchSignal> {
+    if matches!(event.kind, EventKind::Access(_)) {
+        return None;
+    }
+    if event.need_rescan() || event.paths.iter().any(|path| path == root) {
+        return Some(WatchSignal::Root);
+    }
+    // Rename events can lack the old path or file type, so a directory move
+    // must invalidate active source fingerprints even without a .luau path.
+    let may_move_directory = matches!(
+        event.kind,
+        EventKind::Remove(RemoveKind::Folder | RemoveKind::Any)
+            | EventKind::Modify(ModifyKind::Name(_))
+    );
+    event
+        .paths
+        .iter()
+        .any(|path| path.starts_with(root) && (is_luau(path) || may_move_directory))
+        .then_some(WatchSignal::Source)
 }
 
 pub(crate) struct Sources {
     assets: PathBuf,
-    scripts: PathBuf,
     watcher: Option<RecommendedWatcher>,
     signals: Receiver<WatchSignal>,
-    watch_assets: bool,
-    watch_scripts: bool,
+    watching: bool,
     warned: bool,
     retry_at: Instant,
 }
@@ -58,39 +81,29 @@ impl Sources {
             std::env::current_dir()?.join(assets)
         };
         let assets = assets.canonicalize().unwrap_or(assets);
-        let scripts = assets.join("scripts");
         let (sender, signals) = mpsc::channel();
-        let watched_scripts = scripts.clone();
-        let watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-            let signal = match result {
-                Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
-                Ok(event) if event.paths.contains(&watched_scripts) => {
-                    WatchSignal::ScriptsDirectory
+        let watched_assets = assets.clone();
+        let watcher = RecommendedWatcher::new(
+            move |result: notify::Result<Event>| {
+                let signal = match result {
+                    Ok(event) => watch_signal(&watched_assets, &event),
+                    Err(_) => Some(WatchSignal::Root),
+                };
+                if let Some(signal) = signal {
+                    let _ = sender.send(signal);
                 }
-                Ok(event)
-                    if event
-                        .paths
-                        .iter()
-                        .any(|path| path.starts_with(&watched_scripts)) =>
-                {
-                    WatchSignal::Source
-                }
-                Ok(_) => return,
-                Err(_) => WatchSignal::ScriptsDirectory,
-            };
-            let _ = sender.send(signal);
-        });
+            },
+            Config::default().with_follow_symlinks(false),
+        );
         let warned = watcher.is_err();
         if let Err(error) = &watcher {
             tracing::warn!(%error, "Luau file watcher unavailable; checking changed scripts by polling");
         }
         let mut this = Self {
             assets,
-            scripts,
             watcher: watcher.ok(),
             signals,
-            watch_assets: false,
-            watch_scripts: false,
+            watching: false,
             warned,
             retry_at: Instant::now(),
         };
@@ -98,18 +111,18 @@ impl Sources {
         Ok(this)
     }
 
-    /// Drain notifications before running hooks. Watch the asset root only for
-    /// creation/replacement of scripts/, not its other asset subdirectories.
+    /// Drain notifications before running hooks. A generated script is placed
+    /// beside its blueprint, not necessarily in assets/scripts.
     pub(crate) fn poll_changes(&mut self) -> bool {
         let mut directory = false;
         let mut source = false;
         for signal in self.signals.try_iter() {
             match signal {
-                WatchSignal::ScriptsDirectory => directory = true,
+                WatchSignal::Root => directory = true,
                 WatchSignal::Source => source = true,
             }
         }
-        let needs_retry = !self.watch_assets || !self.watch_scripts;
+        let needs_retry = !self.watching;
         if directory || (needs_retry && Instant::now() >= self.retry_at) {
             self.refresh_watches(directory);
             return true;
@@ -122,9 +135,13 @@ impl Sources {
         let Some(watcher) = &mut self.watcher else {
             return;
         };
-        if !self.watch_assets && self.assets.is_dir() {
-            match watcher.watch(&self.assets, RecursiveMode::NonRecursive) {
-                Ok(()) => self.watch_assets = true,
+        if directory_changed && self.watching {
+            let _ = watcher.unwatch(&self.assets);
+            self.watching = false;
+        }
+        if !self.watching && self.assets.is_dir() {
+            match watcher.watch(&self.assets, RecursiveMode::Recursive) {
+                Ok(()) => self.watching = true,
                 Err(error) if !self.warned => {
                     self.warned = true;
                     tracing::warn!(%error, "could not watch the assets directory for Luau reloads");
@@ -132,26 +149,6 @@ impl Sources {
                 Err(_) => {}
             }
         }
-        if directory_changed && self.watch_scripts {
-            let _ = watcher.unwatch(&self.scripts);
-            self.watch_scripts = false;
-        }
-        if !self.watch_scripts
-            && fs::symlink_metadata(&self.scripts).is_ok_and(|meta| meta.file_type().is_dir())
-        {
-            match watcher.watch(&self.scripts, RecursiveMode::Recursive) {
-                Ok(()) => self.watch_scripts = true,
-                Err(error) if !self.warned => {
-                    self.warned = true;
-                    tracing::warn!(%error, "could not watch assets/scripts for Luau reloads");
-                }
-                Err(_) => {}
-            }
-        }
-    }
-
-    pub(crate) fn watched_path(path: &AssetPath) -> bool {
-        Path::new(&path.to_string()).starts_with("scripts")
     }
 
     pub(crate) fn read(&self, path: &AssetPath) -> SourceRevision {
@@ -192,6 +189,26 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watcher_recognizes_generated_scripts_anywhere_below_asset_root() {
+        let root = Path::new("assets");
+        let event =
+            |file: &str| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(file.into());
+        assert_eq!(
+            watch_signal(root, &event("assets/levels/blueprints/mover.LUAU")),
+            Some(WatchSignal::Source)
+        );
+        assert_eq!(
+            watch_signal(root, &event("assets/levels/blueprints/mover.bp.ron")),
+            None
+        );
+        assert_eq!(watch_signal(root, &event("other/mover.luau")), None);
+        assert_eq!(
+            watch_signal(root, &event("assets")),
+            Some(WatchSignal::Root)
+        );
+    }
 
     #[test]
     fn script_path_normalizes_separators_and_rejects_non_files() {

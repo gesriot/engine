@@ -265,10 +265,15 @@ fn validate_address(address: &AssetPath) -> Result<PathBuf> {
     );
     let path = PathBuf::from(text);
     ensure!(
-        path.extension()
-            .and_then(|part| part.to_str())
-            .is_some_and(|part| part.eq_ignore_ascii_case("ron")),
-        "scene files must end in .ron"
+        !path
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".bp.ron")
+            && path
+                .extension()
+                .and_then(|part| part.to_str())
+                .is_some_and(|part| part.eq_ignore_ascii_case("ron")),
+        "select a scene .ron file, not a .bp.ron blueprint"
     );
     Ok(path)
 }
@@ -324,6 +329,8 @@ mod tests {
         for input in [
             "file.glb",
             "builtin://cube",
+            "blueprints/mover.bp.ron",
+            "blueprints/mover.BP.RON",
             "scenes/file.ron#part",
             "dir/file:stream.ron",
         ] {

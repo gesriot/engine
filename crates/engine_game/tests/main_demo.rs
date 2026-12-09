@@ -10,6 +10,19 @@ use engine_scene::{
 };
 use glam::Vec3;
 
+#[path = "../examples/support/main_scene.rs"]
+mod main_scene;
+
+#[test]
+fn shipped_main_scene_matches_its_generator_byte_for_byte() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    assert_eq!(
+        main_scene::generate(&root)?.to_ron()?.as_bytes(),
+        include_bytes!("../../../assets/scenes/main.ron")
+    );
+    Ok(())
+}
+
 fn position(scene: &Scene, entity: Entity) -> Result<Vec3> {
     Ok(scene
         .component::<Transform>(entity)
@@ -35,6 +48,7 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     let floor_id = find("Courtyard floor")?;
     let level_id = find("demo_level")?;
     let cube_id = find("Vermilion cube")?;
+    let mover_id = find("Blueprint mover")?;
     let entity = |id| -> Result<_> {
         scene
             .entity_by_uuid(id)
@@ -44,6 +58,7 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     let camera = entity(camera_id)?;
     let floor = entity(floor_id)?;
     let cube = entity(cube_id)?;
+    let mover = entity(mover_id)?;
     let level = entity(level_id)?;
     let mut camera_traversal = Vec::new();
     let (camera_world, lens) = scene
@@ -80,6 +95,7 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
         "models/demo_level.glb#mesh0.0"
     );
     let y_before = position(&scene, cube)?.y;
+    let x_mover_before = position(&scene, mover)?.x;
     drop(floor_collider);
 
     let mut simulation = Simulation::new(scene);
@@ -89,6 +105,7 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     }
     assert!(!simulation.is_script_faulted(player_id));
     assert!(!simulation.is_script_faulted(camera_id));
+    assert!(!simulation.is_script_faulted(mover_id));
 
     let scene = simulation.scene();
     let player_position = position(scene, player)?;
@@ -100,6 +117,11 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     assert!(
         position(scene, cube)?.y < y_before - 1.0,
         "authored dynamic prop did not fall"
+    );
+    let mover_settled = position(scene, mover)?;
+    assert!(
+        mover_settled.x > x_mover_before + 0.5,
+        "generated OnUpdate hook must move the blueprint actor"
     );
     assert!(
         (camera_position - player_position).abs_diff_eq(Vec3::new(4.4, 5.4, 6.8), 0.035),
@@ -114,6 +136,7 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     let mut input = InputState::default();
     input.press(Key::W);
     input.press(Key::Space);
+    input.press(Key::J);
     for _ in 0..8 {
         simulation.tick_with_input(tick, &assets, &mut input)?;
     }
@@ -123,5 +146,9 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
         "Space must jump from this TriMesh floor"
     );
     assert!(moved.z < player_position.z - 0.06, "W must move toward -Z");
+    assert!(
+        position(simulation.scene(), mover)?.y > mover_settled.y + 0.08,
+        "J must trigger the generated blueprint's jump impulse"
+    );
     Ok(())
 }

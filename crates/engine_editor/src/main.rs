@@ -1,6 +1,7 @@
 //! Native editor window with one docked viewport.
 
 mod asset_browser;
+mod blueprint;
 mod camera;
 mod console;
 mod dock;

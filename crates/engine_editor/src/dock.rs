@@ -7,6 +7,8 @@ use engine_render::{RenderStats, RenderTimings, ViewportSettings};
 use glam::Vec2;
 
 use crate::{
+    asset_browser::AssetAction,
+    blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::Hierarchy,
@@ -23,6 +25,7 @@ enum Tab {
     Inspector,
     Console,
     Assets,
+    Blueprint,
     Stats,
 }
 
@@ -34,6 +37,7 @@ impl Tab {
             Self::Inspector => "Inspector",
             Self::Console => "Console",
             Self::Assets => "Asset Browser",
+            Self::Blueprint => "Blueprint",
             Self::Stats => "Stats",
         }
     }
@@ -47,6 +51,7 @@ pub struct EditorDock {
     viewport_settings: ViewportSettings,
     render_stats: RenderStats,
     stats_panel: StatsPanel,
+    blueprint: BlueprintEditor,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -66,7 +71,7 @@ impl Default for EditorDock {
         let [top, _] = tree.split_below(
             NodeIndex::root(),
             0.74,
-            vec![Tab::Console, Tab::Assets, Tab::Stats],
+            vec![Tab::Console, Tab::Assets, Tab::Blueprint, Tab::Stats],
         );
         let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
         tree.split_right(center, 0.75, vec![Tab::Inspector]);
@@ -78,6 +83,7 @@ impl Default for EditorDock {
             viewport_settings: ViewportSettings::default(),
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
+            blueprint: BlueprintEditor::default(),
         }
     }
 }
@@ -141,6 +147,8 @@ impl EditorDock {
             settings: &mut self.viewport_settings,
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
+            blueprint: &mut self.blueprint,
+            focus_blueprint: false,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -150,6 +158,12 @@ impl EditorDock {
                     .show_leaf_close_all_buttons(false)
                     .show_inside(ui, &mut viewer);
             });
+        if viewer.focus_blueprint
+            && let Some(tab) = self.state.find_tab(&Tab::Blueprint)
+            && let Err(error) = self.state.set_active_tab(tab)
+        {
+            tracing::error!(%error, "Could not focus Blueprint tab");
+        }
         if !viewer.inspector_visible
             && let Err(error) = viewer.editor.finish_edit()
         {
@@ -187,6 +201,8 @@ struct Viewer<'a> {
     settings: &'a mut ViewportSettings,
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
+    blueprint: &'a mut BlueprintEditor,
+    focus_blueprint: bool,
     viewport_texture: TextureId,
     input: ViewportInput,
 }
@@ -211,7 +227,7 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
-        [!matches!(tab, Tab::Viewport | Tab::Console); 2]
+        [!matches!(tab, Tab::Viewport | Tab::Console | Tab::Blueprint); 2]
     }
 
     fn ui(&mut self, ui: &mut Ui, tab: &mut Tab) {
@@ -225,10 +241,27 @@ impl TabViewer for Viewer<'_> {
             Tab::Console => return self.editor.console.show(ui, &self.editor.logs),
             Tab::Stats => return self.stats_panel.show(ui),
             Tab::Assets => {
-                if let Some(path) = self.editor.asset_browser.show(ui)
-                    && let Err(error) = self.editor.import_gltf(&path, None)
-                {
-                    tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
+                let request = match self.editor.asset_browser.show(ui) {
+                    Some(AssetAction::Import(path)) => {
+                        if let Err(error) = self.editor.import_gltf(&path, None) {
+                            tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
+                        }
+                        None
+                    }
+                    Some(AssetAction::OpenBlueprint(path)) => Some(OpenRequest::Existing(path)),
+                    Some(AssetAction::NewBlueprint) => Some(OpenRequest::New),
+                    None => None,
+                };
+                if let Some(request) = request {
+                    self.blueprint
+                        .request(self.editor.asset_browser.root(), request);
+                    self.focus_blueprint = true;
+                }
+                return;
+            }
+            Tab::Blueprint => {
+                if self.blueprint.show(ui, self.editor.asset_browser.root()) {
+                    self.editor.asset_browser.refresh();
                 }
                 return;
             }

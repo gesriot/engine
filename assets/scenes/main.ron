@@ -680,5 +680,59 @@
                 },
             },
         ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000012",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat6",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": true,
+                    "mass": 1.0,
+                },
+                "ScriptComponent": {
+                    "path": "blueprints/mover.luau",
+                },
+                "Tag": "Blueprint mover",
+                "Transform": {
+                    "position": [
+                        -0.55,
+                        1.35,
+                        -1.45,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.68,
+                        0.68,
+                        0.68,
+                    ],
+                },
+            },
+        ),
     ],
 )

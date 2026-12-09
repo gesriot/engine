@@ -1,0 +1,310 @@
+(
+    version: 1,
+    next_node_id: 18,
+    nodes: [
+        (
+            id: 1,
+            kind: OnUpdate,
+            position: (25.0, 40.0),
+            constants: {},
+        ),
+        (
+            id: 2,
+            kind: Multiply(Number),
+            position: (275.0, 40.0),
+            constants: {
+                "a": Number(0.0),
+                "b": Number(0.45),
+            },
+        ),
+        (
+            id: 3,
+            kind: MakeVec3,
+            position: (525.0, 40.0),
+            constants: {
+                "x": Number(0.0),
+                "y": Number(0.0),
+                "z": Number(0.0),
+            },
+        ),
+        (
+            id: 4,
+            kind: Translate,
+            position: (775.0, 40.0),
+            constants: {
+                "value": Vec3((0.0, 0.0, 0.0)),
+            },
+        ),
+        (
+            id: 5,
+            kind: IsKeyDown,
+            position: (250.0, 260.0),
+            constants: {
+                "key": String("J"),
+            },
+        ),
+        (
+            id: 6,
+            kind: Branch,
+            position: (1025.0, 40.0),
+            constants: {
+                "condition": Bool(false),
+            },
+        ),
+        (
+            id: 7,
+            kind: GetState("jump_held"),
+            position: (25.0, 435.0),
+            constants: {},
+        ),
+        (
+            id: 8,
+            kind: Not,
+            position: (275.0, 435.0),
+            constants: {
+                "value": Bool(false),
+            },
+        ),
+        (
+            id: 9,
+            kind: Branch,
+            position: (1280.0, 40.0),
+            constants: {
+                "condition": Bool(false),
+            },
+        ),
+        (
+            id: 10,
+            kind: ApplyImpulse,
+            position: (1530.0, 40.0),
+            constants: {
+                "value": Vec3((0.0, 2.4, 0.0)),
+            },
+        ),
+        (
+            id: 11,
+            kind: SetState("jump_held"),
+            position: (1780.0, 40.0),
+            constants: {
+                "value": Bool(true),
+            },
+        ),
+        (
+            id: 12,
+            kind: SetState("jump_held"),
+            position: (1275.0, 260.0),
+            constants: {
+                "value": Bool(false),
+            },
+        ),
+        (
+            id: 13,
+            kind: OnCollisionEnter,
+            position: (25.0, 670.0),
+            constants: {},
+        ),
+        (
+            id: 14,
+            kind: GetState("collisions"),
+            position: (25.0, 845.0),
+            constants: {},
+        ),
+        (
+            id: 15,
+            kind: Add(Number),
+            position: (275.0, 845.0),
+            constants: {
+                "a": Number(0.0),
+                "b": Number(1.0),
+            },
+        ),
+        (
+            id: 16,
+            kind: SetState("collisions"),
+            position: (525.0, 670.0),
+            constants: {
+                "value": Number(0.0),
+            },
+        ),
+        (
+            id: 17,
+            kind: Log,
+            position: (775.0, 670.0),
+            constants: {
+                "message": String("Mover blueprint collision"),
+            },
+        ),
+    ],
+    links: [
+        (
+            from: (
+                node: 1,
+                pin: "dt",
+            ),
+            to: (
+                node: 2,
+                pin: "a",
+            ),
+        ),
+        (
+            from: (
+                node: 1,
+                pin: "exec",
+            ),
+            to: (
+                node: 4,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 2,
+                pin: "value",
+            ),
+            to: (
+                node: 3,
+                pin: "x",
+            ),
+        ),
+        (
+            from: (
+                node: 3,
+                pin: "value",
+            ),
+            to: (
+                node: 4,
+                pin: "value",
+            ),
+        ),
+        (
+            from: (
+                node: 4,
+                pin: "next",
+            ),
+            to: (
+                node: 6,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 5,
+                pin: "value",
+            ),
+            to: (
+                node: 6,
+                pin: "condition",
+            ),
+        ),
+        (
+            from: (
+                node: 6,
+                pin: "else",
+            ),
+            to: (
+                node: 12,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 6,
+                pin: "then",
+            ),
+            to: (
+                node: 9,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 7,
+                pin: "value",
+            ),
+            to: (
+                node: 8,
+                pin: "value",
+            ),
+        ),
+        (
+            from: (
+                node: 8,
+                pin: "result",
+            ),
+            to: (
+                node: 9,
+                pin: "condition",
+            ),
+        ),
+        (
+            from: (
+                node: 9,
+                pin: "then",
+            ),
+            to: (
+                node: 10,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 10,
+                pin: "next",
+            ),
+            to: (
+                node: 11,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 13,
+                pin: "exec",
+            ),
+            to: (
+                node: 16,
+                pin: "exec",
+            ),
+        ),
+        (
+            from: (
+                node: 14,
+                pin: "value",
+            ),
+            to: (
+                node: 15,
+                pin: "a",
+            ),
+        ),
+        (
+            from: (
+                node: 15,
+                pin: "value",
+            ),
+            to: (
+                node: 16,
+                pin: "value",
+            ),
+        ),
+        (
+            from: (
+                node: 16,
+                pin: "next",
+            ),
+            to: (
+                node: 17,
+                pin: "exec",
+            ),
+        ),
+    ],
+    variables: {
+        "collisions": (
+            value_type: Number,
+            default: Number(0.0),
+        ),
+        "jump_held": (
+            value_type: Bool,
+            default: Bool(false),
+        ),
+    },
+)
