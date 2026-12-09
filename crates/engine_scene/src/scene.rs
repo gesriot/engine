@@ -48,6 +48,10 @@ impl Scene {
         Ok(entity)
     }
 
+    pub fn entity_count(&self) -> usize {
+        self.world.len() as usize
+    }
+
     pub fn entity_by_uuid(&self, uuid: Uuid) -> Option<Entity> {
         self.by_uuid.get(&uuid).copied()
     }
@@ -345,13 +349,37 @@ impl Scene {
         &self,
         mut visit: impl FnMut(RenderGlobalTransform, &MeshComponent),
     ) {
-        for (&pose, mesh) in self
+        self.visit_indexed_render_meshes(|_, pose, mesh| visit(*pose, mesh));
+    }
+
+    /// Visit each renderable mesh with its owning entity and interpolated pose.
+    /// Entity iteration follows ECS storage order, not hierarchy order.
+    pub fn visit_indexed_render_meshes(
+        &self,
+        mut visit: impl FnMut(Entity, &RenderGlobalTransform, &MeshComponent),
+    ) {
+        for (entity, pose, mesh) in self
             .world
-            .query::<(&RenderGlobalTransform, &MeshComponent)>()
+            .query::<(Entity, &RenderGlobalTransform, &MeshComponent)>()
             .iter()
         {
-            visit(pose, mesh);
+            visit(entity, pose, mesh);
         }
+    }
+
+    /// First authored camera in ordered depth-first pre-order. The caller
+    /// validates the lens and pose; an invalid first camera is not skipped.
+    pub fn first_render_camera(
+        &self,
+        scratch: &mut Vec<Entity>,
+    ) -> Option<(RenderGlobalTransform, CameraComponent)> {
+        self.find_in_hierarchy(scratch, |entity| {
+            let camera = self.component::<CameraComponent>(entity)?;
+            let pose = self
+                .component::<RenderGlobalTransform>(entity)
+                .expect("every scene entity with a camera has a render pose");
+            Some((*pose, *camera))
+        })
     }
 
     /// Lights are visited depth-first from the ordered roots, so the first
@@ -410,14 +438,29 @@ impl Scene {
     }
 
     fn visit_in_hierarchy(&self, stack: &mut Vec<Entity>, mut visit: impl FnMut(Entity)) {
+        let _ = self.find_in_hierarchy::<()>(stack, |entity| {
+            visit(entity);
+            None
+        });
+    }
+
+    fn find_in_hierarchy<T>(
+        &self,
+        stack: &mut Vec<Entity>,
+        mut find: impl FnMut(Entity) -> Option<T>,
+    ) -> Option<T> {
         stack.clear();
         stack.extend(self.roots.iter().rev().copied());
         while let Some(entity) = stack.pop() {
-            visit(entity);
+            if let Some(found) = find(entity) {
+                stack.clear();
+                return Some(found);
+            }
             if let Some(children) = self.children(entity) {
                 stack.extend(children.0.iter().rev().copied());
             }
         }
+        None
     }
 
     /// Clone registered components and hierarchy, but not derived world poses.
@@ -1075,6 +1118,123 @@ mod tests {
         );
         scene.despawn_recursive(root)?;
         assert!(scene.world_position_now(child).is_none());
+        Ok(())
+    }
+    #[test]
+    fn first_camera_reads_interpolated_pose_in_hierarchy_preorder() -> Result<(), SceneError> {
+        use crate::RigidBodyComponent;
+
+        let mut scene = Scene::new();
+        let later_root = scene.spawn()?;
+        let sibling = scene.spawn()?;
+        let first_camera = scene.spawn()?;
+        let first_branch = scene.spawn()?;
+        let root = scene.spawn()?;
+        let mut scratch = vec![later_root];
+        assert!(scene.first_render_camera(&mut scratch).is_none());
+        assert!(scratch.is_empty());
+        scene.set_parent_at_index(root, None, 0)?;
+        scene.set_parent(sibling, Some(root))?;
+        scene.set_parent_at_index(first_branch, Some(root), 0)?;
+        scene.set_parent(first_camera, Some(first_branch))?;
+        scene.set_camera(later_root, CameraComponent::default())?;
+        scene.set_camera(sibling, CameraComponent::default())?;
+        let lens = CameraComponent {
+            ev100: 8.0,
+            ..CameraComponent::default()
+        };
+        scene.set_camera(first_camera, lens)?;
+        scene.set_transform(
+            first_branch,
+            Transform {
+                position: Vec3::Y,
+                ..Transform::default()
+            },
+        )?;
+        scene.set_transform(
+            first_camera,
+            Transform {
+                position: Vec3::Z,
+                ..Transform::default()
+            },
+        )?;
+        scene.set_rigid_body(root, RigidBodyComponent::default())?;
+        scene.propagate_transforms();
+        scene.snapshot_physics_transforms();
+        scene.set_transform(
+            root,
+            Transform {
+                position: Vec3::X * 8.0,
+                ..Transform::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        scene.update_render_transforms(0.25);
+
+        let (render, found) = scene
+            .first_render_camera(&mut scratch)
+            .expect("the earliest camera is nested in the first root");
+        assert_eq!(found, lens);
+        assert_eq!(render.0.w_axis.truncate(), Vec3::new(2.0, 1.0, 1.0));
+        assert_eq!(
+            scene.world_position_now(first_camera),
+            Some(Vec3::new(8.0, 1.0, 1.0))
+        );
+        assert!(scratch.is_empty());
+
+        // A camera on the root itself wins over its descendants, even if its
+        // parameters are invalid; scene traversal does not validate the lens.
+        let invalid_lens = CameraComponent { near: 0.0, ..lens };
+        scene.set_camera(root, invalid_lens)?;
+        let (render, found) = scene
+            .first_render_camera(&mut scratch)
+            .expect("the root camera precedes all its descendants");
+        assert_eq!(found, invalid_lens);
+        assert_eq!(render.0.w_axis.truncate(), Vec3::X * 2.0);
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_render_meshes_expose_the_owning_entity_and_same_pose() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        assert_eq!(scene.entity_count(), 0);
+        let entity = scene.spawn()?;
+        let parent = scene.spawn()?;
+        let unrelated = scene.spawn()?;
+        scene.set_parent(entity, Some(parent))?;
+        let assets = AssetServer::new()?;
+        let mesh = MeshComponent::new(assets.missing_mesh(), assets.missing_material());
+        scene.set_mesh(entity, mesh.clone())?;
+        scene.set_transform(
+            parent,
+            Transform {
+                position: Vec3::X,
+                ..Transform::default()
+            },
+        )?;
+        scene.set_transform(
+            entity,
+            Transform {
+                position: Vec3::Z,
+                ..Transform::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        assert_eq!(scene.entity_count(), 3);
+        let expected_pose = RenderGlobalTransform(Mat4::from_translation(Vec3::X + Vec3::Z));
+        let mut indexed = Vec::new();
+        scene.visit_indexed_render_meshes(|entity, pose, mesh| {
+            indexed.push((entity, *pose, mesh.clone()))
+        });
+        assert_eq!(indexed, [(entity, expected_pose, mesh.clone())]);
+        let mut unindexed = Vec::new();
+        scene.visit_render_meshes(|pose, mesh| unindexed.push((pose, mesh.clone())));
+        assert_eq!(unindexed, [(expected_pose, mesh)]);
+
+        scene.despawn_recursive(unrelated)?;
+        assert_eq!(scene.entity_count(), 2);
+        scene.despawn_recursive(parent)?;
+        assert_eq!(scene.entity_count(), 0);
         Ok(())
     }
 }

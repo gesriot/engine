@@ -4,10 +4,13 @@ mod asset_browser;
 mod camera;
 mod console;
 mod dock;
+#[path = "../../shared/game_input.rs"]
 mod game_input;
+mod gizmo;
 mod hierarchy;
 mod inspector;
 mod state;
+mod stats;
 mod toolbar;
 mod undo;
 
@@ -18,9 +21,10 @@ use camera::{CameraInput, EditorCamera};
 use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Key, Time, logging};
 use engine_render::{
-    GpuContext, PbrFrame, PbrRenderer, RenderStats, ViewportCamera, ViewportTarget, WindowSurface,
+    GpuContext, PbrFrame, PbrRenderer, PickingRay, RenderStats, RenderTimings, ViewportCamera,
+    ViewportTarget, WindowSurface,
 };
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use state::{EditorMode, EditorState};
 use winit::{
     application::ApplicationHandler,
@@ -50,6 +54,7 @@ struct EditorWindow {
     viewport_texture: egui::TextureId,
     dock: EditorDock,
     camera: EditorCamera,
+    last_pick_frame: Option<PickFrame>,
     time: Time,
     keys: InputState<KeyCode>,
     gameplay_input: InputState<Key>,
@@ -61,6 +66,13 @@ struct EditorWindow {
     cursor_grabbed: bool,
     warned_grab: bool,
     zoom_scroll_active: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PickFrame {
+    view_projection: Mat4,
+    mode: EditorMode,
+    asset_revision: u64,
 }
 
 impl EditorWindow {
@@ -127,6 +139,7 @@ impl EditorWindow {
             viewport_texture,
             dock: EditorDock::default(),
             camera: EditorCamera::default(),
+            last_pick_frame: None,
             time: Time::default(),
             keys: InputState::default(),
             gameplay_input: InputState::default(),
@@ -212,16 +225,23 @@ impl EditorWindow {
             .any(|event| matches!(event, egui::Event::MouseWheel { .. }));
         let mut interaction = ViewportInput::default();
         let mut first_pass = true;
+        let max_dimension = self.gpu.device.limits().max_texture_dimension_2d;
         let mut output = self.egui_ctx.run_ui(raw, |ui| {
-            let this_pass = self
-                .dock
-                .show(ui, self.viewport_texture, state, self.flying);
+            let this_pass = self.dock.show(
+                ui,
+                self.viewport_texture,
+                state,
+                self.flying,
+                self.camera,
+                max_dimension,
+            );
             interaction.pixels = this_pass.pixels;
             interaction.hovered = this_pass.hovered;
             interaction.game_focus = this_pass.game_focus;
             if first_pass {
                 interaction.start_flight = this_pass.start_flight;
                 interaction.scroll_points = this_pass.scroll_points;
+                interaction.pick_uv = this_pass.pick_uv;
                 first_pass = false;
             }
         });
@@ -239,9 +259,28 @@ impl EditorWindow {
         } else {
             self.reset_gameplay_focus();
         }
-        if let Err(error) = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input) {
-            tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
+        // The egui image the user clicked is the last completed viewport frame.
+        // Ignore a result belonging to another loaded scene or simulation world.
+        if !self.flying
+            && self.focused
+            && let (Some(uv), Some(frame)) = (interaction.pick_uv, self.last_pick_frame)
+            && frame.mode == state.mode()
+            && frame.asset_revision == state.asset_cache_revision()
+            && let Some(ray) = PickingRay::from_viewport(frame.view_projection, uv)
+        {
+            let selection = self
+                .renderer
+                .pick_last_frame(ray, &state.assets)
+                .and_then(|entity| state.scene().uuid(entity));
+            if let Err(error) = state.select_from_viewport(selection) {
+                tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
+            }
         }
+        let simulation_timings = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input)
+            .unwrap_or_else(|error| {
+                tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
+                Default::default()
+            });
         self.gameplay_input.end_frame();
         let title = state.title();
         if self.title != title {
@@ -323,28 +362,42 @@ impl EditorWindow {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("3D viewport then editor GUI"),
             });
-        if viewport_visible {
+        let (render_stats, render_timings) = if viewport_visible {
             let [width, height] = self.viewport.size();
             let projection = EditorCamera::projection(width as f32 / height as f32);
+            let view_projection = projection * self.camera.view();
             self.renderer.encode(
                 &self.gpu.device,
                 &self.gpu.queue,
                 &mut encoder,
                 PbrFrame {
-                    target: &self.viewport,
+                    target: (&self.viewport).into(),
                     scene: state.scene(),
                     assets: &state.assets,
                     camera: ViewportCamera {
-                        view_projection: projection * self.camera.view(),
+                        view_projection,
                         position: self.camera.position,
                     },
                     settings: self.dock.viewport_settings(),
                 },
             )?;
-            self.dock.set_render_stats(self.renderer.stats());
+            self.last_pick_frame = Some(PickFrame {
+                view_projection,
+                mode: state.mode(),
+                asset_revision: state.asset_cache_revision(),
+            });
+            (self.renderer.stats(), self.renderer.cpu_timings())
         } else {
-            self.dock.set_render_stats(RenderStats::default());
-        }
+            self.last_pick_frame = None;
+            (RenderStats::default(), RenderTimings::default())
+        };
+        self.dock.record_stats(
+            self.time.raw_delta(),
+            simulation_timings,
+            render_timings,
+            render_stats,
+            state.scene().entity_count(),
+        );
         let callbacks = self.egui_renderer.update_buffers(
             &self.gpu.device,
             &self.gpu.queue,

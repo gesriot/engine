@@ -1,0 +1,684 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000001",
+            parent: None,
+            components: {
+                "Tag": "demo_level",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000002",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh0.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat0",
+                    "mesh": "models/demo_level.glb#mesh0.0",
+                },
+                "Tag": "Courtyard floor",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000003",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh1.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "models/demo_level.glb#mesh1.0",
+                },
+                "Tag": "West ramp",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000004",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh2.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "models/demo_level.glb#mesh2.0",
+                },
+                "Tag": "West landing",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000005",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh3.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "models/demo_level.glb#mesh3.0",
+                },
+                "Tag": "East ramp",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000006",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh4.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "models/demo_level.glb#mesh4.0",
+                },
+                "Tag": "East landing",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000007",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh5.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "models/demo_level.glb#mesh5.0",
+                },
+                "Tag": "West wall",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000008",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh6.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "models/demo_level.glb#mesh6.0",
+                },
+                "Tag": "East wall",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000009",
+            parent: Some("00000000-0000-0000-0000-000000000001"),
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/demo_level.glb#mesh7.0",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "models/demo_level.glb#mesh7.0",
+                },
+                "Tag": "North wall",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000a",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Vermilion cube",
+                "Transform": {
+                    "position": [
+                        -2.1,
+                        2.4,
+                        0.25,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.06994285,
+                        0.0,
+                        0.997551,
+                    ],
+                    "scale": [
+                        0.88,
+                        0.88,
+                        0.88,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000b",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Marigold cube",
+                "Transform": {
+                    "position": [
+                        2.18,
+                        2.0,
+                        -0.8,
+                    ],
+                    "rotation": [
+                        0.0,
+                        -0.17902958,
+                        0.0,
+                        0.9838437,
+                    ],
+                    "scale": [
+                        0.72,
+                        0.72,
+                        0.72,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000c",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat6",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Chartreuse cube",
+                "Transform": {
+                    "position": [
+                        -2.25,
+                        1.7,
+                        -2.45,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.25708055,
+                        0.0,
+                        0.96638995,
+                    ],
+                    "scale": [
+                        1.02,
+                        1.02,
+                        1.02,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000d",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Landing cube",
+                "Transform": {
+                    "position": [
+                        4.9,
+                        2.9,
+                        -3.53,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.17902958,
+                        0.0,
+                        0.9838437,
+                    ],
+                    "scale": [
+                        0.84,
+                        0.84,
+                        0.84,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000e",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.0,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_height": 0.5,
+                        "kind": "Capsule",
+                        "radius": 0.3,
+                    },
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 4.0,
+                    "lock_rotations": true,
+                    "mass": 1.0,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/player.luau",
+                },
+                "Tag": "Player",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.2,
+                        3.2,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000f",
+            parent: Some("00000000-0000-0000-0000-00000000000e"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Player visual",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.59,
+                        1.56,
+                        0.59,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000010",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "intensity": 10000.0,
+                    "kind": {
+                        "kind": "Directional",
+                    },
+                },
+                "Tag": "Sun",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        -0.4296117,
+                        0.34368935,
+                        0.0,
+                        0.8350518,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000011",
+            parent: None,
+            components: {
+                "CameraComponent": {
+                    "ev100": 9.7,
+                    "far": 80.0,
+                    "near": 0.1,
+                    "vertical_fov": 0.9250245,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/camera_follow.luau",
+                },
+                "Tag": "Chase camera",
+                "Transform": {
+                    "position": [
+                        4.4,
+                        6.6000004,
+                        10.0,
+                    ],
+                    "rotation": [
+                        -0.23284134,
+                        0.26245126,
+                        0.065417655,
+                        0.9341439,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

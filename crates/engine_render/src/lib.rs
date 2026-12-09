@@ -26,6 +26,7 @@ mod ibl_tests;
 #[cfg(test)]
 mod mirrored_tests;
 mod pbr;
+mod picking;
 #[cfg(test)]
 mod render_tests;
 mod shadow;
@@ -35,7 +36,11 @@ mod shadow_tests;
 mod texture;
 mod viewport;
 
-pub use pbr::{PbrFrame, PbrRenderer, RenderError, RenderStats, ViewportCamera, ViewportSettings};
+pub use pbr::{
+    PbrFrame, PbrRenderer, PbrTarget, RenderError, RenderStats, RenderTimings, ViewportCamera,
+    ViewportSettings,
+};
+pub use picking::PickingRay;
 pub use viewport::ViewportTarget;
 
 /// Owns the device independently of any individual swapchain.
@@ -82,6 +87,10 @@ pub struct WindowFrame {
 impl WindowFrame {
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.texture.texture.format()
     }
 
     pub fn size(&self) -> [u32; 2] {
@@ -241,7 +250,7 @@ where
                         .get_capabilities(&gpu.adapter)
                         .formats
                         .contains(&self.config.format),
-                    "recreated surface no longer supports the editor framebuffer format"
+                    "recreated surface no longer supports the chosen framebuffer format"
                 );
                 config.format = self.config.format;
                 self.config = config;

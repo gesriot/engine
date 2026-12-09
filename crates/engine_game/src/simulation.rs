@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine_assets::AssetServer;
 use engine_core::{InputState, Key, MAX_FRAME_DELTA};
@@ -21,6 +21,13 @@ pub enum SimulationError {
     ScriptRuntime(#[from] ScriptingError),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SimulationTimings {
+    pub hierarchy: Duration,
+    pub physics: Duration,
+    pub luau: Duration,
+}
+
 pub struct Simulation {
     // The context is absent only during a synchronous Lua phase. Moving it
     // into and back out of Lua keeps existing allocations and avoids a scope
@@ -28,6 +35,7 @@ pub struct Simulation {
     context: Option<ScriptContext>,
     scripts: Option<ScriptRuntime>,
     accumulator: f64,
+    timings: SimulationTimings,
 }
 
 impl Simulation {
@@ -37,6 +45,7 @@ impl Simulation {
             context: Some(ScriptContext::new(scene)),
             scripts: None,
             accumulator: 0.0,
+            timings: SimulationTimings::default(),
         }
     }
 
@@ -64,6 +73,10 @@ impl Simulation {
         &self.context().physics
     }
 
+    pub fn timings(&self) -> SimulationTimings {
+        self.timings
+    }
+
     pub fn is_script_faulted(&self, uuid: Uuid) -> bool {
         self.scripts
             .as_ref()
@@ -85,6 +98,7 @@ impl Simulation {
     }
 
     pub fn tick(&mut self, raw_dt: Duration, assets: &AssetServer) -> Result<(), SimulationError> {
+        self.timings = SimulationTimings::default();
         let result = self.tick_active(raw_dt.min(MAX_FRAME_DELTA), assets);
         self.context_mut().input.end_frame();
         result
@@ -92,48 +106,60 @@ impl Simulation {
 
     fn tick_active(&mut self, dt: Duration, assets: &AssetServer) -> Result<(), SimulationError> {
         if self.scripts.is_none() && self.scene().has_scripts() {
+            let start = Instant::now();
             self.scripts = Some(ScriptRuntime::new(assets.root())?);
+            self.timings.luau += start.elapsed();
         }
-        self.run_phase(ScriptPhase::Begin);
-        self.context_mut().flush_commands()?;
-        self.run_phase(ScriptPhase::Update(dt.as_secs_f32()));
-        self.context_mut().flush_commands()?;
+        self.run_phase(ScriptPhase::Begin)?;
+        self.run_phase(ScriptPhase::Update(dt.as_secs_f32()))?;
 
         self.accumulator += dt.as_secs_f64();
         while self.accumulator + f64::EPSILON >= FIXED_SECONDS {
+            let start = Instant::now();
             self.scene_mut().snapshot_physics_transforms();
-            self.run_phase(ScriptPhase::Fixed(FIXED_DT));
+            self.timings.physics += start.elapsed();
+            self.run_phase(ScriptPhase::Fixed(FIXED_DT))?;
+            let start = Instant::now();
             let context = self.context_mut();
-            context.flush_commands()?;
             context.physics.sync_in(&mut context.scene, assets)?;
             context.apply_physics_commands();
             context.physics.step();
             context.physics.sync_out(&mut context.scene);
+            self.timings.physics += start.elapsed();
             self.accumulator = (self.accumulator - FIXED_SECONDS).max(0.0);
             if !self.physics().events().is_empty() {
-                self.run_phase(ScriptPhase::Collisions);
-                self.context_mut().flush_commands()?;
+                self.run_phase(ScriptPhase::Collisions)?;
             }
         }
         let alpha = self.alpha();
+        let start = Instant::now();
         self.scene_mut().propagate_transforms();
         self.scene_mut().update_render_transforms(alpha);
+        self.timings.hierarchy += start.elapsed();
         Ok(())
     }
 
-    fn run_phase(&mut self, phase: ScriptPhase) {
+    fn run_phase(&mut self, phase: ScriptPhase) -> Result<(), SimulationError> {
         if let Some(scripts) = &mut self.scripts {
+            let start = Instant::now();
             let context = self
                 .context
                 .take()
                 .expect("Lua phases are synchronous and not nested");
             self.context = Some(scripts.run_phase(context, phase));
+            let result = self.context_mut().flush_commands();
+            self.timings.luau += start.elapsed();
+            result?;
         }
+        Ok(())
     }
 
     pub fn tick_paused(&mut self) {
         // No script or fixed step; preserve the accumulator and frozen poses.
+        self.timings = SimulationTimings::default();
+        let start = Instant::now();
         self.scene_mut().prepare_paused_physics();
+        self.timings.hierarchy = start.elapsed();
     }
 
     fn alpha(&self) -> f32 {
@@ -299,6 +325,8 @@ mod tests {
         assert_eq!(frozen, render_pos(&sim, falling));
         assert_eq!(expected_alpha, sim.alpha());
         assert_eq!(render_pos(&sim, edited), Vec3::X * 5.0);
+        assert_eq!(sim.timings().physics, Duration::ZERO);
+        assert_eq!(sim.timings().luau, Duration::ZERO);
         Ok(())
     }
 }

@@ -195,6 +195,40 @@ mod tests {
     }
 
     #[test]
+    fn version_one_scene_without_camera_exposure_gets_the_current_default() -> Result<(), SceneError>
+    {
+        let uuid = Uuid::new_v4();
+        let mut entity = record(uuid, None);
+        entity.components.insert(
+            "CameraComponent".into(),
+            ron::from_str(r#"{"vertical_fov":1.25,"near":0.25,"far":500.0}"#)?,
+        );
+        let old_text = scene_file(vec![entity]).to_ron()?;
+        assert!(!old_text.contains("ev100"));
+        let registry = ComponentRegistry::new();
+        let mut assets = AssetServer::new()?;
+        let scene = SceneFile::from_ron(&old_text)?
+            .into_scene(&mut DeserializeContext::new(&mut assets), &registry)?;
+        let entity = scene
+            .entity_by_uuid(uuid)
+            .expect("the legacy camera keeps its UUID");
+        assert_eq!(
+            scene.component::<CameraComponent>(entity).as_deref(),
+            Some(&CameraComponent {
+                vertical_fov: 1.25,
+                near: 0.25,
+                far: 500.0,
+                ev100: 9.7
+            })
+        );
+        let migrated =
+            SceneFile::from_scene(&scene, &SerializeContext { assets: &assets }, &registry)?;
+        assert_eq!(migrated.version, 1);
+        assert!(migrated.to_ron()?.contains("ev100"));
+        Ok(())
+    }
+
+    #[test]
     fn round_trip_preserves_all_components_and_canonical_text() -> Result<(), SceneError> {
         let mut scene = Scene::new();
         let registry = ComponentRegistry::new();

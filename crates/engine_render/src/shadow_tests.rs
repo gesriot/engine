@@ -86,7 +86,7 @@ fn frame(
         &gpu.queue,
         &mut encoder,
         PbrFrame {
-            target: viewport,
+            target: viewport.into(),
             scene,
             assets,
             camera,

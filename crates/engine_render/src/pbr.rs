@@ -1,21 +1,26 @@
-//! Scene rendering into a linear HDR attachment, then ACES into the gamma-coded viewport.
+//! Shared HDR rendering and ACES output to an editor viewport or acquired surface.
 
-use std::ops::Range;
+use std::{
+    collections::HashMap,
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle};
+use engine_assets::{AlphaMode, AssetServer, EnvironmentMapData, Handle, MeshData};
 use engine_core::Frustum;
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    ViewportTarget,
+    ViewportTarget, WindowFrame,
     batch::{self, DrawItem, DrawKey},
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
     collider_wire::{self, WireVertex},
     culling::{CullCandidate, Visibility},
     ibl::{BakedEnvironment, IblBaker},
+    picking::{self, PickingRay},
     shadow::{self, ShadowMap},
     shadow_math::fit_directional_shadow,
 };
@@ -84,8 +89,58 @@ pub struct RenderStats {
     pub shadow_draw_calls: usize,
 }
 
+/// CPU measurements for the last successfully encoded frame; no GPU waits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderTimings {
+    pub camera_culling: Duration,
+    pub shadow_culling: Duration,
+    pub buffer_preparation: Duration,
+}
+
+/// Destination for the final tone-map pass. A surface frame is used directly;
+/// it does not need an intermediate viewport texture in the runtime.
+#[derive(Clone, Copy)]
+pub struct PbrTarget<'a> {
+    view: &'a wgpu::TextureView,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+}
+
+impl<'a> From<&'a ViewportTarget> for PbrTarget<'a> {
+    fn from(target: &'a ViewportTarget) -> Self {
+        Self {
+            view: target.color_view(),
+            size: target.size(),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+        }
+    }
+}
+
+impl<'a> From<&'a WindowFrame> for PbrTarget<'a> {
+    fn from(frame: &'a WindowFrame) -> Self {
+        Self {
+            view: frame.view(),
+            size: frame.size(),
+            format: frame.format(),
+        }
+    }
+}
+
+impl<'a> PbrTarget<'a> {
+    /// Headless tests emulate an acquired frame, with the same production tone-map path.
+    #[cfg(test)]
+    pub(crate) fn test_texture(view: &'a wgpu::TextureView) -> Self {
+        let texture = view.texture();
+        Self {
+            view,
+            size: [texture.width(), texture.height()],
+            format: texture.format(),
+        }
+    }
+}
+
 pub struct PbrFrame<'a> {
-    pub target: &'a ViewportTarget,
+    pub target: PbrTarget<'a>,
     pub scene: &'a Scene,
     pub assets: &'a AssetServer,
     pub camera: ViewportCamera,
@@ -494,41 +549,86 @@ impl ScenePipelines {
     }
 }
 
-fn tone_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("ACES fitted tone map"),
-        source: wgpu::ShaderSource::Wgsl(TONEMAP_SHADER.into()),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("tone map pipeline layout"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("tone map to gamma-coded viewport"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
+struct ToneMap {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+}
+
+impl ToneMap {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ACES fitted tone map"),
+            source: wgpu::ShaderSource::Wgsl(TONEMAP_SHADER.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tone map pipeline layout"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        Self {
+            shader,
+            layout,
+            pipelines: HashMap::new(),
+        }
+    }
+
+    fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        group: &wgpu::BindGroup,
+        target: PbrTarget<'_>,
+    ) {
+        let pipeline = self.pipelines.entry(target.format).or_insert_with(|| {
+            let entry = if target.format.is_srgb() {
+                "fs_srgb_attachment"
+            } else {
+                "fs_gamma_output"
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("tone map to final color attachment"),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target.format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ACES fitted tone map"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
             })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+            ..Default::default()
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+    }
 }
 
 fn frame_group(
@@ -655,7 +755,7 @@ pub struct PbrRenderer {
     layouts: Layouts,
     shaders: Shaders,
     pipelines: ScenePipelines,
-    tonemap: wgpu::RenderPipeline,
+    tonemap: ToneMap,
     hdr: Option<HdrTarget>,
     four_samples_supported: bool,
     warned_msaa: bool,
@@ -673,6 +773,8 @@ pub struct PbrRenderer {
     collider_wire: ColliderWireOverlay,
     cache: GpuAssetCache,
     candidates: Vec<CullCandidate>,
+    picking_meta: Vec<(Entity, Handle<MeshData>)>,
+    has_encoded_frame: bool,
     visibility: Visibility,
     shadow_visibility: Visibility,
     shadow_opaque: Vec<DrawItem>,
@@ -685,6 +787,7 @@ pub struct PbrRenderer {
     blended_draws: Vec<BlendDraw>,
     hierarchy_stack: Vec<Entity>,
     stats: RenderStats,
+    timings: RenderTimings,
 }
 
 impl PbrRenderer {
@@ -722,7 +825,7 @@ impl PbrRenderer {
             &shaders,
             if four_samples_supported { 4 } else { 1 },
         );
-        let tonemap = tone_pipeline(device, &layouts.tone);
+        let tonemap = ToneMap::new(device, &layouts.tone);
         let object_buffer =
             StorageBuffer::new(device, size_of::<ObjectData>() as u64, "object transforms");
         let point_buffer =
@@ -770,6 +873,8 @@ impl PbrRenderer {
             collider_wire: ColliderWireOverlay::default(),
             cache: GpuAssetCache::new(device),
             candidates: Vec::new(),
+            picking_meta: Vec::new(),
+            has_encoded_frame: false,
             visibility: Visibility::default(),
             shadow_visibility: Visibility::default(),
             shadow_opaque: Vec::new(),
@@ -782,11 +887,13 @@ impl PbrRenderer {
             blended_draws: Vec::new(),
             hierarchy_stack: Vec::new(),
             stats: RenderStats::default(),
+            timings: RenderTimings::default(),
         }
     }
 
     /// Call together with AssetServer::clear_non_builtin on a successful New/Load, never on Stop.
     pub fn clear_non_builtin(&mut self) {
+        self.has_encoded_frame = false;
         self.cache.clear_non_builtin();
         if self
             .environment
@@ -806,6 +913,35 @@ impl PbrRenderer {
         self.stats
     }
 
+    pub fn cpu_timings(&self) -> RenderTimings {
+        self.timings
+    }
+
+    /// Pick against the world bounds and transforms of the last encoded camera-visible meshes.
+    pub fn pick_last_frame(&self, ray: PickingRay, assets: &AssetServer) -> Option<Entity> {
+        if !self.has_encoded_frame {
+            return None;
+        }
+        let mut best = f32::INFINITY;
+        let mut entity = None;
+        for visible in &self.visibility.items {
+            let candidate = &self.candidates[visible.candidate];
+            let (candidate_entity, raw_mesh) = self.picking_meta[visible.candidate];
+            if let Some(distance) = picking::candidate_distance(
+                ray,
+                visible.world_bounds,
+                candidate.model,
+                assets.mesh(raw_mesh),
+                best,
+            ) && distance < best
+            {
+                best = distance;
+                entity = Some(candidate_entity);
+            }
+        }
+        entity
+    }
+
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -813,6 +949,7 @@ impl PbrRenderer {
         encoder: &mut wgpu::CommandEncoder,
         frame: PbrFrame<'_>,
     ) -> Result<(), RenderError> {
+        self.has_encoded_frame = false;
         let samples = if frame.settings.msaa && self.four_samples_supported {
             4
         } else {
@@ -825,7 +962,7 @@ impl PbrRenderer {
         if self.pipelines.samples != samples {
             self.pipelines = ScenePipelines::new(device, &self.layouts, &self.shaders, samples);
         }
-        let size = frame.target.size();
+        let size = frame.target.size;
         if self
             .hdr
             .as_ref()
@@ -834,17 +971,22 @@ impl PbrRenderer {
             self.hdr = Some(HdrTarget::new(device, &self.layouts.tone, size, samples));
         }
 
+        let prep_start = Instant::now();
         let (environment_handle, intensity, map) =
             self.select_environment(frame.scene, frame.assets);
         let mut uniforms =
             self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
         self.collect_candidates(frame.scene, frame.assets);
+        let initial_preparation = prep_start.elapsed();
+        let culling_start = Instant::now();
         let frustum = Frustum::from_view_projection(frame.camera.view_projection);
         self.visibility.cull(
             &self.candidates,
             frustum.as_ref(),
             frame.settings.parallel_culling,
         );
+        let camera_culling = culling_start.elapsed();
+        let prep_start = Instant::now();
 
         self.staged_objects.clear();
         self.objects.clear();
@@ -857,11 +999,17 @@ impl PbrRenderer {
             encoder,
             material_layout: &self.layouts.material,
         };
-        for visible in &self.visibility.items {
+        // Compact in place to exactly the drawable camera-visible items, so a
+        // pick need not test singular models again or allocate a second list.
+        let mut drawable = 0;
+        for index in 0..self.visibility.items.len() {
+            let visible = self.visibility.items[index];
             let candidate = self.candidates[visible.candidate];
             let Some(data) = ObjectData::from_model(candidate.model) else {
                 continue;
             };
+            self.visibility.items[drawable] = visible;
+            drawable += 1;
             let (mesh, material) = self.cache.prepare(
                 &mut upload,
                 frame.assets,
@@ -891,6 +1039,7 @@ impl PbrRenderer {
                 )),
             }
         }
+        self.visibility.items.truncate(drawable);
         batch::sort(&mut self.opaque_draws);
         batch::sort(&mut self.masked_draws);
         sort_blends(&mut self.blended_draws);
@@ -910,7 +1059,8 @@ impl PbrRenderer {
         // upload exactly once. Queue writes cannot replace the object buffer
         // contents between two passes in the same submit.
         let visible_objects = self.objects.len();
-        let shadow_casters = self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
+        let (shadow_casters, shadow_culling) =
+            self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
 
         let objects_grew = self
             .object_buffer
@@ -965,6 +1115,10 @@ impl PbrRenderer {
             );
         }
 
+        let wire = self.collider_wire.prepare(device, queue, &frame)?;
+        let buffer_preparation =
+            initial_preparation + prep_start.elapsed().saturating_sub(shadow_culling);
+
         let shadow_draw_calls = if shadow_casters == 0 {
             0
         } else {
@@ -977,7 +1131,6 @@ impl PbrRenderer {
             )
         };
 
-        let wire = self.collider_wire.prepare(device, queue, &frame)?;
         let hdr = self
             .hdr
             .as_ref()
@@ -1061,13 +1214,20 @@ impl PbrRenderer {
             }
             opaque_calls + mask_calls + blend_calls
         };
-        self.encode_tonemap(encoder, &hdr.tonemap_group, frame.target);
+        self.tonemap
+            .encode(device, encoder, &hdr.tonemap_group, frame.target);
         self.stats = RenderStats {
             visible_objects,
             draw_calls,
             shadow_casters,
             shadow_draw_calls,
         };
+        self.timings = RenderTimings {
+            camera_culling,
+            shadow_culling,
+            buffer_preparation,
+        };
+        self.has_encoded_frame = true;
         Ok(())
     }
 
@@ -1078,15 +1238,16 @@ impl PbrRenderer {
         encoder: &mut wgpu::CommandEncoder,
         frame: &PbrFrame<'_>,
         uniforms: &mut Frame,
-    ) -> Result<usize, RenderError> {
+    ) -> Result<(usize, Duration), RenderError> {
         self.shadow_opaque.clear();
         self.shadow_masked.clear();
         let distance = frame.settings.shadow_distance;
         let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
         let illuminance = Vec4::from_array(uniforms.sun_illuminance).truncate();
         if !distance.is_finite() || distance <= 0.0 || illuminance.max_element() <= 0.0 {
-            return Ok(0);
+            return Ok((0, Duration::ZERO));
         }
+        let culling_start = Instant::now();
         let bounds = shadow::candidate_bounds(&self.candidates);
         let Some(fit) = fit_directional_shadow(
             frame.camera,
@@ -1095,7 +1256,7 @@ impl PbrRenderer {
             bounds,
             shadow::RESOLUTION,
         ) else {
-            return Ok(0);
+            return Ok((0, culling_start.elapsed()));
         };
 
         // The independent light cull must start from the full candidate set,
@@ -1105,6 +1266,7 @@ impl PbrRenderer {
             Some(&fit.frustum),
             frame.settings.parallel_culling,
         );
+        let shadow_culling = culling_start.elapsed();
         self.staged_objects.clear();
         let mut upload = UploadContext {
             device,
@@ -1168,7 +1330,7 @@ impl PbrRenderer {
                 distance,
             ];
         }
-        Ok(count)
+        Ok((count, shadow_culling))
     }
 
     fn draw_meshes(
@@ -1206,12 +1368,14 @@ impl PbrRenderer {
 
     fn collect_candidates(&mut self, scene: &Scene, assets: &AssetServer) {
         self.candidates.clear();
+        self.picking_meta.clear();
         let missing_mesh = assets.missing_mesh();
         let missing_bounds = assets
             .mesh(missing_mesh)
             .expect("the placeholder mesh is an immutable built-in asset")
             .bounds();
-        scene.visit_render_meshes(|pose, mesh| {
+        scene.visit_indexed_render_meshes(|entity, pose, mesh| {
+            self.picking_meta.push((entity, mesh.mesh));
             let (mesh_handle, local_bounds) = assets
                 .mesh(mesh.mesh)
                 .map_or((missing_mesh, missing_bounds), |data| {
@@ -1298,40 +1462,16 @@ impl PbrRenderer {
         })
     }
 
-    fn encode_tonemap(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        group: &wgpu::BindGroup,
-        target: &ViewportTarget,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("ACES fitted + sRGB OETF"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.color_view(),
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.tonemap);
-        pass.set_bind_group(0, group, &[]);
-        pass.draw(0..3, 0..1);
-    }
-
     #[cfg(test)]
     pub(crate) fn tonemap_for_test(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         source: &wgpu::TextureView,
         target: &ViewportTarget,
     ) {
         let group = texture_group(device, &self.layouts.tone, source);
-        self.encode_tonemap(encoder, &group, target);
+        self.tonemap.encode(device, encoder, &group, target.into());
     }
 }
 

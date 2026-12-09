@@ -547,6 +547,7 @@ mod tests {
             vertical_fov: 1.5,
             near: 0.3,
             far: 2.0,
+            ev100: 8.25,
         };
         let light = LightComponent {
             kind: LightKind::Point { range: 12.0 },

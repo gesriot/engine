@@ -4,3 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+engine_assets.workspace = true
+engine_core.workspace = true
+engine_game.workspace = true
+engine_render.workspace = true
+engine_scene.workspace = true
+glam.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+winit.workspace = true

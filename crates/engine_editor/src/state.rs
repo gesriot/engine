@@ -1,9 +1,12 @@
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key, logging::LogBuffer};
-use engine_game::Simulation;
+use engine_game::{Simulation, SimulationTimings};
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
     SerializeContext, Tag, Uuid,
@@ -123,7 +126,7 @@ impl EditorState {
         &mut self,
         raw_dt: Duration,
         gameplay_input: &mut InputState<Key>,
-    ) -> Result<()> {
+    ) -> Result<SimulationTimings> {
         if let Some(session) = &mut self.runtime {
             if session.paused {
                 session.simulation.tick_paused();
@@ -135,10 +138,15 @@ impl EditorState {
                 session.paused = true;
                 return Err(error.into());
             }
+            Ok(session.simulation.timings())
         } else {
+            let start = Instant::now();
             self.editor_scene.propagate_transforms();
+            Ok(SimulationTimings {
+                hierarchy: start.elapsed(),
+                ..Default::default()
+            })
         }
-        Ok(())
     }
 
     pub(crate) fn play(&mut self) -> Result<()> {
@@ -267,6 +275,16 @@ impl EditorState {
             self.selected = Some(uuid);
         }
         Ok(())
+    }
+
+    pub(crate) fn select_from_viewport(&mut self, uuid: Option<Uuid>) -> Result<()> {
+        if let Some(uuid) = uuid {
+            self.select(uuid)
+        } else {
+            self.finish_edit()?;
+            self.selected = None;
+            Ok(())
+        }
     }
 
     pub(crate) fn reconcile_selection(&mut self) {

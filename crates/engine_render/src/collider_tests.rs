@@ -207,7 +207,7 @@ fn all_collider_wireframes_follow_nonuniform_scale_rules() -> Result<()> {
             &gpu.queue,
             &mut encoder,
             PbrFrame {
-                target: &viewport,
+                target: (&viewport).into(),
                 scene: &scene,
                 assets: &assets,
                 camera,

@@ -54,7 +54,7 @@ fn draw(
         &gpu.queue,
         &mut encoder,
         PbrFrame {
-            target,
+            target: target.into(),
             scene,
             assets,
             camera,

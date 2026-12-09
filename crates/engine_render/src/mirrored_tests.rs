@@ -105,7 +105,7 @@ fn one_sided_cube_with_negative_x_scale_is_mirrored() -> Result<()> {
             &gpu.queue,
             &mut encoder,
             PbrFrame {
-                target: &viewport,
+                target: (&viewport).into(),
                 scene,
                 assets: &assets,
                 camera,

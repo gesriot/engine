@@ -53,6 +53,13 @@ pub struct CameraComponent {
     pub vertical_fov: f32,
     pub near: f32,
     pub far: f32,
+    /// Exposure for scene-camera rendering; older scenes omit this field.
+    #[serde(default = "default_camera_ev100")]
+    pub ev100: f32,
+}
+
+const fn default_camera_ev100() -> f32 {
+    9.7
 }
 
 impl Default for CameraComponent {
@@ -61,6 +68,7 @@ impl Default for CameraComponent {
             vertical_fov: 60.0_f32.to_radians(),
             near: 0.1,
             far: 1000.0,
+            ev100: default_camera_ev100(),
         }
     }
 }

@@ -363,9 +363,15 @@ fn draw_camera(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit>
     }
     changed |= drag_float(ui, "Near (m)", &mut camera.near, 0.01, &mut edit);
     changed |= drag_float(ui, "Far (m)", &mut camera.far, 1.0, &mut edit);
+    changed |= drag_float(ui, "Exposure (EV100)", &mut camera.ev100, 0.1, &mut edit);
     if changed {
         camera.near = camera.near.max(0.001);
         camera.far = camera.far.max(camera.near + 0.001);
+        camera.ev100 = if camera.ev100.is_finite() {
+            camera.ev100.clamp(-6.0, 24.0)
+        } else {
+            CameraComponent::default().ev100
+        };
         edit.update = Some(Update::Camera(camera));
     }
     Ok(edit)

@@ -88,7 +88,7 @@ fn frustum_modes_match_and_batch_instances() -> Result<()> {
             &gpu.queue,
             &mut encoder,
             PbrFrame {
-                target: &target,
+                target: (&target).into(),
                 scene: &scene,
                 assets: &assets,
                 camera,

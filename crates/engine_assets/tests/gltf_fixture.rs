@@ -1,5 +1,9 @@
+#[path = "support/demo_level.rs"]
+mod demo;
 #[path = "support/test_assembly.rs"]
 mod fixture;
+#[path = "support/glb.rs"]
+mod glb;
 
 use anyhow::{Context, Result};
 use engine_assets::{AlphaMode, AssetPath, AssetServer};
@@ -11,6 +15,15 @@ fn committed_glb_is_the_exact_rust_fixture() -> Result<()> {
     assert_eq!(
         fixture::test_assembly()?,
         include_bytes!("../../../assets/models/test_assembly.glb"),
+    );
+    Ok(())
+}
+
+#[test]
+fn committed_demo_level_is_the_exact_rust_fixture() -> Result<()> {
+    assert_eq!(
+        demo::demo_level()?,
+        include_bytes!("../../../assets/models/demo_level.glb"),
     );
     Ok(())
 }

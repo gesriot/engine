@@ -27,6 +27,12 @@ The dock opens on an empty scene with a reference grid. Drag the dock dividers t
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
+### Standalone demo
+
+From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Move with WASD and jump with Space. Pass a scene path to replace `assets/scenes/main.ron`, and use `--assets <dir>` for a different asset root. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
+
+To regenerate the demo assets from source, run `cargo run --locked -p engine_assets --example write_demo_level`, then `cargo run --locked -p engine_game --example write_main_demo`.
+
 ### Checks
 
 ```sh

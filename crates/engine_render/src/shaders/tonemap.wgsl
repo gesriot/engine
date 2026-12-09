@@ -37,8 +37,19 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(triangle[index], 0.0, 1.0);
 }
 
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+fn map_hdr(position: vec4<f32>) -> vec3<f32> {
     let linear_hdr = textureLoad(hdr_color, vec2<i32>(position.xy), 0).rgb;
-    return vec4<f32>(linear_to_srgb(aces_fitted(linear_hdr)), 1.0);
+    return clamp(aces_fitted(linear_hdr), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fs_gamma_output(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    // The editor's sampled texture is linear-format but contains display sRGB.
+    return vec4<f32>(linear_to_srgb(map_hdr(position)), 1.0);
+}
+
+@fragment
+fn fs_srgb_attachment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    // The sRGB surface attachment applies the transfer function on write.
+    return vec4<f32>(map_hdr(position), 1.0);
 }

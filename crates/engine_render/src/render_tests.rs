@@ -15,7 +15,9 @@ use engine_scene::{
 use glam::{Mat4, Quat, Vec2, Vec3};
 use image::RgbaImage;
 
-use crate::{GpuContext, PbrFrame, PbrRenderer, ViewportCamera, ViewportSettings, ViewportTarget};
+use crate::{
+    GpuContext, PbrFrame, PbrRenderer, PbrTarget, ViewportCamera, ViewportSettings, ViewportTarget,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const SPHERE_SIZE: [u32; 2] = [153, 129];
@@ -138,7 +140,7 @@ fn frame(
         &gpu.queue,
         &mut encoder,
         PbrFrame {
-            target: viewport,
+            target: viewport.into(),
             scene,
             assets,
             camera: ViewportCamera {
@@ -410,7 +412,7 @@ fn msaa_mixes_only_edge_samples_on_unlit_cube() -> Result<()> {
 fn aces_tonemaps_hdr_ramp_monotonically() -> Result<()> {
     let name = "aces_tonemaps_hdr_ramp_monotonically";
     let gpu = test_gpu(name)?;
-    let renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
     const STRIPE: u32 = 17;
     const STRIPES: u32 = 9;
     let viewport = target(&gpu, [STRIPE * STRIPES, 33]);
@@ -635,6 +637,89 @@ fn gpu_cache_reuses_uploads_and_clears_only_user_assets() -> Result<()> {
         stats(&renderer),
         (2, 2, 1, 1),
         "drawing a retained asset must not upload it again"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn runtime_surface_tonemap_matches_editor_viewport() -> Result<()> {
+    let name = "runtime_surface_tonemap_matches_editor_viewport";
+    let gpu = test_gpu(name)?;
+    let assets = AssetServer::new()?;
+    let viewport = target(&gpu, SPHERE_SIZE);
+    let mut scene = Scene::new();
+    fixture_mesh(&mut scene, &assets, "builtin://sphere", false)?;
+    let light = scene.spawn()?;
+    scene.set_light(light, LightComponent::default())?;
+    scene.set_transform(
+        light,
+        Transform {
+            rotation: Quat::from_rotation_y(-0.67) * Quat::from_rotation_x(0.45),
+            ..Default::default()
+        },
+    )?;
+    scene.propagate_transforms();
+
+    let [width, height] = SPHERE_SIZE;
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let editor = frame(&gpu, &mut renderer, &viewport, &scene, &assets, settings())?;
+    let position = Vec3::new(0.0, 0.0, 3.0);
+    let view = Mat4::look_at_rh(position, Vec3::ZERO, Vec3::Y);
+    let projection = Mat4::perspective_rh(
+        35.0_f32.to_radians(),
+        width as f32 / height as f32,
+        0.1,
+        100.0,
+    );
+    // Simulate an acquired swapchain attachment without a display server.
+    // There is intentionally no TEXTURE_BINDING on this final destination.
+    let direct = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("headless runtime surface attachment"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let direct_view = direct.create_view(&Default::default());
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    renderer.encode(
+        &gpu.device,
+        &gpu.queue,
+        &mut encoder,
+        PbrFrame {
+            target: PbrTarget::test_texture(&direct_view),
+            scene: &scene,
+            assets: &assets,
+            camera: ViewportCamera {
+                view_projection: projection * view,
+                position,
+            },
+            settings: settings(),
+        },
+    )?;
+    let runtime = read_rgba8(&gpu, encoder, &direct)?;
+    save_png(name, &runtime)?;
+    save_png(&format!("{name}_editor"), &editor)?;
+
+    let max_channel_difference = runtime
+        .as_raw()
+        .iter()
+        .zip(editor.as_raw())
+        .map(|(&runtime, &editor)| runtime.abs_diff(editor))
+        .max()
+        .context("render comparison should not be empty")?;
+    assert!(patch(&runtime, width / 2, height / 2) > 45.0);
+    assert!(
+        max_channel_difference <= 1,
+        "display colors diverged by {max_channel_difference} levels (double gamma or format error)"
     );
     Ok(())
 }

@@ -802,6 +802,18 @@ dependencies = [
 [[package]]
 name = "engine_runtime"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine_assets",
+ "engine_core",
+ "engine_game",
+ "engine_render",
+ "engine_scene",
+ "glam 0.32.1",
+ "pollster",
+ "wgpu",
+ "winit",
+]
 
 [[package]]
 name = "engine_scene"

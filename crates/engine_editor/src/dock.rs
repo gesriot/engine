@@ -1,11 +1,18 @@
+use std::time::Duration;
+
 use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
-use engine_render::{RenderStats, ViewportSettings};
+use engine_game::SimulationTimings;
+use engine_render::{RenderStats, RenderTimings, ViewportSettings};
+use glam::Vec2;
 
 use crate::{
+    camera::EditorCamera,
+    gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::Hierarchy,
     inspector,
     state::{EditorMode, EditorState},
+    stats::StatsPanel,
     toolbar::Toolbar,
 };
 
@@ -16,6 +23,7 @@ enum Tab {
     Inspector,
     Console,
     Assets,
+    Stats,
 }
 
 impl Tab {
@@ -26,6 +34,7 @@ impl Tab {
             Self::Inspector => "Inspector",
             Self::Console => "Console",
             Self::Assets => "Asset Browser",
+            Self::Stats => "Stats",
         }
     }
 }
@@ -34,8 +43,10 @@ pub struct EditorDock {
     state: DockState<Tab>,
     hierarchy: Hierarchy,
     toolbar: Toolbar,
+    gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
     render_stats: RenderStats,
+    stats_panel: StatsPanel,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -45,21 +56,28 @@ pub struct ViewportInput {
     pub game_focus: bool,
     pub start_flight: bool,
     pub scroll_points: f32,
+    pub pick_uv: Option<Vec2>,
 }
 
 impl Default for EditorDock {
     fn default() -> Self {
         let mut state = DockState::new(vec![Tab::Viewport]);
         let tree = state.main_surface_mut();
-        let [top, _] = tree.split_below(NodeIndex::root(), 0.74, vec![Tab::Console, Tab::Assets]);
+        let [top, _] = tree.split_below(
+            NodeIndex::root(),
+            0.74,
+            vec![Tab::Console, Tab::Assets, Tab::Stats],
+        );
         let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
         tree.split_right(center, 0.75, vec![Tab::Inspector]);
         Self {
             state,
             hierarchy: Hierarchy::default(),
             toolbar: Toolbar::default(),
+            gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
             render_stats: RenderStats::default(),
+            stats_panel: StatsPanel::default(),
         }
     }
 }
@@ -69,8 +87,17 @@ impl EditorDock {
         self.viewport_settings
     }
 
-    pub(crate) fn set_render_stats(&mut self, stats: RenderStats) {
+    pub(crate) fn record_stats(
+        &mut self,
+        frame: Duration,
+        simulation: SimulationTimings,
+        render: RenderTimings,
+        stats: RenderStats,
+        entities: usize,
+    ) {
         self.render_stats = stats;
+        self.stats_panel
+            .record(frame, simulation, render, stats, entities);
     }
 
     pub fn show(
@@ -79,10 +106,13 @@ impl EditorDock {
         viewport_texture: TextureId,
         editor: &mut EditorState,
         flying: bool,
+        camera: EditorCamera,
+        max_target_dimension: u32,
     ) -> ViewportInput {
         editor.reconcile_selection();
         if editor.mode() == EditorMode::Edit
             && !self.toolbar.modal_open()
+            && !self.gizmo.dragging()
             && let Some(redo) = history_shortcut(ui.ctx(), flying)
         {
             let _ = editor.undo_or_redo(redo);
@@ -98,9 +128,15 @@ impl EditorDock {
             input: ViewportInput::default(),
             editor,
             hierarchy: &mut self.hierarchy,
+            gizmo: &mut self.gizmo,
             inspector_visible: false,
+            camera,
+            max_target_dimension,
+            flying,
+            input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             settings: &mut self.viewport_settings,
             stats: self.render_stats,
+            stats_panel: &self.stats_panel,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -115,12 +151,21 @@ impl EditorDock {
         {
             tracing::error!(%error, "Could not finish inspector edit");
         }
+        if viewer.input.pixels.contains(&0)
+            && let Err(error) = viewer.gizmo.suspend(viewer.editor)
+        {
+            tracing::error!(%error, "Could not finish hidden gizmo edit");
+        }
         self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
         if self.toolbar.modal_open() {
             viewer.input.start_flight = false;
             viewer.input.scroll_points = 0.0;
             viewer.input.hovered = false;
             viewer.input.game_focus = false;
+            viewer.input.pick_uv = None;
+            if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
+                tracing::error!(%error, "Could not finish gizmo edit before dialog");
+            }
         }
         viewer.input
     }
@@ -129,9 +174,15 @@ impl EditorDock {
 struct Viewer<'a> {
     editor: &'a mut EditorState,
     hierarchy: &'a mut Hierarchy,
+    gizmo: &'a mut ViewportGizmo,
     inspector_visible: bool,
+    camera: EditorCamera,
+    max_target_dimension: u32,
+    flying: bool,
+    input_allowed: bool,
     settings: &'a mut ViewportSettings,
     stats: RenderStats,
+    stats_panel: &'a StatsPanel,
     viewport_texture: TextureId,
     input: ViewportInput,
 }
@@ -168,6 +219,7 @@ impl TabViewer for Viewer<'_> {
                 return inspector::show(ui, self.editor);
             }
             Tab::Console => return self.editor.console.show(ui, &self.editor.logs),
+            Tab::Stats => return self.stats_panel.show(ui),
             Tab::Assets => {
                 if let Some(path) = self.editor.asset_browser.show(ui)
                     && let Err(error) = self.editor.import_gltf(&path, None)
@@ -178,7 +230,7 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        viewport_header(ui, self.settings, self.stats);
+        viewport_header(ui, self.settings, self.stats, self.gizmo);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
@@ -192,11 +244,44 @@ impl TabViewer for Viewer<'_> {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
-        if response.clicked_by(PointerButton::Primary) {
+        let clicked = response.clicked_by(PointerButton::Primary);
+        if clicked && self.input_allowed && !self.flying {
             response.request_focus();
         }
-        self.input.game_focus = response.has_focus();
         self.input.hovered = response.contains_pointer();
+        let secondary_down = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
+        let blocked =
+            if self.input_allowed && !self.flying && (!secondary_down || self.gizmo.dragging()) {
+                let viewport = HandleViewport {
+                    rect,
+                    aspect: target_aspect(self.input.pixels, self.max_target_dimension),
+                    hovered: self.input.hovered,
+                    focused: response.has_focus(),
+                };
+                self.gizmo
+                    .show(ui, self.editor, viewport, self.camera)
+                    .unwrap_or_else(|error| {
+                        tracing::error!(%error, "Viewport gizmo edit failed");
+                        true
+                    })
+            } else {
+                if let Err(error) = self.gizmo.suspend(self.editor) {
+                    tracing::error!(%error, "Could not finish gizmo edit");
+                }
+                false
+            };
+        self.input.game_focus = response.has_focus() && !self.gizmo.dragging();
+        if clicked
+            && self.input_allowed
+            && !blocked
+            && !self.flying
+            && !secondary_down
+            && let Some(position) = response.interact_pointer_pos()
+            && rect.contains(position)
+        {
+            let uv = (position - rect.min) / rect.size();
+            self.input.pick_uv = Some(Vec2::new(uv.x, uv.y));
+        }
         if self.input.hovered {
             let (start_flight, scroll_points) = ui.input(|input| {
                 let secondary = PointerButton::Secondary;
@@ -208,14 +293,23 @@ impl TabViewer for Viewer<'_> {
                         .is_some_and(|pos| rect.contains(pos));
                 (pressed_here, input.smooth_scroll_delta().y)
             });
-            self.input.start_flight = start_flight;
-            self.input.scroll_points = scroll_points;
+            if self.input_allowed && !self.gizmo.dragging() {
+                self.input.start_flight = start_flight;
+                self.input.scroll_points = if blocked { 0.0 } else { scroll_points };
+            }
         }
     }
 }
 
-fn viewport_header(ui: &mut Ui, settings: &mut ViewportSettings, stats: RenderStats) {
+fn viewport_header(
+    ui: &mut Ui,
+    settings: &mut ViewportSettings,
+    stats: RenderStats,
+    gizmo: &mut ViewportGizmo,
+) {
     ui.horizontal_wrapped(|ui| {
+        gizmo.controls(ui);
+        ui.separator();
         ui.label("MSAA");
         ui.selectable_value(&mut settings.msaa, false, "1×");
         ui.selectable_value(&mut settings.msaa, true, "4×");
@@ -351,7 +445,16 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| input = dock.show(ui, viewport_id, &mut state, false),
+            |ui| {
+                input = dock.show(
+                    ui,
+                    viewport_id,
+                    &mut state,
+                    false,
+                    EditorCamera::default(),
+                    8192,
+                )
+            },
         );
         full.textures_delta.clear();
         assert!((200..750).contains(&input.pixels[0]));
@@ -380,7 +483,16 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| captured = dock.show(ui, TextureId::User(3), &mut state, false),
+                |ui| {
+                    captured = dock.show(
+                        ui,
+                        TextureId::User(3),
+                        &mut state,
+                        false,
+                        EditorCamera::default(),
+                        8192,
+                    )
+                },
             );
             output.drop_without_applying_deltas();
             captured
@@ -409,6 +521,67 @@ mod tests {
         assert!(over_viewport.start_flight);
         assert!(over_viewport.scroll_points > 0.0);
         assert!(!step(vec![secondary(inside, false)]).start_flight);
+        Ok(())
+    }
+    #[test]
+    fn viewport_pick_requires_a_short_primary_click_and_no_flight() -> anyhow::Result<()> {
+        use egui::{Event, Modifiers, pos2, vec2};
+
+        let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        let ctx = egui::Context::default();
+        let mut step = |events, flying| {
+            let mut captured = ViewportInput::default();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(960.0, 540.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    captured = dock.show(
+                        ui,
+                        TextureId::User(3),
+                        &mut state,
+                        flying,
+                        EditorCamera::default(),
+                        8192,
+                    )
+                },
+            );
+            output.drop_without_applying_deltas();
+            captured
+        };
+        let start = pos2(470.0, 250.0);
+        let end = pos2(530.0, 260.0);
+        let button = |button, pos, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        step(vec![], false);
+        step(vec![Event::PointerMoved(start)], false);
+        assert!(
+            step(vec![button(PointerButton::Primary, start, true)], false)
+                .pick_uv
+                .is_none()
+        );
+        step(vec![Event::PointerMoved(end)], false);
+        assert!(
+            step(vec![button(PointerButton::Primary, end, false)], false)
+                .pick_uv
+                .is_none()
+        );
+        step(vec![button(PointerButton::Primary, end, true)], false);
+        let picked = step(vec![button(PointerButton::Primary, end, false)], false).pick_uv;
+        assert!(picked.is_some_and(|uv| uv.cmpge(Vec2::ZERO).all() && uv.cmple(Vec2::ONE).all()));
+        step(vec![button(PointerButton::Primary, end, true)], true);
+        assert!(
+            step(vec![button(PointerButton::Primary, end, false)], true)
+                .pick_uv
+                .is_none()
+        );
         Ok(())
     }
 }

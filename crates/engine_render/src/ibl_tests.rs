@@ -403,7 +403,7 @@ fn procedural_sky_lights_metallic_roughness_sphere_matrix() -> Result<()> {
         &gpu.queue,
         &mut encoder,
         PbrFrame {
-            target: &viewport,
+            target: (&viewport).into(),
             scene: &scene,
             assets: &assets,
             camera: ViewportCamera {
