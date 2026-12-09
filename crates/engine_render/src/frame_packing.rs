@@ -11,6 +11,7 @@ use crate::{
     batch::{self, DrawItem, DrawKey},
     cache::HandleBuildHasher,
     pbr::ObjectData,
+    shadow::CASCADE_COUNT,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -68,6 +69,20 @@ pub(crate) struct BlendDraw {
 }
 
 #[derive(Default)]
+pub(crate) struct ShadowLayer {
+    pub(crate) opaque: Vec<DrawItem>,
+    pub(crate) masked: Vec<DrawItem>,
+    /// Index into the aggregate per-frame shadow ID stream.
+    pub(crate) first_instance: usize,
+}
+
+impl ShadowLayer {
+    fn is_empty(&self) -> bool {
+        self.opaque.is_empty() && self.masked.is_empty()
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct FramePacking {
     pairs_by_raw: HashMap<RawPair, usize, HandleBuildHasher>,
     last_pair: Option<(RawPair, usize)>,
@@ -80,8 +95,9 @@ pub(crate) struct FramePacking {
     pub(crate) opaque: Vec<DrawItem>,
     pub(crate) masked: Vec<DrawItem>,
     pub(crate) blended: Vec<BlendDraw>,
-    pub(crate) shadow_opaque: Vec<DrawItem>,
-    pub(crate) shadow_masked: Vec<DrawItem>,
+    pub(crate) shadow_layers: [ShadowLayer; CASCADE_COUNT],
+    /// A caster visible in several cascades is counted only once here.
+    pub(crate) unique_shadow_casters: usize,
 }
 
 impl FramePacking {
@@ -96,8 +112,12 @@ impl FramePacking {
         self.opaque.clear();
         self.masked.clear();
         self.blended.clear();
-        self.shadow_opaque.clear();
-        self.shadow_masked.clear();
+        for layer in &mut self.shadow_layers {
+            layer.opaque.clear();
+            layer.masked.clear();
+            layer.first_instance = 0;
+        }
+        self.unique_shadow_casters = 0;
         self.prepares = 0;
     }
 
@@ -153,8 +173,16 @@ impl FramePacking {
         candidate: usize,
         model: Mat4,
         mirrored: bool,
+        mut mask: u8,
         prepare: impl FnOnce(RawPair) -> Result<RawPair, RenderError>,
     ) -> Result<(), RenderError> {
+        debug_assert!(
+            mask < (1 << CASCADE_COUNT),
+            "only cascade bits fit in a shadow mask"
+        );
+        if mask == 0 {
+            return Ok(());
+        }
         let pair = self.slots[candidate].pair;
         let alpha_mode = self.pairs[pair].alpha_mode;
         if alpha_mode == AlphaMode::Blend {
@@ -164,12 +192,28 @@ impl FramePacking {
             return Ok(());
         };
         let item = self.draw_item(pair, object_id, mirrored, prepare)?;
-        match alpha_mode {
-            AlphaMode::Opaque => self.shadow_opaque.push(item),
-            AlphaMode::Mask { .. } => self.shadow_masked.push(item),
-            AlphaMode::Blend => {}
+        self.unique_shadow_casters += 1;
+        // Preparation and matrix packing happen before spreading this one ID
+        // to every light layer intersected by the caster.
+        while mask != 0 {
+            let layer = &mut self.shadow_layers[mask.trailing_zeros() as usize];
+            match alpha_mode {
+                AlphaMode::Opaque => layer.opaque.push(item),
+                AlphaMode::Mask { .. } => layer.masked.push(item),
+                AlphaMode::Blend => {}
+            }
+            mask &= mask - 1;
         }
         Ok(())
+    }
+
+    pub(crate) fn shadow_map_mask(&self) -> u8 {
+        self.shadow_layers
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (i, layer)| {
+                mask | (u8::from(!layer.is_empty()) << i)
+            })
     }
 
     fn object_id(&mut self, candidate: usize, model: Mat4) -> Result<Option<u32>, RenderError> {
@@ -224,8 +268,6 @@ impl FramePacking {
     pub(crate) fn finish(&mut self) {
         batch::sort(&mut self.opaque);
         batch::sort(&mut self.masked);
-        batch::sort(&mut self.shadow_opaque);
-        batch::sort(&mut self.shadow_masked);
         self.blended
             .sort_unstable_by(|a, b| b.distance_squared.total_cmp(&a.distance_squared));
         self.camera_ids.extend(
@@ -235,12 +277,18 @@ impl FramePacking {
                 .map(|item| item.index as u32)
                 .chain(self.blended.iter().map(|draw| draw.item.index as u32)),
         );
-        self.shadow_ids.extend(
-            self.shadow_opaque
-                .iter()
-                .chain(&self.shadow_masked)
-                .map(|item| item.index as u32),
-        );
+        for layer in &mut self.shadow_layers {
+            batch::sort(&mut layer.opaque);
+            batch::sort(&mut layer.masked);
+            layer.first_instance = self.shadow_ids.len();
+            self.shadow_ids.extend(
+                layer
+                    .opaque
+                    .iter()
+                    .chain(&layer.masked)
+                    .map(|item| item.index as u32),
+            );
+        }
     }
 
     pub(crate) fn sample(&self, camera_batches: usize, shadow_batches: usize) -> PackingSample {
@@ -334,16 +382,27 @@ impl PackingFixture {
         }
         for (index, candidate) in candidates.iter().enumerate() {
             if candidate.shadow_visible {
-                self.packing
-                    .add_shadow(index, candidate.model, self.metadata[index].0, prepare)?;
+                self.packing.add_shadow(
+                    index,
+                    candidate.model,
+                    self.metadata[index].0,
+                    1,
+                    prepare,
+                )?;
             }
         }
         self.packing.finish();
         let camera_batches = batch::runs(&self.packing.opaque, 0).count()
             + batch::runs(&self.packing.masked, 0).count()
             + self.packing.blended.len();
-        let shadow_batches = batch::runs(&self.packing.shadow_opaque, 0).count()
-            + batch::runs(&self.packing.shadow_masked, 0).count();
+        let shadow_batches = self
+            .packing
+            .shadow_layers
+            .iter()
+            .map(|layer| {
+                batch::runs(&layer.opaque, 0).count() + batch::runs(&layer.masked, 0).count()
+            })
+            .sum();
         Ok(self.packing.sample(camera_batches, shadow_batches))
     }
 
@@ -360,5 +419,59 @@ impl PackingFixture {
 
     pub fn shadow_ids(&self) -> &[u32] {
         &self.packing.shadow_ids
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cascade_mask_reuses_one_object_and_preparation_across_layers() -> anyhow::Result<()> {
+        let assets = AssetServer::new()?;
+        let raw = RawPair {
+            mesh: assets.mesh_handle(&"builtin://cube".parse()?)?,
+            material: assets.material_handle(&"builtin://default_material".parse()?)?,
+        };
+        let mut packing = FramePacking::default();
+        packing.register_candidate(&assets, raw);
+        packing.register_candidate(&assets, raw);
+        let mut prepares = 0;
+        let mut prepare = |raw| {
+            prepares += 1;
+            Ok(raw)
+        };
+        packing.add_camera(
+            0,
+            Mat4::IDENTITY,
+            false,
+            Vec3::ZERO,
+            Vec3::ZERO,
+            &mut prepare,
+        )?;
+        packing.add_shadow(0, Mat4::IDENTITY, false, 0b1001, &mut prepare)?;
+        packing.add_shadow(
+            1,
+            Mat4::from_translation(Vec3::X),
+            false,
+            0b0100,
+            &mut prepare,
+        )?;
+        packing.finish();
+
+        assert_eq!(prepares, 1);
+        assert_eq!(packing.objects.len(), 2);
+        assert_eq!(packing.unique_shadow_casters, 2);
+        assert_eq!(packing.shadow_map_mask(), 0b1101);
+        assert_eq!(packing.camera_ids, [0]);
+        assert_eq!(packing.shadow_ids, [0, 1, 0]);
+        assert_eq!(
+            packing
+                .shadow_layers
+                .each_ref()
+                .map(|layer| layer.first_instance),
+            [0, 1, 1, 2]
+        );
+        Ok(())
     }
 }

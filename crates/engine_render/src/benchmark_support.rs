@@ -10,14 +10,14 @@ use glam::{Mat4, Quat, Vec3};
 
 use crate::{
     batch::{self, DrawItem, DrawKey},
-    culling::{CullCandidate, Visibility},
+    culling::{CullCandidate, ShadowVisibility, Visibility},
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum CullingFixtureError {
     #[error("benchmark candidate count must fit instance indices")]
     Count,
-    #[error("benchmark camera has invalid frustum")]
+    #[error("benchmark camera or light has invalid frustum")]
     Frustum,
     #[error(transparent)]
     Asset(#[from] AssetError),
@@ -35,6 +35,9 @@ pub struct CullingFixture {
     frustum: Frustum,
     visibility: Visibility,
     draws: Vec<DrawItem>,
+    shadow_frusta: [Frustum; 4],
+    wide_shadow_frusta: [Frustum; 4],
+    shadow_visibility: ShadowVisibility,
 }
 
 impl CullingFixture {
@@ -63,6 +66,22 @@ impl CullingFixture {
         let fov = 60.0_f32.to_radians();
         let frustum = Frustum::from_view_projection(Mat4::perspective_rh(fov, aspect, 0.1, 400.0))
             .ok_or(CullingFixtureError::Frustum)?;
+        let shadow_frusta = [
+            (56.0, 36.0, 0.1, 90.0),
+            (110.0, 70.0, 35.0, 175.0),
+            (205.0, 170.0, 90.0, 300.0),
+            (350.0, 220.0, 170.0, 420.0),
+        ]
+        .map(|(x, y, near, far)| {
+            Frustum::from_view_projection(Mat4::orthographic_rh(-x, x, -y, y, near, far))
+        });
+        let [Some(a), Some(b), Some(c), Some(d)] = shadow_frusta else {
+            return Err(CullingFixtureError::Frustum);
+        };
+        let wide = Frustum::from_view_projection(Mat4::orthographic_rh(
+            -1000.0, 1000.0, -1000.0, 1000.0, 0.1, 500.0,
+        ))
+        .ok_or(CullingFixtureError::Frustum)?;
         let tan_y = (fov * 0.5).tan();
         let mut seed = 0x06e6_fe61_u32;
         let mut sample = || {
@@ -100,6 +119,9 @@ impl CullingFixture {
             frustum,
             visibility: Visibility::default(),
             draws: Vec::new(),
+            shadow_frusta: [a, b, c, d],
+            wide_shadow_frusta: [wide; 4],
+            shadow_visibility: ShadowVisibility::default(),
         })
     }
 
@@ -125,5 +147,25 @@ impl CullingFixture {
             batches,
             instances_in_batches,
         }
+    }
+
+    /// One actual renderer cull of four overlapping light volumes. Returns the
+    /// number of distinct accepted candidates and the count per cascade. The
+    /// `wide` fixture makes all candidates visible in all four volumes.
+    pub fn shadow_frame(&mut self, parallel: bool, wide: bool) -> (usize, [usize; 4]) {
+        let frusta = if wide {
+            &self.wide_shadow_frusta
+        } else {
+            &self.shadow_frusta
+        };
+        self.shadow_visibility
+            .cull(&self.candidates, frusta, parallel);
+        let mut per_cascade = [0; 4];
+        for item in &self.shadow_visibility.items {
+            for (cascade, count) in per_cascade.iter_mut().enumerate() {
+                *count += usize::from(item.mask & (1 << cascade) != 0);
+            }
+        }
+        (self.shadow_visibility.items.len(), per_cascade)
     }
 }

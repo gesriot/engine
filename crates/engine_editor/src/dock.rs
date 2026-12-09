@@ -335,12 +335,14 @@ fn viewport_header(
             });
         ui.add(
             egui::DragValue::new(&mut settings.shadow_distance)
-                .range(0.0..=250.0)
+                .range(0.0..=1000.0)
                 .speed(1.0)
                 .prefix("Shadows ")
                 .suffix(" m"),
         )
         .on_hover_text("Directional shadow distance. Set to 0 to disable.");
+        ui.checkbox(&mut settings.shadow_debug_cascades, "Cascade colors")
+            .on_hover_text("Tint the viewport by directional shadow cascade for debugging.");
         ui.weak(format!(
             "Visible: {}  ·  Draws: {}  ·  Shadow: {}",
             stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
@@ -383,6 +385,60 @@ mod tests {
         assert_eq!(pixel_size(rect, 2.0), [401, 202]);
         let zero = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.25, 0.0));
         assert_eq!(pixel_size(zero, 2.0), [401, 0]);
+    }
+
+    #[test]
+    fn cascade_debug_checkbox_preserves_shadow_distance() -> anyhow::Result<()> {
+        use egui::{Event, Modifiers, epaint::Shape};
+
+        let ctx = egui::Context::default();
+        let mut settings = ViewportSettings {
+            shadow_distance: 320.0,
+            ..Default::default()
+        };
+        let mut gizmo = ViewportGizmo::default();
+        let mut draw_header = |events| {
+            let full = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960.0, 540.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewport_header(ui, &mut settings, RenderStats::default(), &mut gizmo),
+            );
+            let position = full.shapes.iter().find_map(|paint| match &paint.shape {
+                Shape::Text(text) if text.galley.text() == "Cascade colors" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            });
+            full.drop_without_applying_deltas();
+            (
+                position,
+                settings.shadow_debug_cascades,
+                settings.shadow_distance,
+            )
+        };
+
+        let (checkbox, enabled, distance) = draw_header(vec![]);
+        assert!(!enabled);
+        assert_eq!(distance, 320.0);
+        let pos = checkbox.ok_or_else(|| anyhow::anyhow!("cascade checkbox was not painted"))?;
+        let pointer_button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw_header(vec![Event::PointerMoved(pos)]);
+        draw_header(vec![pointer_button(true)]);
+        let (_, enabled, distance) = draw_header(vec![pointer_button(false)]);
+        assert!(enabled);
+        assert_eq!(distance, 320.0);
+        Ok(())
     }
 
     #[test]

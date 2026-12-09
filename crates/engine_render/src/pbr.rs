@@ -18,12 +18,12 @@ use crate::{
     batch::{self, DrawKey},
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
     collider_wire::{self, WireVertex},
-    culling::{CullCandidate, Visibility},
+    culling::{CullCandidate, ShadowVisibility, Visibility},
     frame_packing::{FramePacking, PackingSample, RawPair},
     ibl::{BakedEnvironment, IblBaker},
     picking::{self, PickingRay},
-    shadow::{self, ShadowMap},
-    shadow_math::fit_directional_shadow,
+    shadow::{self, CASCADE_COUNT, ShadowLayerDraws, ShadowMap},
+    shadow_math::{DEFAULT_CASCADE_SPLIT_LAMBDA, fit_directional_cascades},
 };
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -64,6 +64,8 @@ pub struct ViewportSettings {
     pub parallel_culling: bool,
     /// Camera-space distance in meters covered by directional shadows; 0 disables them.
     pub shadow_distance: f32,
+    pub shadow_split_lambda: f32,
+    pub shadow_debug_cascades: bool,
     pub collider_wireframe: bool,
 }
 
@@ -74,7 +76,9 @@ impl Default for ViewportSettings {
             grid: true,
             ev100: 9.7,
             parallel_culling: true,
-            shadow_distance: 50.0,
+            shadow_distance: 320.0,
+            shadow_split_lambda: DEFAULT_CASCADE_SPLIT_LAMBDA,
+            shadow_debug_cascades: false,
             collider_wireframe: false,
         }
     }
@@ -86,7 +90,7 @@ pub struct RenderStats {
     pub visible_objects: usize,
     /// Mesh draw calls in the color passes (not the sky, grid, or tone mapping).
     pub draw_calls: usize,
-    /// Opaque and masked instances independently visible to the directional light.
+    /// Unique opaque and masked instances visible in at least one shadow cascade.
     pub shadow_casters: usize,
     /// Instanced geometry draw calls in the directional depth pass.
     pub shadow_draw_calls: usize,
@@ -160,8 +164,12 @@ pub(crate) struct Frame {
     sun_illuminance: [f32; 4],
     environment: [f32; 4],
     counts: [u32; 4],
-    shadow_view_projection: [[f32; 4]; 4],
-    shadow_params: [f32; 4],
+    shadow_view_projections: [[[f32; 4]; 4]; CASCADE_COUNT],
+    shadow_cascade_end: [f32; 4],
+    shadow_blend_start: [f32; 4],
+    shadow_bias: [[f32; 4]; CASCADE_COUNT],
+    shadow_view_forward: [f32; 4],
+    shadow_options: [u32; 4],
 }
 
 #[repr(C, align(16))]
@@ -372,7 +380,7 @@ impl Layouts {
                     visibility: Stages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -771,7 +779,9 @@ pub struct PbrRenderer {
     picking_meta: Vec<(Entity, Handle<MeshData>)>,
     has_encoded_frame: bool,
     visibility: Visibility,
-    shadow_visibility: Visibility,
+    shadow_visibility: ShadowVisibility,
+    #[cfg(test)]
+    single_cascade_reference: bool,
     packing: FramePacking,
     points: Vec<PointData>,
     hierarchy_stack: Vec<Entity>,
@@ -878,7 +888,9 @@ impl PbrRenderer {
             picking_meta: Vec::new(),
             has_encoded_frame: false,
             visibility: Visibility::default(),
-            shadow_visibility: Visibility::default(),
+            shadow_visibility: ShadowVisibility::default(),
+            #[cfg(test)]
+            single_cascade_reference: false,
             packing: FramePacking::default(),
             points: Vec::new(),
             hierarchy_stack: Vec::new(),
@@ -950,6 +962,12 @@ impl PbrRenderer {
         }
         self.packing
             .sample(self.stats.draw_calls, self.stats.shadow_draw_calls)
+    }
+
+    /// Legacy single-cascade comparison on the same array pipeline and shaders.
+    #[cfg(test)]
+    pub(crate) fn set_single_cascade_reference_for_test(&mut self, enabled: bool) {
+        self.single_cascade_reference = enabled;
     }
 
     pub fn encode(
@@ -1038,8 +1056,8 @@ impl PbrRenderer {
         // Both independent passes refer to a common object slot by a compact
         // u32 index; the overlapping camera/shadow set is packed only once.
         let visible_objects = drawable;
-        let (shadow_casters, shadow_culling) =
-            self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
+        let shadow_culling = self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
+        let shadow_casters = self.packing.unique_shadow_casters;
         self.packing.finish();
 
         let objects_grew = self
@@ -1120,16 +1138,33 @@ impl PbrRenderer {
         let buffer_preparation =
             initial_preparation + prep_start.elapsed().saturating_sub(shadow_culling);
 
-        let shadow_draw_calls = if shadow_casters == 0 {
+        let mask = self.packing.shadow_map_mask();
+        let shadow_draw_calls = if mask == 0 {
             0
         } else {
-            self.shadow.encode(
-                encoder,
-                &self.packing.shadow_opaque,
-                &self.packing.shadow_masked,
-                &self.cache,
-                timestamps.map(|frame| frame.pass(GpuTimestampPass::Shadow)),
-            )
+            let first = mask.trailing_zeros() as usize;
+            let last = (u8::BITS - 1 - mask.leading_zeros()) as usize;
+            self.packing
+                .shadow_layers
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(layer, draws)| {
+                    self.shadow.encode(
+                        encoder,
+                        ShadowLayerDraws {
+                            layer,
+                            // ensure_capacity validated the aggregate ID count fits u32.
+                            first_instance: draws.first_instance as u32,
+                            opaque: &draws.opaque,
+                            masked: &draws.masked,
+                        },
+                        &self.cache,
+                        timestamps
+                            .and_then(|frame| frame.shadow_boundary(layer == first, layer == last)),
+                    )
+                })
+                .sum()
         };
 
         let hdr = self
@@ -1249,30 +1284,52 @@ impl PbrRenderer {
         encoder: &mut wgpu::CommandEncoder,
         frame: &PbrFrame<'_>,
         uniforms: &mut Frame,
-    ) -> Result<(usize, Duration), RenderError> {
+    ) -> Result<Duration, RenderError> {
         let distance = frame.settings.shadow_distance;
         let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
         let illuminance = Vec4::from_array(uniforms.sun_illuminance).truncate();
         if !distance.is_finite() || distance <= 0.0 || illuminance.max_element() <= 0.0 {
-            return Ok((0, Duration::ZERO));
+            return Ok(Duration::ZERO);
         }
         let culling_start = Instant::now();
         let bounds = shadow::candidate_bounds(&self.candidates);
-        let Some(fit) = fit_directional_shadow(
-            frame.camera,
-            sun_direction,
-            distance,
-            bounds,
-            shadow::RESOLUTION,
-        ) else {
-            return Ok((0, culling_start.elapsed()));
+        let cascades = || {
+            fit_directional_cascades(
+                frame.camera,
+                sun_direction,
+                distance,
+                frame.settings.shadow_split_lambda,
+                bounds,
+                shadow::RESOLUTION,
+            )
+        };
+        #[cfg(test)]
+        let (fit, active_layers) = if self.single_cascade_reference {
+            (
+                crate::shadow_math::fit_directional_reference(
+                    frame.camera,
+                    sun_direction,
+                    distance,
+                    bounds,
+                    shadow::RESOLUTION,
+                ),
+                1,
+            )
+        } else {
+            (cascades(), CASCADE_COUNT)
+        };
+        #[cfg(not(test))]
+        let (fit, active_layers) = (cascades(), CASCADE_COUNT);
+        let Some(fit) = fit else {
+            return Ok(culling_start.elapsed());
         };
 
-        // The independent light cull must start from the full candidate set,
-        // never the camera-visible subsets already packed for color.
+        // Query every cascade from the full render candidate list. The mask
+        // lets a caster reuse one object matrix and one prepared asset pair.
+        let frusta = fit.cascades.each_ref().map(|cascade| cascade.frustum);
         self.shadow_visibility.cull(
             &self.candidates,
-            Some(&fit.frustum),
+            &frusta[..active_layers],
             frame.settings.parallel_culling,
         );
         let shadow_culling = culling_start.elapsed();
@@ -1288,20 +1345,32 @@ impl PbrRenderer {
                 visible.candidate,
                 candidate.model,
                 candidate.key.mirrored,
+                visible.mask,
                 |raw| prepare_pair(&mut self.cache, &mut upload, frame.assets, raw),
             )?;
         }
-        let count = self.packing.shadow_opaque.len() + self.packing.shadow_masked.len();
-        if count > 0 {
-            uniforms.shadow_view_projection = fit.view_projection.to_cols_array_2d();
-            uniforms.shadow_params = [
-                1.0,
-                1.5 * fit.texel_world_size,
-                1.0 / shadow::RESOLUTION as f32,
-                distance,
-            ];
-        }
-        Ok((count, shadow_culling))
+        uniforms.shadow_view_projections = fit
+            .cascades
+            .each_ref()
+            .map(|cascade| cascade.view_projection.to_cols_array_2d());
+        uniforms.shadow_cascade_end = std::array::from_fn(|i| fit.splits[i + 1]);
+        uniforms.shadow_blend_start = fit.blend_starts;
+        uniforms.shadow_bias = fit.cascades.each_ref().map(|cascade| {
+            [
+                1.5 * cascade.texel_world_size,
+                cascade.texel_world_size * cascade.depth_scale,
+                0.0,
+                0.0,
+            ]
+        });
+        uniforms.shadow_view_forward = fit.forward.extend(fit.splits[0]).to_array();
+        uniforms.shadow_options = [
+            active_layers as u32,
+            u32::from(frame.settings.shadow_debug_cascades),
+            u32::from(self.packing.shadow_map_mask()),
+            0,
+        ];
+        Ok(shadow_culling)
     }
 
     fn draw_meshes(
@@ -1421,8 +1490,12 @@ impl PbrRenderer {
             sun_illuminance: illuminance.extend(0.0).to_array(),
             environment: [intensity, IblBaker::SPECULAR_MAX_LOD, 0.0, 0.0],
             counts: [count, 0, 0, 0],
-            shadow_view_projection: Mat4::IDENTITY.to_cols_array_2d(),
-            shadow_params: [0.0; 4],
+            shadow_view_projections: [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
+            shadow_cascade_end: [0.0; 4],
+            shadow_blend_start: [0.0; 4],
+            shadow_bias: [[0.0; 4]; CASCADE_COUNT],
+            shadow_view_forward: [0.0; 4],
+            shadow_options: [0; 4],
         })
     }
 
@@ -1510,8 +1583,12 @@ pub(crate) mod tests {
                 sun_illuminance,
                 environment,
                 counts,
-                shadow_view_projection,
-                shadow_params
+                shadow_view_projections,
+                shadow_cascade_end,
+                shadow_blend_start,
+                shadow_bias,
+                shadow_view_forward,
+                shadow_options
             );
         }
         verify_struct!(PBR_SHADER, PointData, position_range, intensity);

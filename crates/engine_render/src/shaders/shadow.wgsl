@@ -6,8 +6,12 @@ struct Frame {
     sun_illuminance: vec4<f32>,
     environment: vec4<f32>,
     counts: vec4<u32>,
-    shadow_view_projection: mat4x4<f32>,
-    shadow_params: vec4<f32>,
+    shadow_view_projections: array<mat4x4<f32>, 4>,
+    shadow_cascade_end: vec4<f32>,
+    shadow_blend_start: vec4<f32>,
+    shadow_bias: array<vec4<f32>, 4>,
+    shadow_view_forward: vec4<f32>,
+    shadow_options: vec4<u32>,
 }
 
 struct ObjectData {
@@ -26,6 +30,7 @@ struct MaterialUniform {
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> objects: array<ObjectData>;
 @group(0) @binding(5) var<storage, read> instance_ids: array<u32>;
+@group(0) @binding(6) var<uniform> cascade_index: vec4<u32>;
 @group(1) @binding(0) var<uniform> material: MaterialUniform;
 @group(1) @binding(1) var base_color_texture: texture_2d<f32>;
 @group(1) @binding(2) var base_color_sampler: sampler;
@@ -43,7 +48,7 @@ fn vs_main(
 ) -> CasterVertex {
     let model = objects[instance_ids[instance_index]].model;
     let world = model * vec4<f32>(position, 1.0);
-    return CasterVertex(frame.shadow_view_projection * world, uv);
+    return CasterVertex(frame.shadow_view_projections[cascade_index.x] * world, uv);
 }
 
 // Opaque draws have no fragment stage. Mask uses the same product and cutoff

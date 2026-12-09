@@ -1,0 +1,3059 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000001",
+            parent: None,
+            components: {
+                "CameraComponent": {
+                    "ev100": 9.7,
+                    "far": 400.0,
+                    "near": 0.1,
+                    "vertical_fov": 0.9773844,
+                },
+                "Tag": "Cascade camera",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        2.8,
+                        98.0,
+                    ],
+                    "rotation": [
+                        -0.04997917,
+                        0.0,
+                        0.0,
+                        0.99875027,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000002",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "intensity": 10000.0,
+                    "kind": {
+                        "kind": "Directional",
+                    },
+                },
+                "Tag": "Sun, 30 degrees down",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        -0.088521324,
+                        0.90767336,
+                        0.24321035,
+                        0.33036608,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000003",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://plane",
+                },
+                "Tag": "Shadow field 200 x 200 m",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        200.0,
+                        1.0,
+                        200.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000004",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 005 m / 1",
+                "Transform": {
+                    "position": [
+                        -3.8125,
+                        1.875,
+                        93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000005",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 005 m / 2",
+                "Transform": {
+                    "position": [
+                        -2.3828125,
+                        0.75,
+                        93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000006",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 005 m / 3",
+                "Transform": {
+                    "position": [
+                        -0.953125,
+                        2.375,
+                        93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000007",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 005 m / 4",
+                "Transform": {
+                    "position": [
+                        0.953125,
+                        1.0,
+                        93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000008",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 005 m / 5",
+                "Transform": {
+                    "position": [
+                        2.3828125,
+                        1.875,
+                        93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000009",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 005 m / 6",
+                "Transform": {
+                    "position": [
+                        3.8125,
+                        0.75,
+                        93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 010 m / 1",
+                "Transform": {
+                    "position": [
+                        -6.625,
+                        1.0,
+                        88.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 010 m / 2",
+                "Transform": {
+                    "position": [
+                        -4.140625,
+                        1.875,
+                        88.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 010 m / 3",
+                "Transform": {
+                    "position": [
+                        -1.65625,
+                        0.75,
+                        88.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 010 m / 4",
+                "Transform": {
+                    "position": [
+                        1.65625,
+                        2.375,
+                        88.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 010 m / 5",
+                "Transform": {
+                    "position": [
+                        4.140625,
+                        1.0,
+                        88.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000000f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 010 m / 6",
+                "Transform": {
+                    "position": [
+                        6.625,
+                        1.875,
+                        88.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000010",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 017 m / 1",
+                "Transform": {
+                    "position": [
+                        -10.5625,
+                        2.375,
+                        81.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000011",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 017 m / 2",
+                "Transform": {
+                    "position": [
+                        -6.6015625,
+                        1.0,
+                        81.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000012",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 017 m / 3",
+                "Transform": {
+                    "position": [
+                        -2.640625,
+                        1.875,
+                        81.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000013",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 017 m / 4",
+                "Transform": {
+                    "position": [
+                        2.640625,
+                        0.75,
+                        81.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000014",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 017 m / 5",
+                "Transform": {
+                    "position": [
+                        6.6015625,
+                        2.375,
+                        81.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000015",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 017 m / 6",
+                "Transform": {
+                    "position": [
+                        10.5625,
+                        1.0,
+                        81.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000016",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 021 m / 1",
+                "Transform": {
+                    "position": [
+                        -12.8125,
+                        0.75,
+                        77.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000017",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 021 m / 2",
+                "Transform": {
+                    "position": [
+                        -8.0078125,
+                        2.375,
+                        77.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000018",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 021 m / 3",
+                "Transform": {
+                    "position": [
+                        -3.203125,
+                        1.0,
+                        77.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000019",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 021 m / 4",
+                "Transform": {
+                    "position": [
+                        3.203125,
+                        1.875,
+                        77.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000001a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 021 m / 5",
+                "Transform": {
+                    "position": [
+                        8.0078125,
+                        0.75,
+                        77.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000001b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 021 m / 6",
+                "Transform": {
+                    "position": [
+                        12.8125,
+                        2.375,
+                        77.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000001c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 027 m / 1",
+                "Transform": {
+                    "position": [
+                        -16.1875,
+                        1.875,
+                        71.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000001d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 027 m / 2",
+                "Transform": {
+                    "position": [
+                        -10.1171875,
+                        0.75,
+                        71.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000001e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 027 m / 3",
+                "Transform": {
+                    "position": [
+                        -4.046875,
+                        2.375,
+                        71.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000001f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 027 m / 4",
+                "Transform": {
+                    "position": [
+                        4.046875,
+                        1.0,
+                        71.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000020",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 027 m / 5",
+                "Transform": {
+                    "position": [
+                        10.1171875,
+                        1.875,
+                        71.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000021",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 027 m / 6",
+                "Transform": {
+                    "position": [
+                        16.1875,
+                        0.75,
+                        71.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000022",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 035 m / 1",
+                "Transform": {
+                    "position": [
+                        -20.6875,
+                        1.0,
+                        63.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000023",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 035 m / 2",
+                "Transform": {
+                    "position": [
+                        -12.9296875,
+                        1.875,
+                        63.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000024",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 035 m / 3",
+                "Transform": {
+                    "position": [
+                        -5.171875,
+                        0.75,
+                        63.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000025",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 035 m / 4",
+                "Transform": {
+                    "position": [
+                        5.171875,
+                        2.375,
+                        63.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000026",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 035 m / 5",
+                "Transform": {
+                    "position": [
+                        12.9296875,
+                        1.0,
+                        63.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000027",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 035 m / 6",
+                "Transform": {
+                    "position": [
+                        20.6875,
+                        1.875,
+                        63.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000028",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 043 m / 1",
+                "Transform": {
+                    "position": [
+                        -25.1875,
+                        2.375,
+                        55.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000029",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 043 m / 2",
+                "Transform": {
+                    "position": [
+                        -15.7421875,
+                        1.0,
+                        55.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000002a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 043 m / 3",
+                "Transform": {
+                    "position": [
+                        -6.296875,
+                        1.875,
+                        55.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000002b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 043 m / 4",
+                "Transform": {
+                    "position": [
+                        6.296875,
+                        0.75,
+                        55.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000002c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 043 m / 5",
+                "Transform": {
+                    "position": [
+                        15.7421875,
+                        2.375,
+                        55.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000002d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 043 m / 6",
+                "Transform": {
+                    "position": [
+                        25.1875,
+                        1.0,
+                        55.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000002e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 047 m / 1",
+                "Transform": {
+                    "position": [
+                        -27.4375,
+                        0.75,
+                        51.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000002f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 047 m / 2",
+                "Transform": {
+                    "position": [
+                        -17.148438,
+                        2.375,
+                        51.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000030",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 047 m / 3",
+                "Transform": {
+                    "position": [
+                        -6.859375,
+                        1.0,
+                        51.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000031",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 047 m / 4",
+                "Transform": {
+                    "position": [
+                        6.859375,
+                        1.875,
+                        51.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000032",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 047 m / 5",
+                "Transform": {
+                    "position": [
+                        17.148438,
+                        0.75,
+                        51.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000033",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 047 m / 6",
+                "Transform": {
+                    "position": [
+                        27.4375,
+                        2.375,
+                        51.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000034",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 060 m / 1",
+                "Transform": {
+                    "position": [
+                        -34.75,
+                        1.875,
+                        38.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000035",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 060 m / 2",
+                "Transform": {
+                    "position": [
+                        -21.71875,
+                        0.75,
+                        38.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000036",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 060 m / 3",
+                "Transform": {
+                    "position": [
+                        -8.6875,
+                        2.375,
+                        38.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000037",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 060 m / 4",
+                "Transform": {
+                    "position": [
+                        8.6875,
+                        1.0,
+                        38.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000038",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 060 m / 5",
+                "Transform": {
+                    "position": [
+                        21.71875,
+                        1.875,
+                        38.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000039",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 060 m / 6",
+                "Transform": {
+                    "position": [
+                        34.75,
+                        0.75,
+                        38.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000003a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 074 m / 1",
+                "Transform": {
+                    "position": [
+                        -42.625,
+                        1.0,
+                        24.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000003b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 074 m / 2",
+                "Transform": {
+                    "position": [
+                        -26.640625,
+                        1.875,
+                        24.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000003c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 074 m / 3",
+                "Transform": {
+                    "position": [
+                        -10.65625,
+                        0.75,
+                        24.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000003d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 074 m / 4",
+                "Transform": {
+                    "position": [
+                        10.65625,
+                        2.375,
+                        24.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000003e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 074 m / 5",
+                "Transform": {
+                    "position": [
+                        26.640625,
+                        1.0,
+                        24.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000003f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 074 m / 6",
+                "Transform": {
+                    "position": [
+                        42.625,
+                        1.875,
+                        24.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000040",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 089 m / 1",
+                "Transform": {
+                    "position": [
+                        -51.0625,
+                        2.375,
+                        9.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000041",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 089 m / 2",
+                "Transform": {
+                    "position": [
+                        -31.914063,
+                        1.0,
+                        9.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000042",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 089 m / 3",
+                "Transform": {
+                    "position": [
+                        -12.765625,
+                        1.875,
+                        9.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000043",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 089 m / 4",
+                "Transform": {
+                    "position": [
+                        12.765625,
+                        0.75,
+                        9.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000044",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 089 m / 5",
+                "Transform": {
+                    "position": [
+                        31.914063,
+                        2.375,
+                        9.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000045",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 089 m / 6",
+                "Transform": {
+                    "position": [
+                        51.0625,
+                        1.0,
+                        9.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000046",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 096 m / 1",
+                "Transform": {
+                    "position": [
+                        -55.0,
+                        0.75,
+                        2.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000047",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 096 m / 2",
+                "Transform": {
+                    "position": [
+                        -34.375,
+                        2.375,
+                        2.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000048",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 096 m / 3",
+                "Transform": {
+                    "position": [
+                        -13.75,
+                        1.0,
+                        2.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.0,
+                        2.0,
+                        2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000049",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 096 m / 4",
+                "Transform": {
+                    "position": [
+                        13.75,
+                        1.875,
+                        2.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        3.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000004a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 096 m / 5",
+                "Transform": {
+                    "position": [
+                        34.375,
+                        0.75,
+                        2.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        1.5,
+                        1.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000004b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 096 m / 6",
+                "Transform": {
+                    "position": [
+                        55.0,
+                        2.375,
+                        2.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        4.75,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000004c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 109 m / 1",
+                "Transform": {
+                    "position": [
+                        -62.3125,
+                        2.625,
+                        -11.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000004d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 109 m / 2",
+                "Transform": {
+                    "position": [
+                        -38.945313,
+                        1.125,
+                        -11.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000004e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 109 m / 3",
+                "Transform": {
+                    "position": [
+                        -15.578125,
+                        3.125,
+                        -11.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000004f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 109 m / 4",
+                "Transform": {
+                    "position": [
+                        15.578125,
+                        1.375,
+                        -11.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000050",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 109 m / 5",
+                "Transform": {
+                    "position": [
+                        38.945313,
+                        2.625,
+                        -11.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000051",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 109 m / 6",
+                "Transform": {
+                    "position": [
+                        62.3125,
+                        1.125,
+                        -11.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000052",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 126 m / 1",
+                "Transform": {
+                    "position": [
+                        -71.875,
+                        1.375,
+                        -28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000053",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 126 m / 2",
+                "Transform": {
+                    "position": [
+                        -44.921875,
+                        2.625,
+                        -28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000054",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 126 m / 3",
+                "Transform": {
+                    "position": [
+                        -17.96875,
+                        1.125,
+                        -28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000055",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 126 m / 4",
+                "Transform": {
+                    "position": [
+                        17.96875,
+                        3.125,
+                        -28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000056",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 126 m / 5",
+                "Transform": {
+                    "position": [
+                        44.921875,
+                        1.375,
+                        -28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000057",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 126 m / 6",
+                "Transform": {
+                    "position": [
+                        71.875,
+                        2.625,
+                        -28.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000058",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 146 m / 1",
+                "Transform": {
+                    "position": [
+                        -83.125,
+                        3.125,
+                        -48.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000059",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 146 m / 2",
+                "Transform": {
+                    "position": [
+                        -51.953125,
+                        1.375,
+                        -48.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000005a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 146 m / 3",
+                "Transform": {
+                    "position": [
+                        -20.78125,
+                        2.625,
+                        -48.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000005b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 146 m / 4",
+                "Transform": {
+                    "position": [
+                        20.78125,
+                        1.125,
+                        -48.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000005c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 146 m / 5",
+                "Transform": {
+                    "position": [
+                        51.953125,
+                        3.125,
+                        -48.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000005d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 146 m / 6",
+                "Transform": {
+                    "position": [
+                        83.125,
+                        1.375,
+                        -48.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000005e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 168 m / 1",
+                "Transform": {
+                    "position": [
+                        -94.0,
+                        1.125,
+                        -70.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000005f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 168 m / 2",
+                "Transform": {
+                    "position": [
+                        -58.75,
+                        3.125,
+                        -70.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000060",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 168 m / 3",
+                "Transform": {
+                    "position": [
+                        -23.5,
+                        1.375,
+                        -70.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000061",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 168 m / 4",
+                "Transform": {
+                    "position": [
+                        23.5,
+                        2.625,
+                        -70.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000062",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 168 m / 5",
+                "Transform": {
+                    "position": [
+                        58.75,
+                        1.125,
+                        -70.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000063",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 168 m / 6",
+                "Transform": {
+                    "position": [
+                        94.0,
+                        3.125,
+                        -70.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000064",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 191 m / 1",
+                "Transform": {
+                    "position": [
+                        -94.0,
+                        2.625,
+                        -93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000065",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 191 m / 2",
+                "Transform": {
+                    "position": [
+                        -58.75,
+                        1.125,
+                        -93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000066",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 191 m / 3",
+                "Transform": {
+                    "position": [
+                        -23.5,
+                        3.125,
+                        -93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        6.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000067",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 191 m / 4",
+                "Transform": {
+                    "position": [
+                        23.5,
+                        1.375,
+                        -93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.75,
+                        2.75,
+                        2.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000068",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pillar 191 m / 5",
+                "Transform": {
+                    "position": [
+                        58.75,
+                        2.625,
+                        -93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.75,
+                        5.25,
+                        1.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000069",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Cube 191 m / 6",
+                "Transform": {
+                    "position": [
+                        94.0,
+                        1.125,
+                        -93.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        2.25,
+                        2.25,
+                        2.25,
+                    ],
+                },
+            },
+        ),
+    ],
+)

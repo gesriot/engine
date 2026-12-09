@@ -22,6 +22,8 @@ impl GpuTimestampPass {
 }
 
 const REQUIRED_PASSES: u8 = GpuTimestampPass::Main.bit() | GpuTimestampPass::Tonemap.bit();
+const SHADOW_END_WRITTEN: u8 = 1 << 3;
+const SHADOW_SPAN_WRITTEN: u8 = GpuTimestampPass::Shadow.bit() | SHADOW_END_WRITTEN;
 
 /// Timestamp writes for one frame, borrowed from the benchmark collector.
 #[derive(Clone, Copy)]
@@ -34,12 +36,37 @@ pub struct GpuTimestampFrame<'a> {
 impl<'a> GpuTimestampFrame<'a> {
     /// Attach to the corresponding render pass exactly once.
     pub fn pass(self, pass: GpuTimestampPass) -> wgpu::RenderPassTimestampWrites<'a> {
+        self.boundary_writes(pass, true, true)
+    }
+
+    /// Measure several shadow passes as one interval. A middle pass gets no
+    /// writes, and a single pass can provide both ends of the span.
+    pub(crate) fn shadow_boundary(
+        self,
+        first: bool,
+        last: bool,
+    ) -> Option<wgpu::RenderPassTimestampWrites<'a>> {
+        (first || last).then(|| self.boundary_writes(GpuTimestampPass::Shadow, first, last))
+    }
+
+    fn boundary_writes(
+        self,
+        pass: GpuTimestampPass,
+        begin: bool,
+        end: bool,
+    ) -> wgpu::RenderPassTimestampWrites<'a> {
         let first = self.first_query + 2 * pass as u32;
-        self.written.set(self.written.get() | pass.bit());
+        let start_flag = if begin { pass.bit() } else { 0 };
+        let end_flag = match (end, pass) {
+            (false, _) => 0,
+            (true, GpuTimestampPass::Shadow) => SHADOW_END_WRITTEN,
+            (true, _) => pass.bit(),
+        };
+        self.written.set(self.written.get() | start_flag | end_flag);
         wgpu::RenderPassTimestampWrites {
             query_set: self.queries,
-            beginning_of_pass_write_index: Some(first),
-            end_of_pass_write_index: Some(first + 1),
+            beginning_of_pass_write_index: begin.then_some(first),
+            end_of_pass_write_index: end.then_some(first + 1),
         }
     }
 }
@@ -63,7 +90,7 @@ pub enum GpuTimestampError {
     Reserve(#[from] std::collections::TryReserveError),
     #[error("GPU timestamp sample capacity exceeded")]
     CapacityExceeded,
-    #[error("GPU timestamp frame is missing the main or tonemap pass")]
+    #[error("GPU timestamp frame is missing the main or tonemap pass, or a shadow endpoint")]
     MissingPass,
     #[error("waiting for GPU timestamp readback")]
     Poll(#[from] wgpu::PollError),
@@ -167,11 +194,13 @@ impl GpuTimestampProfiler {
             return Err(GpuTimestampError::CapacityExceeded);
         }
         let written = self.written.take();
-        if written & REQUIRED_PASSES != REQUIRED_PASSES {
+        let shadow = written & SHADOW_SPAN_WRITTEN;
+        if written & REQUIRED_PASSES != REQUIRED_PASSES
+            || (shadow != 0 && shadow != SHADOW_SPAN_WRITTEN)
+        {
             return Err(GpuTimestampError::MissingPass);
         }
-        self.shadow_present
-            .push(written & GpuTimestampPass::Shadow.bit() != 0);
+        self.shadow_present.push(shadow != 0);
         self.frames_in_batch += 1;
         if self.frames_in_batch == FRAMES_PER_BATCH || self.shadow_present.len() == self.capacity {
             self.resolve_batch(encoder);
@@ -381,14 +410,7 @@ mod tests {
         for i in 0..CAPTURED {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             let timestamps = profile.frame().context("test has room for its next row")?;
-            for pass in [
-                GpuTimestampPass::Shadow,
-                GpuTimestampPass::Main,
-                GpuTimestampPass::Tonemap,
-            ] {
-                if matches!(pass, GpuTimestampPass::Shadow) && i % 3 != 0 {
-                    continue;
-                }
+            let mut clear = |timestamp_writes| {
                 encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("timestamp smoke test clear"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -400,10 +422,21 @@ mod tests {
                             store: wgpu::StoreOp::Store,
                         },
                     })],
-                    timestamp_writes: Some(timestamps.pass(pass)),
+                    timestamp_writes,
                     ..Default::default()
                 });
+            };
+            match i % 3 {
+                0 => clear(Some(timestamps.pass(GpuTimestampPass::Shadow))),
+                1 => {
+                    clear(timestamps.shadow_boundary(true, false));
+                    clear(timestamps.shadow_boundary(false, false));
+                    clear(timestamps.shadow_boundary(false, true));
+                }
+                _ => {}
             }
+            clear(Some(timestamps.pass(GpuTimestampPass::Main)));
+            clear(Some(timestamps.pass(GpuTimestampPass::Tonemap)));
             profile.end_frame(&mut encoder)?;
             gpu.queue.submit([encoder.finish()]);
         }
@@ -411,7 +444,8 @@ mod tests {
         let samples = profile.finish(&gpu.device, &gpu.queue)?;
         assert_eq!(samples.len(), CAPTURED);
         for (i, sample) in samples.iter().enumerate() {
-            assert_eq!(sample.shadow.is_some(), i % 3 == 0);
+            assert_eq!(sample.shadow.is_some(), i % 3 != 2);
+            assert!(sample.shadow.is_none_or(|shadow| sample.frame >= shadow));
             assert!(sample.frame >= sample.main);
             assert!(sample.frame >= sample.tonemap);
         }

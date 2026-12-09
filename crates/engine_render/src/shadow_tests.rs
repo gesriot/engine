@@ -1,9 +1,14 @@
 //! Headless shadow regressions against the final viewport pixels and geometry counts.
 
+use std::path::Path;
+
 use anyhow::{Context, Result, ensure};
 use engine_assets::AssetServer;
 use engine_core::Frustum;
-use engine_scene::{Entity, EnvironmentComponent, LightComponent, MeshComponent, Scene, Transform};
+use engine_scene::{
+    ComponentRegistry, DeserializeContext, Entity, EnvironmentComponent, LightComponent,
+    MeshComponent, Scene, SceneFile, Transform,
+};
 use glam::{Mat4, Quat, Vec3};
 use image::RgbaImage;
 
@@ -80,6 +85,31 @@ fn frame(
     camera: ViewportCamera,
     shadow_distance: f32,
 ) -> Result<RgbaImage> {
+    frame_with_settings(
+        gpu,
+        renderer,
+        viewport,
+        scene,
+        assets,
+        camera,
+        ViewportSettings {
+            grid: false,
+            msaa: false,
+            shadow_distance,
+            ..Default::default()
+        },
+    )
+}
+
+fn frame_with_settings(
+    gpu: &crate::GpuContext,
+    renderer: &mut PbrRenderer,
+    viewport: &ViewportTarget,
+    scene: &Scene,
+    assets: &AssetServer,
+    camera: ViewportCamera,
+    settings: ViewportSettings,
+) -> Result<RgbaImage> {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     renderer.encode(
         &gpu.device,
@@ -90,18 +120,21 @@ fn frame(
             scene,
             assets,
             camera,
-            settings: ViewportSettings {
-                grid: false,
-                msaa: false,
-                shadow_distance,
-                ..Default::default()
-            },
+            settings,
         },
     )?;
     read_rgba8(gpu, encoder, viewport.color_texture())
 }
 
 fn pixel_at(camera: ViewportCamera, point: Vec3) -> Result<[u32; 2]> {
+    projected_pixel(camera, point, [SIZE, SIZE])
+}
+
+fn projected_pixel(
+    camera: ViewportCamera,
+    point: Vec3,
+    [width, height]: [u32; 2],
+) -> Result<[u32; 2]> {
     let clip = camera.view_projection * point.extend(1.0);
     ensure!(
         clip.w > 0.0,
@@ -115,8 +148,8 @@ fn pixel_at(camera: ViewportCamera, point: Vec3) -> Result<[u32; 2]> {
         "fixture point {point:?} is outside clip space: {ndc:?}"
     );
     Ok([
-        ((0.5 + 0.5 * ndc.x) * SIZE as f32) as u32,
-        ((0.5 - 0.5 * ndc.y) * SIZE as f32) as u32,
+        ((0.5 + 0.5 * ndc.x) * width as f32) as u32,
+        ((0.5 - 0.5 * ndc.y) * height as f32) as u32,
     ])
 }
 
@@ -168,7 +201,8 @@ fn cube_on_plane_casts_shadow_without_acne() -> Result<()> {
         camera,
         18.0,
     )?;
-    assert_eq!(renderer.stats().shadow_draw_calls, 2);
+    assert_eq!(renderer.stats().shadow_casters, 2);
+    assert!((2..=8).contains(&renderer.stats().shadow_draw_calls));
     let reference = frame(&gpu, &mut renderer, &viewport, &scene, &assets, camera, 0.0)?;
     assert_eq!(renderer.stats().shadow_draw_calls, 0);
     save_png(name, &shadowed)?;
@@ -284,17 +318,9 @@ fn caster_behind_camera_keeps_visible_shadow() -> Result<()> {
         (without_caster.visible_objects, without_caster.draw_calls),
         (1, 1)
     );
-    assert_eq!(
-        (with_caster.shadow_casters, with_caster.shadow_draw_calls),
-        (2, 2)
-    );
-    assert_eq!(
-        (
-            without_caster.shadow_casters,
-            without_caster.shadow_draw_calls
-        ),
-        (1, 1)
-    );
+    assert_eq!(with_caster.shadow_casters, 2);
+    assert_eq!(without_caster.shadow_casters, 1);
+    assert!(with_caster.shadow_draw_calls > without_caster.shadow_draw_calls);
 
     // The y=2.2 end of the caster projects as far as z≈-3.2 on the
     // ground (from its z=2.1 face). A floor patch at z=-2 sees
@@ -357,7 +383,13 @@ fn shadow_pass_instances_100_meshes_in_one_draw() -> Result<()> {
     save_png(name, &png)?;
     let stats = renderer.stats();
     assert_eq!((stats.visible_objects, stats.draw_calls), (100, 1));
-    assert_eq!((stats.shadow_casters, stats.shadow_draw_calls), (100, 1));
+    assert_eq!(stats.shadow_casters, 100);
+    assert!((1..=4).contains(&stats.shadow_draw_calls));
+    assert_eq!(
+        renderer.packing_stats().shadow_instances,
+        stats.shadow_draw_calls * 100,
+        "one instanced draw for all 100 cubes in each populated cascade",
+    );
     for row in 0..10 {
         for column in 0..10 {
             let point = pixel_at(camera, position(column, row) + Vec3::Z * 0.21)?;
@@ -367,5 +399,232 @@ fn shadow_pass_instances_100_meshes_in_one_draw() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+fn pixel_luma(image: &RgbaImage, x: u32, y: u32) -> f32 {
+    let [r, g, b, _] = image.get_pixel(x, y).0.map(f32::from);
+    (r + g + b) / 3.0
+}
+
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
+fn csm_debug_colors_cover_200m_scene() -> Result<()> {
+    let name = "csm_debug_colors_cover_200m_scene";
+    let gpu = test_gpu(name)?;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    let size = [576, 432];
+    viewport.resize(&gpu.device, size);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut assets = AssetServer::with_root(&root)?;
+    let scene = SceneFile::read(&root.join("scenes/csm_test.ron"))?.into_scene(
+        &mut DeserializeContext::new(&mut assets),
+        &ComponentRegistry::new(),
+    )?;
+    // This wider regression view makes every floor band large enough to
+    // measure; the shipped scene keeps its edge-on perspective camera.
+    let eye = Vec3::new(0.0, 30.0, 98.0);
+    let camera = camera(
+        eye,
+        Vec3::ZERO,
+        Mat4::orthographic_rh(-110.0, 110.0, -82.5, 82.5, 0.1, 400.0),
+    );
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let settings = ViewportSettings {
+        grid: false,
+        msaa: false,
+        shadow_debug_cascades: true,
+        ..Default::default()
+    };
+    let tinted = frame_with_settings(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &assets,
+        camera,
+        settings,
+    )?;
+    let lit = frame_with_settings(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &assets,
+        camera,
+        ViewportSettings {
+            shadow_debug_cascades: false,
+            ..settings
+        },
+    )?;
+    save_png(name, &tinted)?;
+    save_png(&format!("{name}_without_tint"), &lit)?;
+    let forward = -eye.normalize();
+    let mut signatures = Vec::new();
+    for depth in [13.0, 32.0, 64.0, 150.0] {
+        let z = (depth - (-eye).dot(forward)) / forward.z;
+        let [x, y] = projected_pixel(camera, Vec3::new(93.0, 0.0, z), size)?;
+        let delta = std::array::from_fn::<_, 3, _>(|i| {
+            i32::from(tinted.get_pixel(x, y).0[i]) - i32::from(lit.get_pixel(x, y).0[i])
+        });
+        assert!(
+            delta.iter().any(|d| d.abs() >= 8),
+            "floor sample {depth} m lacks cascade tint: {delta:?}"
+        );
+        assert!(
+            signatures.iter().all(|other: &[i32; 3]| {
+                other
+                    .iter()
+                    .zip(delta)
+                    .map(|(a, b)| a.abs_diff(b))
+                    .sum::<u32>()
+                    >= 15
+            }),
+            "cascade {depth} m needs a distinct paint signature: {delta:?}"
+        );
+        signatures.push(delta);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
+fn csm_near_penumbra_is_narrower_than_single() -> Result<()> {
+    let name = "csm_near_penumbra_is_narrower_than_single";
+    let gpu = test_gpu(name)?;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [SIZE, SIZE]);
+    let assets = AssetServer::new()?;
+    let mut scene = lighting(&assets, Vec3::new(-0.9, 1.0, 0.0))?;
+    floor(&mut scene, &assets)?;
+    instance(
+        &mut scene,
+        &assets,
+        "builtin://cube",
+        Transform {
+            position: Vec3::Y * 0.9,
+            scale: Vec3::new(1.0, 1.8, 1.0),
+            ..Default::default()
+        },
+    )?;
+    scene.propagate_transforms();
+    let camera = camera(
+        Vec3::new(0.0, 5.0, 7.5),
+        Vec3::ZERO,
+        Mat4::orthographic_rh(-2.5, 2.5, -2.5, 2.5, 0.1, 300.0),
+    );
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let cascaded = frame(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &assets,
+        camera,
+        240.0,
+    )?;
+    renderer.set_single_cascade_reference_for_test(true);
+    let single = frame(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &assets,
+        camera,
+        240.0,
+    )?;
+    let lit = frame(&gpu, &mut renderer, &viewport, &scene, &assets, camera, 0.0)?;
+    save_png(name, &cascaded)?;
+    save_png(&format!("{name}_single_reference"), &single)?;
+
+    // The sun casts toward +X. This column lies past the cube silhouette
+    // and crosses the -Z side of the shadow on the plane.
+    let [x, a] = pixel_at(camera, Vec3::new(1.30, 0.0, -1.04))?;
+    let [_, b] = pixel_at(camera, Vec3::new(1.30, 0.0, -0.10))?;
+    let profile = |image: &RgbaImage| {
+        (a.min(b)..=a.max(b))
+            .map(|y| pixel_luma(image, x, y) / pixel_luma(&lit, x, y).max(1.0))
+            .collect::<Vec<_>>()
+    };
+    let sharp = profile(&cascaded);
+    let soft = profile(&single);
+    for values in [&sharp, &soft] {
+        assert!(
+            values.iter().any(|&k| k < 0.1) && values.iter().any(|&k| k > 0.95),
+            "profile must contain real lit and fully shadowed endpoints: {values:?}"
+        );
+    }
+    let width = |values: &[f32]| values.iter().filter(|k| (0.1..0.94).contains(*k)).count();
+    let [near_width, single_width] = [width(&sharp), width(&soft)];
+    eprintln!("{name}: near cascade transition {near_width}px, single map {single_width}px");
+    assert!(
+        near_width < single_width,
+        "cascade {near_width}px must be sharper than single {single_width}px"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
+fn csm_blend_has_no_brightness_step_at_split() -> Result<()> {
+    let name = "csm_blend_has_no_brightness_step_at_split";
+    let gpu = test_gpu(name)?;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [SIZE, SIZE]);
+    let assets = AssetServer::new()?;
+    let mut scene = lighting(&assets, Vec3::new(-0.8, 1.0, 0.0))?;
+    floor(&mut scene, &assets)?;
+    let near = 0.1_f32;
+    let distance = 80.0_f32;
+    let lambda = ViewportSettings::default().shadow_split_lambda;
+    let linear = near + (distance - near) * 0.25;
+    let log = near * (distance / near).powf(0.25);
+    let split = linear * (1.0 - lambda) + log * lambda;
+    let eye = Vec3::new(0.0, 4.0, 4.0);
+    let focus = Vec3::new(0.0, 0.0, -2.0);
+    let forward = (focus - eye).normalize();
+    let z = (split - (-eye).dot(forward)) / forward.z;
+    instance(
+        &mut scene,
+        &assets,
+        "builtin://cube",
+        Transform {
+            position: Vec3::new(-1.0, 0.75, z),
+            scale: Vec3::new(0.3, 1.5, 6.0),
+            ..Default::default()
+        },
+    )?;
+    scene.propagate_transforms();
+    let camera = camera(
+        eye,
+        focus,
+        Mat4::orthographic_rh(-3.0, 3.0, -3.0, 3.0, near, 100.0),
+    );
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let image = frame(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &assets,
+        camera,
+        distance,
+    )?;
+    save_png(name, &image)?;
+    let [start, y] = pixel_at(camera, Vec3::new(-0.35, 0.0, z))?;
+    let [end, _] = pixel_at(camera, Vec3::new(1.0, 0.0, z))?;
+    assert!(
+        pixel_luma(&image, end, y) - pixel_luma(&image, start, y) > 60.0,
+        "fixture split crosses a real shadow edge, not only an entirely lit patch",
+    );
+    let jump = (start..=end)
+        .flat_map(|x| (y - 1..=y + 1).map(move |step| (x, step)))
+        .map(|(x, step)| (pixel_luma(&image, x, step + 1) - pixel_luma(&image, x, step)).abs())
+        .fold(0.0_f32, f32::max);
+    eprintln!("{name}: maximum sRGB luma jump across the split = {jump:.2}/255");
+    assert!(
+        jump <= 36.0,
+        "brightness jump near the first split: {jump:.2}/255"
+    );
     Ok(())
 }
