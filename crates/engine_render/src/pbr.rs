@@ -1357,9 +1357,9 @@ impl PbrRenderer {
         uniforms.shadow_blend_start = fit.blend_starts;
         uniforms.shadow_bias = fit.cascades.each_ref().map(|cascade| {
             [
-                1.5 * cascade.texel_world_size,
-                cascade.texel_world_size * cascade.depth_scale,
-                0.0,
+                cascade.texel_world_size,
+                cascade.depth_scale,
+                0.5 * cascade.texel_world_size * shadow::RESOLUTION as f32,
                 0.0,
             ]
         });

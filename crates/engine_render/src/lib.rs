@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -51,7 +52,7 @@ pub use pbr::{
 pub use picking::PickingRay;
 pub use timestamp::{
     GpuTimestampError, GpuTimestampFrame, GpuTimestampPass, GpuTimestampProfiler,
-    GpuTimestampSample,
+    GpuTimestampReport, GpuTimestampSample,
 };
 pub use viewport::ViewportTarget;
 
@@ -102,6 +103,13 @@ pub struct WindowFrame {
     view: wgpu::TextureView,
     texture: wgpu::SurfaceTexture,
     suboptimal: bool,
+}
+
+/// CPU wall time spent in the queue calls (not time on the GPU).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PresentationTimings {
+    pub submit: Duration,
+    pub present: Duration,
 }
 
 impl WindowFrame {
@@ -289,11 +297,38 @@ where
 
     /// Acquire a frame, or skip if hidden, temporarily unavailable, or recovering.
     pub fn acquire(&mut self, gpu: &GpuContext) -> Result<Option<WindowFrame>> {
+        self.acquire_impl(gpu, None)
+    }
+
+    /// Acquire a frame and measure only the call to `get_current_texture`.
+    /// Returns the wait even when the swapchain timed out or skipped an image.
+    pub fn acquire_profiled(
+        &mut self,
+        gpu: &GpuContext,
+    ) -> Result<(Option<WindowFrame>, Duration)> {
+        let mut wait = Duration::ZERO;
+        let frame = self.acquire_impl(gpu, Some(&mut wait))?;
+        Ok((frame, wait))
+    }
+
+    fn acquire_impl(
+        &mut self,
+        gpu: &GpuContext,
+        wait: Option<&mut Duration>,
+    ) -> Result<Option<WindowFrame>> {
         gpu.check_device()?;
         let Some(size) = self.size else {
             return Ok(None);
         };
-        let (texture, suboptimal) = match self.surface.get_current_texture() {
+        let result = if let Some(wait) = wait {
+            let start = Instant::now();
+            let result = self.surface.get_current_texture();
+            *wait = start.elapsed();
+            result
+        } else {
+            self.surface.get_current_texture()
+        };
+        let (texture, suboptimal) = match result {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
@@ -346,6 +381,29 @@ where
         frame: WindowFrame,
         command_buffer: wgpu::CommandBuffer,
     ) -> Result<()> {
+        self.present_impl(gpu, frame, command_buffer, None)
+    }
+
+    /// Measure submission and presentation separately, excluding surface
+    /// reconfiguration if the image was already marked suboptimal.
+    pub fn present_profiled(
+        &mut self,
+        gpu: &GpuContext,
+        frame: WindowFrame,
+        command_buffer: wgpu::CommandBuffer,
+    ) -> Result<PresentationTimings> {
+        let mut timings = PresentationTimings::default();
+        self.present_impl(gpu, frame, command_buffer, Some(&mut timings))?;
+        Ok(timings)
+    }
+
+    fn present_impl(
+        &mut self,
+        gpu: &GpuContext,
+        frame: WindowFrame,
+        command_buffer: wgpu::CommandBuffer,
+        timings: Option<&mut PresentationTimings>,
+    ) -> Result<()> {
         gpu.check_device()?;
         let WindowFrame {
             texture,
@@ -353,8 +411,18 @@ where
             suboptimal,
         } = frame;
         drop(view);
-        gpu.queue.submit([command_buffer]);
-        gpu.queue.present(texture);
+        if let Some(timings) = timings {
+            let start = Instant::now();
+            gpu.queue.submit([command_buffer]);
+            let submitted = Instant::now();
+            gpu.queue.present(texture);
+            let present = submitted.elapsed();
+            timings.submit = submitted - start;
+            timings.present = present;
+        } else {
+            gpu.queue.submit([command_buffer]);
+            gpu.queue.present(texture);
+        }
         if suboptimal {
             self.configure(gpu)?;
         }

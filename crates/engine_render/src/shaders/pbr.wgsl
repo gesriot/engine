@@ -10,7 +10,7 @@ struct Frame {
     shadow_view_projections: array<mat4x4<f32>, 4>,
     shadow_cascade_end: vec4<f32>,
     shadow_blend_start: vec4<f32>,
-    // x: receiver normal offset in meters; y: world texel size in normalized light depth.
+    // x: world meters per texel; y: normalized depth per meter; z: light half width.
     shadow_bias: array<vec4<f32>, 4>,
     // xyz: camera forward unit vector; w: depth at camera near plane.
     shadow_view_forward: vec4<f32>,
@@ -60,6 +60,10 @@ struct MaterialUniform {
 
 const PI: f32 = 3.14159265358979323846;
 const HALF_MAX: f32 = 65504.0;
+const SHADOW_NORMAL_BIAS_TEXELS: f32 = 0.2;
+const SHADOW_CONSTANT_BIAS_TEXELS: f32 = 0.125;
+// Cover normal f32 projection and depth-map roundoff even for very small texels.
+const SHADOW_DEPTH_BIAS_FLOOR: f32 = 8.0 * 1.1920928955078125e-7;
 
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
@@ -193,7 +197,7 @@ fn surface_sample(fragment: VertexOut, front_facing: bool) -> SurfaceSample {
 fn cascade_visibility(
     world_position: vec3<f32>,
     normal_to_light: vec3<f32>,
-    grazing: f32,
+    cosine: f32,
     layer: u32,
 ) -> f32 {
     if (frame.shadow_options.z & (1u << layer)) == 0u {
@@ -201,8 +205,13 @@ fn cascade_visibility(
     }
 
     let bias = frame.shadow_bias[layer];
-    let position = world_position + normal_to_light * (bias.x * grazing);
-    let clip = frame.shadow_view_projections[layer] * vec4<f32>(position, 1.0);
+    let light_projection = frame.shadow_view_projections[layer];
+    // A normal offset shifts the projected receiver plane by offset/cosine
+    // along the ray. Compensate for that amplification to preserve contacts.
+    let grazing = sqrt(max(1.0 - cosine * cosine, 0.0));
+    let normal_offset = bias.x * SHADOW_NORMAL_BIAS_TEXELS * cosine * grazing;
+    let position = world_position + normal_to_light * normal_offset;
+    let clip = light_projection * vec4<f32>(position, 1.0);
     let ndc = clip.xyz / max(clip.w, 1e-8);
     // WebGPU NDC depth is already 0..1. Texture V, unlike NDC Y, increases downward.
     let uv = vec2<f32>(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
@@ -212,21 +221,33 @@ fn cascade_visibility(
         return 1.0;
     }
 
-    // Scale both constant and slope terms by each cascade's world texel
-    // size and its light-depth normalization. The slope term is bounded at
-    // grazing angles to avoid detaching contact shadows from the receiver.
-    let compare_depth = max(0.0, ndc.z - bias.y * (0.14 + 0.30 * grazing));
-    let texel = 1.0 / f32(textureDimensions(shadow_map, 0).x);
+    // Compare the receiver plane at the center of each sampled texel, rather
+    // than comparing all nine samples to the unadjusted fragment depth. The
+    // plane equation along the light ray gives dz/dxy = dot(N, XY) / cos(N,L).
+    // Texture V increases in the opposite direction from light-space +Y.
+    let light_x = vec3<f32>(light_projection[0].x, light_projection[1].x, light_projection[2].x);
+    let light_v = -vec3<f32>(light_projection[0].y, light_projection[1].y, light_projection[2].y);
+    let depth_per_texel = bias.x * bias.y;
+    let slope = vec2<f32>(dot(normal_to_light, light_x), dot(normal_to_light, light_v))
+        * (bias.z * depth_per_texel / max(cosine, 0.025));
+    let bias_depth = max(depth_per_texel * SHADOW_CONSTANT_BIAS_TEXELS, SHADOW_DEPTH_BIAS_FLOOR);
+    let dimensions = vec2<f32>(textureDimensions(shadow_map, 0));
+    let surface_texel = uv * dimensions;
+    let nearest_center = floor(surface_texel) + vec2<f32>(0.5);
+    let center_depth = ndc.z + dot(slope, nearest_center - surface_texel) - bias_depth;
+    let reciprocal_dimensions = 1.0 / dimensions;
 
     var visibility = 0.0;
     for (var y = -1; y <= 1; y += 1) {
         for (var x = -1; x <= 1; x += 1) {
-            let tap = uv + vec2<f32>(f32(x), f32(y)) * texel;
-            if all(tap >= vec2<f32>(0.0)) && all(tap <= vec2<f32>(1.0)) {
+            let step = vec2<f32>(f32(x), f32(y));
+            let center = nearest_center + step;
+            if all(center >= vec2<f32>(0.0)) && all(center < dimensions) {
                 // Explicit level 0 does not need implicit derivatives, so
                 // neighboring fragments may legitimately choose different layers.
                 visibility += textureSampleCompareLevel(
-                    shadow_map, shadow_sampler, tap, i32(layer), compare_depth,
+                    shadow_map, shadow_sampler, center * reciprocal_dimensions, i32(layer),
+                    clamp(center_depth + dot(slope, step), 0.0, 1.0),
                 );
             } else {
                 visibility += 1.0;
@@ -242,7 +263,7 @@ struct DirectionalShadow {
     debug_weight: f32,
 }
 
-fn directional_shadow(fragment: VertexOut) -> DirectionalShadow {
+fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> DirectionalShadow {
     let cascade_count = frame.shadow_options.x;
     var result = DirectionalShadow(1.0, vec3<f32>(0.0), 0.0);
     if cascade_count == 0u {
@@ -286,18 +307,23 @@ fn directional_shadow(fragment: VertexOut) -> DirectionalShadow {
     }
 
     if material.roughness_unlit.y <= 0.5 {
-        // Use the geometric normal, oriented toward the light even on
-        // double-sided geometry. Normal maps must not move the receiver.
-        let n = normalize_or_zero(fragment.world_normal);
+        // The rasterized triangle plane is independent of smooth normals
+        // and normal maps. Degenerate derivatives fall back to the mesh normal.
+        let area_squared = dot(receiver_plane, receiver_plane);
+        let n = select(
+            normalize_or_zero(fragment.world_normal),
+            receiver_plane * inverseSqrt(max(area_squared, 1e-30)),
+            area_squared > 1e-30,
+        );
         let to_light = normalize_or_zero(-frame.sun_direction.xyz);
         let facing = clamp(dot(n, to_light), -1.0, 1.0);
         let normal_to_light = select(-n, n, facing >= 0.0);
-        let grazing = sqrt(max(1.0 - facing * facing, 0.0));
-        result.visibility = cascade_visibility(fragment.world_position, normal_to_light, grazing, layer);
+        let cosine = abs(facing);
+        result.visibility = cascade_visibility(fragment.world_position, normal_to_light, cosine, layer);
         if blend > 0.0 {
             var next = 1.0;
             if has_next {
-                next = cascade_visibility(fragment.world_position, normal_to_light, grazing, layer + 1u);
+                next = cascade_visibility(fragment.world_position, normal_to_light, cosine, layer + 1u);
             }
             result.visibility = mix(result.visibility, next, blend);
         }
@@ -361,7 +387,8 @@ fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32) -> ve
 @fragment
 fn fs_opaque(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let surface = surface_sample(fragment, front_facing);
-    let shadow = directional_shadow(fragment);
+    let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
+    let shadow = directional_shadow(fragment, receiver_plane);
     let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
     return vec4<f32>(color, 1.0);
 }
@@ -370,10 +397,11 @@ fn fs_opaque(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> 
 fn fs_mask(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     // Take derivative-dependent samples before a potentially divergent discard.
     let surface = surface_sample(fragment, front_facing);
+    let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
     if surface.color.a < material.normal_occlusion_alpha.z {
         discard;
     }
-    let shadow = directional_shadow(fragment);
+    let shadow = directional_shadow(fragment, receiver_plane);
     let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
     return vec4<f32>(color, 1.0);
 }
@@ -381,7 +409,8 @@ fn fs_mask(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @l
 @fragment
 fn fs_blend(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let surface = surface_sample(fragment, front_facing);
-    let shadow = directional_shadow(fragment);
+    let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
+    let shadow = directional_shadow(fragment, receiver_plane);
     let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
     return vec4<f32>(color, surface.color.a);
 }

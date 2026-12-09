@@ -74,12 +74,19 @@ impl<'a> GpuTimestampFrame<'a> {
 /// Durations for one measured frame, in submission order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuTimestampSample {
-    /// First measured pass start through tonemap end. Excludes presentation and
-    /// GPU work before the first measured pass (e.g. first-use asset uploads).
+    /// Earliest measured pass start to latest measured pass end. Excludes
+    /// presentation and earlier work (e.g. first-use asset uploads).
     pub frame: Duration,
     pub shadow: Option<Duration>,
     pub main: Duration,
     pub tonemap: Duration,
+}
+
+/// Usable timestamp samples (in submission order) and unusable rows skipped.
+#[derive(Debug, Default)]
+pub struct GpuTimestampReport {
+    pub samples: Vec<GpuTimestampSample>,
+    pub discarded: usize,
 }
 
 #[derive(Debug, Error)]
@@ -90,8 +97,6 @@ pub enum GpuTimestampError {
     Reserve(#[from] std::collections::TryReserveError),
     #[error("GPU timestamp sample capacity exceeded")]
     CapacityExceeded,
-    #[error("GPU timestamp frame is missing the main or tonemap pass, or a shadow endpoint")]
-    MissingPass,
     #[error("waiting for GPU timestamp readback")]
     Poll(#[from] wgpu::PollError),
     #[error("waiting for GPU timestamp mapping callback")]
@@ -100,8 +105,6 @@ pub enum GpuTimestampError {
     Map(#[from] wgpu::BufferAsyncError),
     #[error("accessing mapped GPU timestamps")]
     MappedRange(#[from] wgpu::MapRangeError),
-    #[error("invalid GPU timestamps for measured frame {frame}")]
-    InvalidSample { frame: usize },
 }
 
 /// Fixed-size query and resolve buffers reused in batches. Resolved durations
@@ -112,7 +115,7 @@ pub struct GpuTimestampProfiler {
     readback: wgpu::Buffer,
     nanos_per_tick: f64,
     capacity: usize,
-    shadow_present: Vec<bool>,
+    written_passes: Vec<u8>,
     frames_in_batch: usize,
     written: Cell<u8>,
 }
@@ -142,8 +145,8 @@ impl GpuTimestampProfiler {
                 frames: sample_capacity,
                 max_bytes,
             })?;
-        let mut shadow_present = Vec::new();
-        shadow_present.try_reserve_exact(sample_capacity)?;
+        let mut written_passes = Vec::new();
+        written_passes.try_reserve_exact(sample_capacity)?;
         let batch_frames = sample_capacity.min(FRAMES_PER_BATCH);
         let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("benchmark timestamp queries"),
@@ -168,48 +171,54 @@ impl GpuTimestampProfiler {
             readback,
             nanos_per_tick,
             capacity: sample_capacity,
-            shadow_present,
+            written_passes,
             frames_in_batch: 0,
             written: Cell::default(),
         }))
     }
 
-    /// Borrow the next row for encoding. Once all requested samples have been
-    /// recorded, there are no more query slots available.
-    pub fn frame(&self) -> Option<GpuTimestampFrame<'_>> {
-        (self.shadow_present.len() < self.capacity).then_some(GpuTimestampFrame {
+    /// Borrow the next row for encoding after submitting the preceding frame.
+    /// Resolve a completed batch in a separate submission before reusing any
+    /// of its query slots. Metal may not expose the final pass-end timestamp
+    /// to a resolve in the same submission as the pass.
+    pub fn begin_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<GpuTimestampFrame<'_>> {
+        if self.written_passes.len() == self.capacity {
+            return None;
+        }
+        if self.frames_in_batch == FRAMES_PER_BATCH {
+            self.submit_resolve(device, queue);
+        }
+        Some(GpuTimestampFrame {
             queries: &self.queries,
             first_query: self.frames_in_batch as u32 * QUERIES_PER_FRAME,
             written: &self.written,
         })
     }
 
-    /// Commit one encoded sample before submitting its encoder. Submission
-    /// order must match encoding order. No device polling or mapping occurs.
-    pub fn end_frame(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<(), GpuTimestampError> {
-        if self.shadow_present.len() == self.capacity {
+    /// Commit one encoded sample. The frame must be submitted before beginning
+    /// the next measurement. No query resolving, polling, or mapping occurs.
+    pub fn end_frame(&mut self) -> Result<(), GpuTimestampError> {
+        if self.written_passes.len() == self.capacity || self.frames_in_batch == FRAMES_PER_BATCH {
             return Err(GpuTimestampError::CapacityExceeded);
         }
-        let written = self.written.take();
-        let shadow = written & SHADOW_SPAN_WRITTEN;
-        if written & REQUIRED_PASSES != REQUIRED_PASSES
-            || (shadow != 0 && shadow != SHADOW_SPAN_WRITTEN)
-        {
-            return Err(GpuTimestampError::MissingPass);
-        }
-        self.shadow_present.push(shadow != 0);
+        self.written_passes.push(self.written.take());
         self.frames_in_batch += 1;
-        if self.frames_in_batch == FRAMES_PER_BATCH || self.shadow_present.len() == self.capacity {
-            self.resolve_batch(encoder);
-        }
         Ok(())
     }
 
-    fn resolve_batch(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let first_sample = self.shadow_present.len() - self.frames_in_batch;
+    fn submit_resolve(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> wgpu::SubmissionIndex {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("GPU timestamp batch resolve"),
+        });
+        let first_sample = self.written_passes.len() - self.frames_in_batch;
         encoder.resolve_query_set(
             &self.queries,
             0..self.frames_in_batch as u32 * QUERIES_PER_FRAME,
@@ -224,31 +233,24 @@ impl GpuTimestampProfiler {
             self.frames_in_batch as u64 * BYTES_PER_FRAME,
         );
         self.frames_in_batch = 0;
+        queue.submit([encoder.finish()])
     }
 
     /// Read captured samples after their encoders have been submitted. If the
-    /// session ends early, resolve its last partial batch first.
+    /// final batch (full or partial) is always resolved after the last frame.
     pub fn finish(
         mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<Vec<GpuTimestampSample>, GpuTimestampError> {
-        if self.shadow_present.is_empty() {
-            return Ok(Vec::new());
+    ) -> Result<GpuTimestampReport, GpuTimestampError> {
+        if self.written_passes.is_empty() {
+            return Ok(GpuTimestampReport::default());
         }
-        let submission = if self.frames_in_batch == 0 {
-            None
-        } else {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("final GPU timestamp resolve"),
-            });
-            self.resolve_batch(&mut encoder);
-            Some(queue.submit([encoder.finish()]))
-        };
+        let submission = (self.frames_in_batch != 0).then(|| self.submit_resolve(device, queue));
 
         let mapped = self
             .readback
-            .slice(..self.shadow_present.len() as u64 * BYTES_PER_FRAME);
+            .slice(..self.written_passes.len() as u64 * BYTES_PER_FRAME);
         let (sender, receiver) = mpsc::channel();
         mapped.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
@@ -259,38 +261,44 @@ impl GpuTimestampProfiler {
         })?;
         receiver.recv_timeout(READBACK_TIMEOUT)??;
         let bytes = mapped.get_mapped_range()?;
-        let samples = self.decode(&bytes);
+        let samples = decode_samples(&bytes, &self.written_passes, self.nanos_per_tick);
         drop(bytes);
         self.readback.unmap();
         samples
     }
+}
 
-    fn decode(&self, bytes: &[u8]) -> Result<Vec<GpuTimestampSample>, GpuTimestampError> {
-        let mut out = Vec::new();
-        out.try_reserve_exact(self.shadow_present.len())?;
-        for (index, (row, &shadow_present)) in bytes
-            .as_chunks::<{ BYTES_PER_FRAME as usize }>()
-            .0
-            .iter()
-            .zip(&self.shadow_present)
-            .enumerate()
+fn decode_samples(
+    bytes: &[u8],
+    written_passes: &[u8],
+    nanos_per_tick: f64,
+) -> Result<GpuTimestampReport, GpuTimestampError> {
+    let mut report = GpuTimestampReport::default();
+    report.samples.try_reserve_exact(written_passes.len())?;
+    let (rows, remainder) = bytes.as_chunks::<{ BYTES_PER_FRAME as usize }>();
+    debug_assert!(remainder.is_empty() && rows.len() == written_passes.len());
+    for (row, &written) in rows.iter().zip(written_passes) {
+        let shadow = written & SHADOW_SPAN_WRITTEN;
+        if written & REQUIRED_PASSES != REQUIRED_PASSES
+            || (shadow != 0 && shadow != SHADOW_SPAN_WRITTEN)
         {
-            let ticks = std::array::from_fn(|i| {
-                let offset = i * wgpu::QUERY_SIZE as usize;
-                let word = row[offset..offset + wgpu::QUERY_SIZE as usize]
-                    .try_into()
-                    .expect("resolved GPU timestamp slots are exactly one u64 each");
-                u64::from_ne_bytes(word)
-            });
-            out.push(parse_sample(
-                ticks,
-                shadow_present,
-                self.nanos_per_tick,
-                index + 1,
-            )?);
+            report.discarded += 1;
+            continue;
         }
-        Ok(out)
+        let ticks = std::array::from_fn(|i| {
+            let offset = i * wgpu::QUERY_SIZE as usize;
+            let word = row[offset..offset + wgpu::QUERY_SIZE as usize]
+                .try_into()
+                .expect("resolved GPU timestamp slots are exactly one u64 each");
+            u64::from_ne_bytes(word)
+        });
+        if let Some(sample) = parse_sample(ticks, shadow != 0, nanos_per_tick) {
+            report.samples.push(sample);
+        } else {
+            report.discarded += 1;
+        }
     }
+    Ok(report)
 }
 
 fn parse_sample(
@@ -304,32 +312,32 @@ fn parse_sample(
     ]: [u64; 6],
     shadow_present: bool,
     nanos_per_tick: f64,
-    frame: usize,
-) -> Result<GpuTimestampSample, GpuTimestampError> {
+) -> Option<GpuTimestampSample> {
     fn elapsed(start: u64, end: u64, nanos_per_tick: f64) -> Option<Duration> {
+        if start == 0 || end == 0 {
+            return None;
+        }
         // Subtract before converting to f64, so a large clock origin does not
         // lose precision in a short duration.
         let ticks = end.checked_sub(start)?;
         Duration::try_from_secs_f64(ticks as f64 * nanos_per_tick / 1_000_000_000.0).ok()
     }
-    let invalid = || GpuTimestampError::InvalidSample { frame };
-    let first = if shadow_present {
-        shadow_start
-    } else {
-        main_start
-    };
+    let mut first = main_start.min(tonemap_start);
+    let mut last = main_end.max(tonemap_end);
     let shadow = if shadow_present {
-        Some(elapsed(shadow_start, shadow_end, nanos_per_tick).ok_or_else(invalid)?)
+        first = first.min(shadow_start);
+        last = last.max(shadow_end);
+        Some(elapsed(shadow_start, shadow_end, nanos_per_tick)?)
     } else {
         // A skipped shadow pass may still have stale bits from the preceding
         // batch in its reused query slots. Never treat them as measurements.
         None
     };
-    Ok(GpuTimestampSample {
-        frame: elapsed(first, tonemap_end, nanos_per_tick).ok_or_else(invalid)?,
+    Some(GpuTimestampSample {
+        frame: elapsed(first, last, nanos_per_tick)?,
         shadow,
-        main: elapsed(main_start, main_end, nanos_per_tick).ok_or_else(invalid)?,
-        tonemap: elapsed(tonemap_start, tonemap_end, nanos_per_tick).ok_or_else(invalid)?,
+        main: elapsed(main_start, main_end, nanos_per_tick)?,
+        tonemap: elapsed(tonemap_start, tonemap_end, nanos_per_tick)?,
     })
 }
 
@@ -351,7 +359,7 @@ mod tests {
             start + 12,
             start + 16,
         ];
-        let sample = parse_sample(ticks, true, 2.5, 1)?;
+        let sample = parse_sample(ticks, true, 2.5).context("valid non-overlapping timestamps")?;
         assert_eq!(sample.frame, Duration::from_nanos(40));
         assert_eq!(sample.shadow, Some(Duration::from_nanos(10)));
         assert_eq!(sample.main, Duration::from_nanos(5));
@@ -360,15 +368,50 @@ mod tests {
     }
 
     #[test]
-    fn skipped_shadow_ignores_recycled_slots_and_invalid_samples_are_errors() -> anyhow::Result<()>
+    fn overlapping_passes_use_the_full_envelope_and_keep_individual_intervals() -> anyhow::Result<()>
     {
-        let sample = parse_sample([99, 30, 24, 36, 39, 48], false, 1.0, 1)?;
+        let sample = parse_sample([24, 58, 20, 54, 38, 52], true, 1.0)
+            .context("valid overlapping timestamps")?;
+        assert_eq!(sample.frame, Duration::from_nanos(38));
+        assert_eq!(sample.shadow, Some(Duration::from_nanos(34)));
+        assert_eq!(sample.main, Duration::from_nanos(34));
+        assert_eq!(sample.tonemap, Duration::from_nanos(14));
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_shadow_ignores_recycled_slots_but_measured_endpoints_must_be_valid()
+    -> anyhow::Result<()> {
+        let sample = parse_sample([99, 0, 24, 36, 39, 48], false, 1.0)
+            .context("unmeasured shadow timestamps are ignored")?;
         assert_eq!(sample.shadow, None);
         assert_eq!(sample.frame, Duration::from_nanos(24));
-        assert!(matches!(
-            parse_sample([99, 30, 24, 36, 39, 48], true, 1.0, 7),
-            Err(GpuTimestampError::InvalidSample { frame: 7 })
-        ));
+        assert!(parse_sample([99, 0, 24, 36, 39, 48], true, 1.0).is_none());
+        assert!(parse_sample([99, 108, 24, 36, 39, 0], true, 1.0).is_none());
+        assert!(parse_sample([99, 30, 24, 36, 39, 48], true, 1.0).is_none());
+        assert!(parse_sample([99, 108, 0, 36, 39, 48], true, 1.0).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_and_missing_rows_do_not_hide_surrounding_valid_frames() -> anyhow::Result<()> {
+        let ticks = [
+            [0_u64, 0, 10, 20, 30, 50],
+            [0, 0, 10, 20, 30, 0],
+            [0, 0, 10, 20, 30, 60],
+            [0, 0, 10, 20, 30, 80],
+        ];
+        let flags = [REQUIRED_PASSES, REQUIRED_PASSES, 0, REQUIRED_PASSES];
+        let bytes: Vec<u8> = ticks
+            .into_iter()
+            .flatten()
+            .flat_map(u64::to_ne_bytes)
+            .collect();
+        let report = decode_samples(&bytes, &flags, 1.0)?;
+        assert_eq!(report.discarded, 2);
+        assert_eq!(report.samples.len(), 2);
+        assert_eq!(report.samples[0].frame, Duration::from_nanos(40));
+        assert_eq!(report.samples[1].frame, Duration::from_nanos(70));
         Ok(())
     }
 
@@ -409,7 +452,9 @@ mod tests {
         let view = texture.create_view(&Default::default());
         for i in 0..CAPTURED {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            let timestamps = profile.frame().context("test has room for its next row")?;
+            let timestamps = profile
+                .begin_frame(&gpu.device, &gpu.queue)
+                .context("test has room for its next row")?;
             let mut clear = |timestamp_writes| {
                 encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("timestamp smoke test clear"),
@@ -437,14 +482,17 @@ mod tests {
             }
             clear(Some(timestamps.pass(GpuTimestampPass::Main)));
             clear(Some(timestamps.pass(GpuTimestampPass::Tonemap)));
-            profile.end_frame(&mut encoder)?;
+            profile.end_frame()?;
             gpu.queue.submit([encoder.finish()]);
         }
 
-        let samples = profile.finish(&gpu.device, &gpu.queue)?;
+        let GpuTimestampReport { samples, discarded } = profile.finish(&gpu.device, &gpu.queue)?;
+        assert_eq!(discarded, 0, "no zero or backwards pass endpoints");
         assert_eq!(samples.len(), CAPTURED);
         for (i, sample) in samples.iter().enumerate() {
             assert_eq!(sample.shadow.is_some(), i % 3 != 2);
+            // The total is an envelope, not the sum of pass durations. Passes
+            // may overlap on a tile-based GPU without breaking these bounds.
             assert!(sample.shadow.is_none_or(|shadow| sample.frame >= shadow));
             assert!(sample.frame >= sample.main);
             assert!(sample.frame >= sample.tonemap);

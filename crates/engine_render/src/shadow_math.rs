@@ -22,8 +22,8 @@ pub(crate) struct ShadowFit {
 
 pub(crate) struct CascadedShadowFit {
     pub(crate) cascades: [ShadowFit; CASCADE_COUNT],
-    /// Positive camera-space depths, from the near plane through the final
-    /// requested distance, in meters.
+    /// Positive camera-space depths, from the near plane through the lesser
+    /// of the requested distance and the camera far plane, in meters.
     pub(crate) splits: [f32; CASCADE_COUNT + 1],
     /// Start of each blend into the next cascade (or into fully lit at the
     /// end of the last cascade). The next fit includes the entire overlap.
@@ -41,7 +41,7 @@ pub(crate) fn fit_directional_cascades(
 ) -> Option<CascadedShadowFit> {
     let camera = CameraRays::new(camera)?;
     let light = LightSpace::new(direction, scene_bounds, resolution)?;
-    let splits = cascade_splits(camera.near, distance, lambda)?;
+    let splits = cascade_splits(camera.near, camera.shadow_far(distance)?, lambda)?;
     let blend_starts = std::array::from_fn(|i| {
         splits[i + 1] - (splits[i + 1] - splits[i]) * CASCADE_BLEND_FRACTION
     });
@@ -93,10 +93,9 @@ struct CameraRays {
     eye: DVec3,
     forward: DVec3,
     near: f32,
+    far: f32,
     corners: [DVec3; 4],
     directions: [DVec3; 4],
-    #[cfg(test)]
-    inverse: DMat4,
 }
 
 impl CameraRays {
@@ -111,7 +110,18 @@ impl CameraRays {
         let forward = view_projection.row(2).truncate().try_normalize()?;
         let inverse = view_projection.try_inverse()?;
         let near = unproject(inverse, DVec2::ZERO, 0.0)?.dot(forward) as f32;
-        if !near.is_finite() || near <= 0.0 {
+        let far_center = inverse * DVec4::new(0.0, 0.0, 1.0, 1.0);
+        if !far_center.is_finite() || far_center.w < 0.0 {
+            return None;
+        }
+        // An infinite perspective projection has its far center at infinity.
+        // A finite user distance still gives it a finite range of receivers.
+        let far = if far_center.w == 0.0 {
+            f32::INFINITY
+        } else {
+            (far_center.truncate().dot(forward) / far_center.w) as f32
+        };
+        if !near.is_finite() || near <= 0.0 || far.is_nan() || far <= near {
             return None;
         }
         let screen = [
@@ -125,7 +135,7 @@ impl CameraRays {
         for (i, xy) in screen.into_iter().enumerate() {
             let start = unproject(inverse, xy, 0.0)?;
             // A mid-depth sample is well-conditioned even with a very large
-            // perspective far plane. Extrapolate along the ray as necessary.
+            // perspective far plane. Advance along that ray to each split.
             let travel = unproject(inverse, xy, 0.5)? - start;
             let depth_span = travel.dot(forward);
             if !depth_span.is_finite() || depth_span <= 0.0 {
@@ -138,11 +148,15 @@ impl CameraRays {
             eye,
             forward,
             near,
+            far,
             corners,
             directions,
-            #[cfg(test)]
-            inverse,
         })
+    }
+
+    fn shadow_far(&self, distance: f32) -> Option<f32> {
+        let far = distance.min(self.far);
+        (distance.is_finite() && far > self.near).then_some(far)
     }
 
     fn slice(&self, start: f32, end: f32) -> [DVec3; 8] {
@@ -258,8 +272,7 @@ impl LightSpace {
     }
 }
 
-/// The pre-cascade fit caps at the camera far plane. This is a GPU-test
-/// reference only; the production split range ends at the requested distance.
+/// GPU-test reference using a single map over the same depth interval.
 #[cfg(test)]
 pub(crate) fn fit_directional_reference(
     camera: ViewportCamera,
@@ -268,13 +281,9 @@ pub(crate) fn fit_directional_reference(
     scene_bounds: Option<Aabb>,
     resolution: u32,
 ) -> Option<CascadedShadowFit> {
-    if !distance.is_finite() || distance <= 0.0 {
-        return None;
-    }
     let camera = CameraRays::new(camera)?;
     let light = LightSpace::new(direction, scene_bounds, resolution)?;
-    let camera_far = unproject(camera.inverse, DVec2::ZERO, 1.0)?.dot(camera.forward) as f32;
-    let far = distance.min(camera_far);
+    let far = camera.shadow_far(distance)?;
     let single = light.fit(&camera, camera.near, far)?;
     Some(CascadedShadowFit {
         cascades: [single; CASCADE_COUNT],
@@ -383,7 +392,9 @@ mod tests {
             )
             .expect("the varied perspective fixture has valid cascades");
             assert!((fit.splits[0] - near).abs() < 1e-4);
-            assert_eq!(fit.splits[CASCADE_COUNT], distance);
+            // The camera is supplied as a float projection matrix; recovering
+            // the actual far plane includes its input coefficients' rounding.
+            assert!((fit.splits[CASCADE_COUNT] - distance.min(far)).abs() < 0.01);
             assert!(fit.splits.windows(2).all(|pair| pair[1] > pair[0]));
             assert!(fit.forward.abs_diff_eq(orientation * Vec3::NEG_Z, 1e-5));
 
@@ -438,7 +449,7 @@ mod tests {
         )
         .expect("the off-axis orthographic camera fits all cascades");
         assert!((fit.splits[0] - near).abs() < 1e-4);
-        assert_eq!(fit.splits[CASCADE_COUNT], distance);
+        assert!((fit.splits[CASCADE_COUNT] - 20.0).abs() < 1e-4);
         for (i, cascade) in fit.cascades.iter().enumerate() {
             let start = if i == 0 {
                 near
@@ -454,6 +465,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn last_split_uses_the_shorter_of_requested_distance_and_camera_far() {
+        let fit = |projection, distance| {
+            fit_directional_cascades(
+                camera(Vec3::ZERO, projection),
+                Vec3::NEG_Y,
+                distance,
+                DEFAULT_CASCADE_SPLIT_LAMBDA,
+                None,
+                2048,
+            )
+            .expect("fixture has a finite requested range")
+            .splits[CASCADE_COUNT]
+        };
+        let projection = Mat4::perspective_rh(1.0, 1.25, 0.1, 80.0);
+        assert_eq!(fit(projection, 50.0), 50.0);
+        assert!((fit(projection, 320.0) - 80.0).abs() < 0.004);
+        let ortho = Mat4::orthographic_rh(-3.0, 2.0, -2.0, 5.0, 0.25, 20.0);
+        assert_eq!(fit(ortho, 10.0), 10.0);
+        assert!((fit(ortho, 37.0) - 20.0).abs() < 1e-4);
+        let infinite = Mat4::perspective_infinite_rh(1.0, 1.25, 0.1);
+        assert_eq!(fit(infinite, 320.0), 320.0);
     }
 
     #[test]
@@ -642,6 +677,17 @@ mod tests {
         let camera = camera(Vec3::ZERO, Mat4::perspective_rh(1.0, 1.0, 0.25, 100.0));
         for distance in [f32::NAN, f32::INFINITY, -1.0, 0.0, 0.125] {
             assert!(fit_directional_shadow(camera, Vec3::NEG_Y, distance, None, 2048).is_none());
+            assert!(
+                fit_directional_cascades(
+                    camera,
+                    Vec3::NEG_Y,
+                    distance,
+                    DEFAULT_CASCADE_SPLIT_LAMBDA,
+                    None,
+                    2048,
+                )
+                .is_none()
+            );
         }
         for light in [Vec3::ZERO, Vec3::NAN] {
             assert!(fit_directional_shadow(camera, light, 50.0, None, 2048).is_none());

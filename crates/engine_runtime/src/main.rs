@@ -87,6 +87,7 @@ struct GameWindow {
     camera_walk: Vec<Entity>,
     time: Option<Time>,
     previous_present: Option<Instant>,
+    pending_acquire: Duration,
     keys: InputState<KeyCode>,
     input: InputState<Key>,
     focused: bool,
@@ -164,6 +165,7 @@ impl GameWindow {
             camera_walk: Vec::new(),
             time: None,
             previous_present: None,
+            pending_acquire: Duration::ZERO,
             keys: InputState::default(),
             input: InputState::default(),
             focused,
@@ -188,6 +190,7 @@ impl GameWindow {
         self.release_input();
         self.time = None;
         self.previous_present = None;
+        self.pending_acquire = Duration::ZERO;
     }
 
     fn key_event(&mut self, code: KeyCode, state: ElementState) {
@@ -223,7 +226,16 @@ impl GameWindow {
             return Ok(None);
         }
         let begin = Instant::now();
-        let Some(surface_frame) = self.surface.acquire(&self.gpu)? else {
+        let acquired = if profiling {
+            let (frame, wait) = self.surface.acquire_profiled(&self.gpu)?;
+            // A frame interval can span failed attempts to acquire an image.
+            // Count their wait towards the next successful presentation too.
+            self.pending_acquire = self.pending_acquire.saturating_add(wait);
+            frame
+        } else {
+            self.surface.acquire(&self.gpu)?
+        };
+        let Some(surface_frame) = acquired else {
             return Ok(None);
         };
         // Skip time the window spent suspended, hidden, or at zero size.
@@ -249,8 +261,8 @@ impl GameWindow {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let timestamps = if time_gpu_frame {
             self.gpu_timestamps
-                .as_ref()
-                .and_then(GpuTimestampProfiler::frame)
+                .as_mut()
+                .and_then(|profiler| profiler.begin_frame(&self.gpu.device, &self.gpu.queue))
         } else {
             None
         };
@@ -270,15 +282,23 @@ impl GameWindow {
         )?;
         if captured_gpu
             && let Some(profiler) = &mut self.gpu_timestamps
-            && let Err(error) = profiler.end_frame(&mut encoder)
+            && let Err(error) = profiler.end_frame()
         {
             eprintln!("warning: GPU timestamp capture disabled: {error}");
             self.gpu_timestamps = None;
         }
         self.window.pre_present_notify();
-        self.surface
-            .present(&self.gpu, surface_frame, encoder.finish())
-            .context("presenting the game frame")?;
+        let commands = encoder.finish();
+        let presentation = if profiling {
+            self.surface
+                .present_profiled(&self.gpu, surface_frame, commands)
+                .context("presenting the game frame")?
+        } else {
+            self.surface
+                .present(&self.gpu, surface_frame, commands)
+                .context("presenting the game frame")?;
+            Default::default()
+        };
         let presented = Instant::now();
         if !self.stress_reported
             && let GameWorld::Stress(stress) = &*world
@@ -307,6 +327,8 @@ impl GameWindow {
         let previous = self.previous_present.replace(presented).unwrap_or(begin);
         Ok(Some(FrameSample {
             interval: presented.saturating_duration_since(previous),
+            acquire: std::mem::take(&mut self.pending_acquire),
+            presentation,
             simulation,
             rendering: self.renderer.cpu_timings(),
             counters: self.renderer.stats(),

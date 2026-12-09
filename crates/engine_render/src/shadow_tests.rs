@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use engine_assets::AssetServer;
+use engine_assets::{AssetServer, MaterialData};
 use engine_core::Frustum;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, EnvironmentComponent, LightComponent,
@@ -625,6 +625,124 @@ fn csm_blend_has_no_brightness_step_at_split() -> Result<()> {
     assert!(
         jump <= 36.0,
         "brightness jump near the first split: {jump:.2}/255"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
+fn csm_lit_vertical_faces_have_no_self_shadow_pattern() -> Result<()> {
+    let name = "csm_lit_vertical_faces_have_no_self_shadow_pattern";
+    let gpu = test_gpu(name)?;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [SIZE, SIZE]);
+    let mut assets = AssetServer::new()?;
+    let matte = assets.add_material(
+        "test/matte-vertical-face".parse()?,
+        MaterialData {
+            roughness: 1.0,
+            ..Default::default()
+        },
+    )?;
+    let plane = assets.mesh_handle(&"builtin://plane".parse()?)?;
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let camera = camera(
+        Vec3::ZERO,
+        Vec3::NEG_Z,
+        Mat4::orthographic_rh(-1.5, 1.5, -1.5, 1.5, 0.1, 96.0),
+    );
+    let distance = 80.0;
+    let mut atlas = RgbaImage::new(3 * SIZE, 3 * SIZE);
+    let mut errors = Vec::new();
+    for (cascade, depth) in [3.0, 9.0, 17.0].into_iter().enumerate() {
+        for (column, angle) in [30.0_f32, 55.0, 80.0].into_iter().enumerate() {
+            let (sine, cosine) = angle.to_radians().sin_cos();
+            // Both texel axes affect the comparison, not only the one aligned
+            // with the steepest slope.
+            let sun = Vec3::new(0.8 * sine, 0.6 * sine, cosine);
+            let fit = crate::shadow_math::fit_directional_cascades(
+                camera,
+                -sun,
+                distance,
+                ViewportSettings::default().shadow_split_lambda,
+                None,
+                crate::shadow::RESOLUTION,
+            )
+            .context("the fixture uses a finite cascade fit")?;
+            assert!(
+                (fit.splits[cascade]..fit.blend_starts[cascade]).contains(&depth),
+                "the face must lie solely within cascade {cascade}, not in its blend band",
+            );
+            let mut scene = lighting(&assets, sun)?;
+            let face = scene.spawn()?;
+            scene.set_mesh(face, MeshComponent::new(plane, matte))?;
+            scene.set_transform(
+                face,
+                Transform {
+                    position: Vec3::NEG_Z * depth,
+                    rotation: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                    scale: Vec3::new(2.0, 1.0, 2.0),
+                },
+            )?;
+            scene.propagate_transforms();
+            let shadowed = frame(
+                &gpu,
+                &mut renderer,
+                &viewport,
+                &scene,
+                &assets,
+                camera,
+                distance,
+            )?;
+            assert_eq!(
+                renderer.stats().shadow_casters,
+                1,
+                "the lit face also casts"
+            );
+            let lit = frame(&gpu, &mut renderer, &viewport, &scene, &assets, camera, 0.0)?;
+            image::imageops::replace(
+                &mut atlas,
+                &shadowed,
+                (column as u32 * SIZE).into(),
+                (cascade as u32 * SIZE).into(),
+            );
+
+            // Measure the central 49×49 pixels well inside the face. The
+            // reference rules out a uniformly (but erroneously) shadowed face.
+            let mut min = [u8::MAX; 3];
+            let mut max = [u8::MIN; 3];
+            let mut max_error = 0;
+            for y in SIZE / 2 - 24..=SIZE / 2 + 24 {
+                for x in SIZE / 2 - 24..=SIZE / 2 + 24 {
+                    for channel in 0..3 {
+                        let shaded = shadowed.get_pixel(x, y).0[channel];
+                        let expected = lit.get_pixel(x, y).0[channel];
+                        min[channel] = min[channel].min(shaded);
+                        max[channel] = max[channel].max(shaded);
+                        max_error = max_error.max(shaded.abs_diff(expected));
+                    }
+                }
+            }
+            let spread = min
+                .into_iter()
+                .zip(max)
+                .map(|(a, b)| b - a)
+                .max()
+                .unwrap_or(0);
+            let sample = format!(
+                "cascade {cascade}, angle {angle}°: spread {spread}/255, max delta {max_error}/255"
+            );
+            eprintln!("{name}: {sample}");
+            if spread > 1 || max_error > 1 || min.into_iter().min().unwrap_or(0) < 40 {
+                errors.push(sample);
+            }
+        }
+    }
+    // Rows are cascades 0–2, columns are angles from the normal 30°, 55°, 80°.
+    save_png(name, &atlas)?;
+    ensure!(
+        errors.is_empty(),
+        "self-shadow pattern on lit faces: {errors:?}"
     );
     Ok(())
 }
