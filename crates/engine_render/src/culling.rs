@@ -1,7 +1,7 @@
 //! Reusable candidate/visibility storage. The scene itself is never accessed by workers.
 
 use engine_core::{Aabb, Frustum};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use rayon::prelude::*;
 
 use crate::{RenderError, batch::DrawKey};
@@ -29,6 +29,52 @@ pub(crate) struct CullCandidate {
     pub(crate) local_bounds: Aabb,
 }
 
+#[derive(Default)]
+pub(crate) struct WorldBounds {
+    items: Vec<Option<Aabb>>,
+}
+
+impl WorldBounds {
+    /// Transforms each uncropped candidate once. This includes off-camera
+    /// casters both in the indexed cache and in the scene bounds used for
+    /// fitting the light's depth range.
+    pub(crate) fn prepare(&mut self, candidates: &[CullCandidate], parallel: bool) -> Option<Aabb> {
+        self.items.resize(candidates.len(), None);
+        let (min, max) = if parallel && candidates.len() > CHUNK_SIZE {
+            self.items
+                .par_chunks_mut(CHUNK_SIZE)
+                .zip(candidates.par_chunks(CHUNK_SIZE))
+                .map(|(items, chunk)| fill_world_bounds(items, chunk))
+                .reduce(empty_extrema, |(min, max), (chunk_min, chunk_max)| {
+                    (min.min(chunk_min), max.max(chunk_max))
+                })
+        } else {
+            fill_world_bounds(&mut self.items, candidates)
+        };
+        Aabb::new(min, max)
+    }
+
+    pub(crate) fn as_slice(&self) -> &[Option<Aabb>] {
+        &self.items
+    }
+}
+
+fn empty_extrema() -> (Vec3, Vec3) {
+    (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY))
+}
+
+fn fill_world_bounds(output: &mut [Option<Aabb>], candidates: &[CullCandidate]) -> (Vec3, Vec3) {
+    let (mut min, mut max) = empty_extrema();
+    for (slot, candidate) in output.iter_mut().zip(candidates) {
+        *slot = candidate.local_bounds.transformed(candidate.model);
+        if let Some(bounds) = *slot {
+            min = min.min(bounds.min());
+            max = max.max(bounds.max());
+        }
+    }
+    (min, max)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VisibleItem {
     pub(crate) candidate: usize,
@@ -44,16 +90,49 @@ pub(crate) struct Visibility {
 impl Visibility {
     pub(crate) fn cull(
         &mut self,
+        world_bounds: &[Option<Aabb>],
+        frustum: Option<&Frustum>,
+        parallel: bool,
+    ) {
+        self.cull_with(world_bounds, frustum, parallel, |bounds| *bounds);
+    }
+
+    /// Phase 12b reference path for the CPU-only benchmark.
+    pub(crate) fn cull_on_demand(
+        &mut self,
         candidates: &[CullCandidate],
         frustum: Option<&Frustum>,
         parallel: bool,
+    ) {
+        self.cull_with(candidates, frustum, parallel, |candidate| {
+            candidate.local_bounds.transformed(candidate.model)
+        });
+    }
+
+    fn cull_with<I: Sync>(
+        &mut self,
+        candidates: &[I],
+        frustum: Option<&Frustum>,
+        parallel: bool,
+        bounds_of: impl Fn(&I) -> Option<Aabb> + Sync,
     ) {
         cull_chunks(
             candidates,
             parallel,
             &mut self.items,
             &mut self.chunks,
-            |chunk, offset, output| append_visible(chunk, offset, frustum, output),
+            |chunk, offset, output| {
+                for (index, item) in chunk.iter().enumerate() {
+                    if let Some(world_bounds) = bounds_of(item)
+                        && frustum.is_none_or(|frustum| frustum.intersects_aabb(world_bounds))
+                    {
+                        output.push(VisibleItem {
+                            candidate: offset + index,
+                            world_bounds,
+                        });
+                    }
+                }
+            },
         );
     }
 }
@@ -74,9 +153,31 @@ pub(crate) struct ShadowVisibility {
 impl ShadowVisibility {
     pub(crate) fn cull(
         &mut self,
+        world_bounds: &[Option<Aabb>],
+        frusta: &[Frustum],
+        parallel: bool,
+    ) {
+        self.cull_with(world_bounds, frusta, parallel, |bounds| *bounds);
+    }
+
+    /// Phase 12b reference path for the CPU-only benchmark.
+    pub(crate) fn cull_on_demand(
+        &mut self,
         candidates: &[CullCandidate],
         frusta: &[Frustum],
         parallel: bool,
+    ) {
+        self.cull_with(candidates, frusta, parallel, |candidate| {
+            candidate.local_bounds.transformed(candidate.model)
+        });
+    }
+
+    fn cull_with<I: Sync>(
+        &mut self,
+        candidates: &[I],
+        frusta: &[Frustum],
+        parallel: bool,
+        bounds_of: impl Fn(&I) -> Option<Aabb> + Sync,
     ) {
         debug_assert!(
             frusta.len() <= MAX_SHADOW_CASCADES,
@@ -97,18 +198,32 @@ impl ShadowVisibility {
             &mut self.chunks,
             |chunk, offset, output| {
                 output.reserve(chunk.len());
-                append_shadow_visible(chunk, offset, frusta, output);
+                for (index, item) in chunk.iter().enumerate() {
+                    let Some(world_bounds) = bounds_of(item) else {
+                        continue;
+                    };
+                    let mut mask = 0;
+                    for (cascade, frustum) in frusta.iter().enumerate() {
+                        mask |= u8::from(frustum.intersects_aabb(world_bounds)) << cascade;
+                    }
+                    if mask != 0 {
+                        output.push(ShadowVisibleItem {
+                            candidate: offset + index,
+                            mask,
+                        });
+                    }
+                }
             },
         );
     }
 }
 
-fn cull_chunks<T: Copy + Send>(
-    candidates: &[CullCandidate],
+fn cull_chunks<I: Sync, T: Copy + Send>(
+    candidates: &[I],
     parallel: bool,
     items: &mut Vec<T>,
     chunks: &mut Vec<Vec<T>>,
-    append: impl Fn(&[CullCandidate], usize, &mut Vec<T>) + Sync,
+    append: impl Fn(&[I], usize, &mut Vec<T>) + Sync,
 ) {
     items.clear();
     if !parallel || candidates.len() <= CHUNK_SIZE {
@@ -136,52 +251,41 @@ fn cull_chunks<T: Copy + Send>(
     }
 }
 
-fn append_visible(
-    candidates: &[CullCandidate],
-    offset: usize,
-    frustum: Option<&Frustum>,
-    output: &mut Vec<VisibleItem>,
-) {
-    for (index, candidate) in candidates.iter().enumerate() {
-        if let Some(world_bounds) = candidate.local_bounds.transformed(candidate.model)
-            && frustum.is_none_or(|frustum| frustum.intersects_aabb(world_bounds))
-        {
-            output.push(VisibleItem {
-                candidate: offset + index,
-                world_bounds,
-            });
-        }
-    }
-}
-
-fn append_shadow_visible(
-    candidates: &[CullCandidate],
-    offset: usize,
-    frusta: &[Frustum],
-    output: &mut Vec<ShadowVisibleItem>,
-) {
-    for (index, candidate) in candidates.iter().enumerate() {
-        let Some(world_bounds) = candidate.local_bounds.transformed(candidate.model) else {
-            continue;
-        };
-        let mut mask = 0;
-        for (cascade, frustum) in frusta.iter().enumerate() {
-            mask |= u8::from(frustum.intersects_aabb(world_bounds)) << cascade;
-        }
-        if mask != 0 {
-            output.push(ShadowVisibleItem {
-                candidate: offset + index,
-                mask,
-            });
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use engine_assets::AssetServer;
     use glam::{Quat, Vec3};
+
+    #[test]
+    fn world_bounds_replaces_stale_boxes_and_accepts_empty_frames() -> anyhow::Result<()> {
+        let assets = AssetServer::new()?;
+        let local_bounds = Aabb::new(-Vec3::ONE, Vec3::ONE).expect("the fixture has finite bounds");
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::new(-2.0, 1.5, 3.0),
+            Quat::from_rotation_x(0.2),
+            Vec3::new(17.0, -11.0, 23.0),
+        );
+        let valid = CullCandidate {
+            key: DrawKey::new(assets.missing_mesh(), assets.missing_material(), model),
+            model,
+            local_bounds,
+        };
+        let mut bounds = WorldBounds::default();
+        let expected = local_bounds.transformed(model);
+        assert_eq!(bounds.prepare(&[valid; CHUNK_SIZE + 1], true), expected);
+        assert!(bounds.as_slice().iter().all(|&item| item == expected));
+
+        let invalid = CullCandidate {
+            model: Mat4::ZERO,
+            ..valid
+        };
+        assert_eq!(bounds.prepare(&[invalid; CHUNK_SIZE + 1], true), None);
+        assert!(bounds.as_slice().iter().all(Option::is_none));
+        assert_eq!(bounds.prepare(&[], true), None);
+        assert!(bounds.as_slice().is_empty());
+        Ok(())
+    }
 
     #[test]
     fn rayon_and_serial_visibility_match_on_1000_candidates_and_reuse_storage() -> anyhow::Result<()>
@@ -219,15 +323,26 @@ mod tests {
             .collect();
         let mut serial = Visibility::default();
         let mut parallel = Visibility::default();
-        serial.cull(&candidates, Some(&frustum), false);
-        parallel.cull(&candidates, Some(&frustum), true);
+        let mut serial_bounds = WorldBounds::default();
+        let mut parallel_bounds = WorldBounds::default();
+        assert_eq!(
+            serial_bounds.prepare(&candidates, false),
+            parallel_bounds.prepare(&candidates, true)
+        );
+        assert_eq!(serial_bounds.as_slice(), parallel_bounds.as_slice());
+        serial.cull(serial_bounds.as_slice(), Some(&frustum), false);
+        parallel.cull(parallel_bounds.as_slice(), Some(&frustum), true);
         assert!(!serial.items.is_empty() && serial.items.len() < candidates.len());
         assert_eq!(serial.items, parallel.items);
         let capacities: Vec<_> = parallel.chunks.iter().map(Vec::capacity).collect();
         let output_capacity = parallel.items.capacity();
-        parallel.cull(&candidates[..33], Some(&frustum), true);
-        parallel.cull(&candidates, Some(&frustum), true);
+        let bounds_capacity = parallel_bounds.items.capacity();
+        parallel_bounds.prepare(&candidates[..33], true);
+        parallel.cull(parallel_bounds.as_slice(), Some(&frustum), true);
+        parallel_bounds.prepare(&candidates, true);
+        parallel.cull(parallel_bounds.as_slice(), Some(&frustum), true);
         assert_eq!(parallel.items, serial.items);
+        assert_eq!(parallel_bounds.items.capacity(), bounds_capacity);
         assert_eq!(parallel.items.capacity(), output_capacity);
         assert_eq!(
             parallel
@@ -280,16 +395,25 @@ mod tests {
             })
             .collect();
 
+        let mut bounds = WorldBounds::default();
+        let scene = bounds
+            .prepare(&candidates, true)
+            .expect("the fixture contains valid boxes");
+        let bounds = bounds.as_slice();
+        // The 10 m candidate is outside all culling volumes but still
+        // contributes to the conservative scene bounds; NaNs never do.
+        assert_eq!(scene.max().x, 10.1);
+        assert!(bounds[6].is_none());
         let mut serial = ShadowVisibility::default();
-        serial.cull(&candidates, &frusta, false);
+        serial.cull(bounds, &frusta, false);
         assert_eq!(serial.items, expected);
         let mut parallel = ShadowVisibility::default();
-        parallel.cull(&candidates, &frusta, true);
+        parallel.cull(bounds, &frusta, true);
         assert_eq!(parallel.items, serial.items);
         let output_capacity = parallel.items.capacity();
         let capacities: Vec<_> = parallel.chunks.iter().map(Vec::capacity).collect();
 
-        parallel.cull(&candidates, &frusta[..1], true);
+        parallel.cull(bounds, &frusta[..1], true);
         assert_eq!(
             parallel.items,
             expected
@@ -301,15 +425,15 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         );
-        parallel.cull(&candidates, &[], true);
+        parallel.cull(bounds, &[], true);
         assert!(parallel.items.is_empty());
         let wide =
             Frustum::from_view_projection(Mat4::orthographic_rh(-20.0, 20.0, -1.0, 1.0, 0.1, 10.0))
                 .expect("the wide light volume is a valid frustum");
-        parallel.cull(&candidates, &[wide; 4], true);
+        parallel.cull(bounds, &[wide; 4], true);
         assert!(parallel.items.len() > expected.len());
         assert!(parallel.items.iter().all(|item| item.mask == 0b1111));
-        parallel.cull(&candidates, &frusta, true);
+        parallel.cull(bounds, &frusta, true);
         assert_eq!(parallel.items, expected);
         assert_eq!(parallel.items.capacity(), output_capacity);
         assert_eq!(

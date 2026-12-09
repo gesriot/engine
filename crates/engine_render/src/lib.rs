@@ -41,13 +41,15 @@ mod timestamp;
 mod viewport;
 
 #[doc(hidden)]
-pub use benchmark_support::{CullingFixture, CullingFixtureError, CullingSample};
+pub use benchmark_support::{
+    CullingFixture, CullingFixtureError, CullingSample, WorldBoundsSample,
+};
 pub use culling::initialize_culling_workers;
 #[doc(hidden)]
-pub use frame_packing::{PackingCandidate, PackingFixture, PackingSample};
+pub use frame_packing::{PackingCandidate, PackingFixture, PackingSample, PackingSortFixture};
 pub use pbr::{
-    PbrFrame, PbrRenderer, PbrTarget, RenderError, RenderStats, RenderTimings, ViewportCamera,
-    ViewportSettings,
+    BufferPreparationTimings, PbrFrame, PbrRenderer, PbrTarget, RenderError, RenderStats,
+    RenderTimings, ViewportCamera, ViewportSettings,
 };
 pub use picking::PickingRay;
 pub use timestamp::{

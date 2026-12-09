@@ -1,9 +1,9 @@
 //! Isolated allocator coverage for the renderer's CPU frame packing.
 
-use std::hint::black_box;
+use std::{hint::black_box, num::NonZeroU32};
 
 use engine_assets::{AlphaMode, AssetServer, MaterialData};
-use engine_render::{PackingCandidate, PackingFixture, PackingSample};
+use engine_render::{PackingCandidate, PackingFixture, PackingSample, PackingSortFixture};
 use glam::{Mat4, Quat, Vec3};
 
 #[path = "support/count_packing_allocations.rs"]
@@ -27,7 +27,7 @@ fn assert_frame(fixture: &PackingFixture, sample: &PackingSample, models: &[Mat4
     assert_eq!(sample.camera_instances, 5);
     assert_eq!(sample.shadow_instances, 3);
     assert_eq!(sample.prepare_calls, 3); // invisible, singular and shadow-only Blend add no preparations
-    assert_eq!(sample.object_bytes, 6 * 128);
+    assert_eq!(sample.object_bytes, 6 * 96);
     assert_eq!(sample.instance_bytes, size_of::<[u32; 8]>());
     let camera = fixture.camera_ids();
     let shadow = fixture.shadow_ids();
@@ -135,5 +135,30 @@ fn warmed_packing_shares_camera_and_shadow_objects_without_allocations() -> anyh
         assert_frame(&fixture, &sample?, &models);
     }
     eprintln!("{FRAMES} warmed packing frames: 0 allocations/reallocations, 0 bytes");
+    Ok(())
+}
+
+#[test]
+fn warmed_counting_groups_for_fifty_thousand_draws_do_not_allocate() -> anyhow::Result<()> {
+    let assets = AssetServer::new()?;
+    let material = assets.material_handle(&"builtin://default_material".parse()?)?;
+    let mut fixture = PackingSortFixture::new(
+        assets.missing_mesh(),
+        [assets.missing_material(), material],
+        50_000,
+        NonZeroU32::MIN,
+    );
+    assert!(fixture.check_same_groups());
+    for frame in 0..16 {
+        let (_, allocations) = measure(|| {
+            fixture.sort_counting();
+            black_box(&fixture);
+        });
+        assert_eq!(
+            allocations,
+            (0, 0),
+            "counting sort allocated in frame {frame}"
+        );
+    }
     Ok(())
 }

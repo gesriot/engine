@@ -15,8 +15,8 @@ struct Frame {
 }
 
 struct ObjectData {
-    model: mat4x4<f32>,
-    normal_matrix: mat4x4<f32>,
+    model_rows: mat3x4<f32>,
+    normal_matrix: mat3x3<f32>,
 }
 
 struct MaterialUniform {
@@ -46,8 +46,8 @@ fn vs_main(
     @location(2) uv: vec2<f32>,
     @builtin(instance_index) instance_index: u32,
 ) -> CasterVertex {
-    let model = objects[instance_ids[instance_index]].model;
-    let world = model * vec4<f32>(position, 1.0);
+    let model_rows = objects[instance_ids[instance_index]].model_rows;
+    let world = vec4<f32>(vec4<f32>(position, 1.0) * model_rows, 1.0);
     return CasterVertex(frame.shadow_view_projections[cascade_index.x] * world, uv);
 }
 

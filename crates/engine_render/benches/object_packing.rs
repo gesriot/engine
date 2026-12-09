@@ -1,8 +1,12 @@
-use std::hint::black_box;
+use std::{
+    hint::black_box,
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use engine_assets::{AlphaMode, AssetServer, MaterialData};
-use engine_render::{PackingCandidate, PackingFixture, PackingSample};
+use engine_render::{PackingCandidate, PackingFixture, PackingSample, PackingSortFixture};
 use glam::{Mat4, Quat, Vec3};
 
 #[path = "support/duplicated_packing.rs"]
@@ -115,5 +119,62 @@ fn object_packing(criterion: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, object_packing);
+fn draw_grouping(criterion: &mut Criterion) {
+    const COUNT: u32 = 50_000;
+    let assets = AssetServer::new().expect("built-in assets are available to the sort fixture");
+    let material = assets
+        .material_handle(
+            &"builtin://default_material"
+                .parse()
+                .expect("valid builtin path"),
+        )
+        .expect("default material is in the built-in asset set");
+    let materials = [assets.missing_material(), material];
+    let mut group = criterion.benchmark_group("stable_draw_grouping_50k");
+    group.throughput(Throughput::Elements(u64::from(COUNT)));
+    for (distribution, run) in [
+        ("alternating", NonZeroU32::MIN),
+        (
+            "64_item_runs",
+            NonZeroU32::new(64).expect("run length is positive"),
+        ),
+    ] {
+        let mut packing = PackingSortFixture::new(assets.missing_mesh(), materials, COUNT, run);
+        assert!(
+            packing.check_same_groups(),
+            "same ranges and IDs within each range"
+        );
+
+        group.bench_function(BenchmarkId::new("comparison", distribution), |bench| {
+            bench.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iterations {
+                    // The old in-place sort consumed fresh unsorted items
+                    // produced by the packing loop; don't time input renewal.
+                    packing.reset_comparison_input();
+                    let start = Instant::now();
+                    packing.sort_comparison();
+                    black_box(&packing);
+                    elapsed += start.elapsed();
+                }
+                elapsed
+            });
+        });
+        group.bench_function(BenchmarkId::new("counting", distribution), |bench| {
+            bench.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iterations {
+                    let start = Instant::now();
+                    packing.sort_counting();
+                    black_box(&packing);
+                    elapsed += start.elapsed();
+                }
+                elapsed
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, object_packing, draw_grouping);
 criterion_main!(benches);

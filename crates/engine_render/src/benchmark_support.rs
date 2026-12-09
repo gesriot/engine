@@ -5,12 +5,12 @@
 //! traversal, mesh upload, instance-matrix packing, GPU, or window setup here.
 
 use engine_assets::{AssetError, AssetServer, AssetStorage, MaterialData};
-use engine_core::Frustum;
+use engine_core::{Aabb, Frustum};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::{
     batch::{self, DrawItem, DrawKey},
-    culling::{CullCandidate, ShadowVisibility, Visibility},
+    culling::{CullCandidate, ShadowVisibility, Visibility, WorldBounds},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -30,9 +30,17 @@ pub struct CullingSample {
     pub instances_in_batches: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBoundsSample {
+    pub scene: Option<Aabb>,
+    pub visible: usize,
+    pub shadow_casters: usize,
+}
+
 pub struct CullingFixture {
     candidates: Vec<CullCandidate>,
     frustum: Frustum,
+    world_bounds: WorldBounds,
     visibility: Visibility,
     draws: Vec<DrawItem>,
     shadow_frusta: [Frustum; 4],
@@ -117,6 +125,7 @@ impl CullingFixture {
         Ok(Self {
             candidates,
             frustum,
+            world_bounds: WorldBounds::default(),
             visibility: Visibility::default(),
             draws: Vec::new(),
             shadow_frusta: [a, b, c, d],
@@ -126,8 +135,9 @@ impl CullingFixture {
     }
 
     pub fn frame(&mut self, parallel: bool) -> CullingSample {
+        self.world_bounds.prepare(&self.candidates, parallel);
         self.visibility
-            .cull(&self.candidates, Some(&self.frustum), parallel);
+            .cull(self.world_bounds.as_slice(), Some(&self.frustum), parallel);
         self.draws.clear();
         self.draws
             .extend(self.visibility.items.iter().map(|visible| DrawItem {
@@ -158,8 +168,9 @@ impl CullingFixture {
         } else {
             &self.shadow_frusta
         };
+        self.world_bounds.prepare(&self.candidates, parallel);
         self.shadow_visibility
-            .cull(&self.candidates, frusta, parallel);
+            .cull(self.world_bounds.as_slice(), frusta, parallel);
         let mut per_cascade = [0; 4];
         for item in &self.shadow_visibility.items {
             for (cascade, count) in per_cascade.iter_mut().enumerate() {
@@ -168,4 +179,44 @@ impl CullingFixture {
         }
         (self.shadow_visibility.items.len(), per_cascade)
     }
+
+    /// Camera and four-cascade culling plus the scene bounds reduction.
+    /// `cached = false` models 12b: serial scene-extents pass and separate
+    /// world transforms in each culler. Both paths share culling storage.
+    pub fn bounds_frame(&mut self, parallel: bool, cached: bool) -> WorldBoundsSample {
+        let scene = if cached {
+            let scene = self.world_bounds.prepare(&self.candidates, parallel);
+            let bounds = self.world_bounds.as_slice();
+            self.visibility.cull(bounds, Some(&self.frustum), parallel);
+            self.shadow_visibility
+                .cull(bounds, &self.shadow_frusta, parallel);
+            scene
+        } else {
+            self.visibility
+                .cull_on_demand(&self.candidates, Some(&self.frustum), parallel);
+            let scene = uncached_scene_bounds(&self.candidates);
+            self.shadow_visibility
+                .cull_on_demand(&self.candidates, &self.shadow_frusta, parallel);
+            scene
+        };
+        // Avoid measuring a fourth traversal for a checksum. Keep both ordered
+        // lists observable even in builds with whole-program optimization.
+        std::hint::black_box((&self.visibility.items, &self.shadow_visibility.items));
+        WorldBoundsSample {
+            scene,
+            visible: self.visibility.items.len(),
+            shadow_casters: self.shadow_visibility.items.len(),
+        }
+    }
+}
+
+fn uncached_scene_bounds(candidates: &[CullCandidate]) -> Option<Aabb> {
+    let mut bounds = candidates
+        .iter()
+        .filter_map(|item| item.local_bounds.transformed(item.model));
+    let first = bounds.next()?;
+    let (min, max) = bounds.fold((first.min(), first.max()), |(min, max), aabb| {
+        (min.min(aabb.min()), max.max(aabb.max()))
+    });
+    Aabb::new(min, max)
 }

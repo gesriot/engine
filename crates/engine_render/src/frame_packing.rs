@@ -1,6 +1,6 @@
 //! CPU-side frame packing shared by color and shadow rendering.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 use engine_assets::{AlphaMode, AssetServer, Handle, MaterialData, MeshData};
 use engine_core::Aabb;
@@ -30,6 +30,14 @@ impl From<DrawKey> for RawPair {
 }
 
 impl RawPair {
+    fn draw_key(self, mirrored: bool) -> DrawKey {
+        DrawKey {
+            mesh: self.mesh,
+            material: self.material,
+            mirrored,
+        }
+    }
+
     fn metadata(self, assets: &AssetServer) -> PairState {
         let mesh = assets
             .mesh(self.mesh)
@@ -52,7 +60,13 @@ struct PairState {
     raw: RawPair,
     bounds: Aabb,
     alpha_mode: AlphaMode,
-    prepared: Option<RawPair>,
+    prepared: Option<PreparedPair>,
+}
+
+#[derive(Clone, Copy)]
+struct PreparedPair {
+    handles: RawPair,
+    index: u32,
 }
 
 const UNSEEN: u32 = u32::MAX;
@@ -68,10 +82,117 @@ pub(crate) struct BlendDraw {
     distance_squared: f32,
 }
 
+/// One compact appearance in a color or shadow phase. Mirroring occupies
+/// the low bit of the canonical pair index, so opposite winding never batches.
+#[derive(Clone, Copy)]
+struct IndexedDraw {
+    group: u32,
+    object_id: u32,
+}
+
+impl IndexedDraw {
+    fn new(pair: u32, object_id: u32, mirrored: bool) -> Self {
+        Self {
+            group: (pair << 1) | u32::from(mirrored),
+            object_id,
+        }
+    }
+}
+
+#[derive(Default)]
+struct DrawGrouping {
+    ordered_groups: Vec<(DrawKey, usize)>,
+    offsets: Vec<usize>,
+}
+
+impl DrawGrouping {
+    fn prepare(&mut self, canonical_pairs: &[RawPair]) {
+        self.ordered_groups.clear();
+        for (i, &pair) in canonical_pairs.iter().enumerate() {
+            self.ordered_groups.push((pair.draw_key(false), i * 2));
+            self.ordered_groups.push((pair.draw_key(true), i * 2 + 1));
+        }
+        // Preserve the old cross-key order too, but compare only the small
+        // palette of unique keys, never a full list of visible instances.
+        self.ordered_groups.sort_unstable_by_key(|&(key, _)| key);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DrawList {
+    items: Vec<IndexedDraw>,
+    ranges: Vec<(DrawKey, Range<usize>)>,
+}
+
+impl DrawList {
+    pub(crate) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+        self.ranges.clear();
+    }
+
+    fn push(&mut self, item: IndexedDraw) {
+        self.items.push(item);
+    }
+
+    fn finish(&mut self, grouping: &mut DrawGrouping, ids: &mut Vec<u32>) {
+        self.ranges.clear();
+        if self.items.is_empty() {
+            return;
+        }
+        let offsets = &mut grouping.offsets;
+        offsets.clear();
+        offsets.resize(grouping.ordered_groups.len(), 0);
+        for item in &self.items {
+            offsets[item.group as usize] += 1;
+        }
+        let mut start = 0;
+        for &(key, group) in &grouping.ordered_groups {
+            let count = std::mem::replace(&mut offsets[group], start);
+            if count != 0 {
+                self.ranges.push((key, start..start + count));
+                start += count;
+            }
+        }
+        debug_assert_eq!(start, self.items.len());
+        let first = ids.len();
+        ids.resize(first + self.items.len(), 0);
+        let output = &mut ids[first..];
+        // Increasing each group's write cursor while walking input order is
+        // what makes equal-key instances stable, including fallback aliases.
+        for item in &self.items {
+            let offset = &mut offsets[item.group as usize];
+            output[*offset] = item.object_id;
+            *offset += 1;
+        }
+    }
+
+    /// Iterate the ranges without rescanning all instances. Caller validates
+    /// the uploaded stream against GPU limits before converting ranges to u32.
+    pub(crate) fn runs(
+        &self,
+        first_instance: u32,
+    ) -> impl Iterator<Item = (DrawKey, Range<u32>)> + '_ {
+        self.ranges.iter().map(move |(key, range)| {
+            (
+                *key,
+                first_instance + range.start as u32..first_instance + range.end as u32,
+            )
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ShadowLayer {
-    pub(crate) opaque: Vec<DrawItem>,
-    pub(crate) masked: Vec<DrawItem>,
+    pub(crate) opaque: DrawList,
+    pub(crate) masked: DrawList,
     /// Index into the aggregate per-frame shadow ID stream.
     pub(crate) first_instance: usize,
 }
@@ -87,13 +208,16 @@ pub(crate) struct FramePacking {
     pairs_by_raw: HashMap<RawPair, usize, HandleBuildHasher>,
     last_pair: Option<(RawPair, usize)>,
     pairs: Vec<PairState>,
+    canonical_by_pair: HashMap<RawPair, u32, HandleBuildHasher>,
+    canonical_pairs: Vec<RawPair>,
+    grouping: DrawGrouping,
     slots: Vec<ObjectSlot>,
     prepares: usize,
     pub(crate) objects: Vec<ObjectData>,
     pub(crate) camera_ids: Vec<u32>,
     pub(crate) shadow_ids: Vec<u32>,
-    pub(crate) opaque: Vec<DrawItem>,
-    pub(crate) masked: Vec<DrawItem>,
+    pub(crate) opaque: DrawList,
+    pub(crate) masked: DrawList,
     pub(crate) blended: Vec<BlendDraw>,
     pub(crate) shadow_layers: [ShadowLayer; CASCADE_COUNT],
     /// A caster visible in several cascades is counted only once here.
@@ -105,6 +229,8 @@ impl FramePacking {
         self.pairs_by_raw.clear();
         self.last_pair = None;
         self.pairs.clear();
+        self.canonical_by_pair.clear();
+        self.canonical_pairs.clear();
         self.slots.clear();
         self.objects.clear();
         self.camera_ids.clear();
@@ -156,12 +282,21 @@ impl FramePacking {
             return Ok(false);
         };
         let pair = self.slots[candidate].pair;
-        let item = self.draw_item(pair, object_id, mirrored, prepare)?;
+        let canonical = self.prepare_pair(pair, prepare)?;
         match self.pairs[pair].alpha_mode {
-            AlphaMode::Opaque => self.opaque.push(item),
-            AlphaMode::Mask { .. } => self.masked.push(item),
+            AlphaMode::Opaque => {
+                self.opaque
+                    .push(IndexedDraw::new(canonical.index, object_id, mirrored))
+            }
+            AlphaMode::Mask { .. } => {
+                self.masked
+                    .push(IndexedDraw::new(canonical.index, object_id, mirrored))
+            }
             AlphaMode::Blend => self.blended.push(BlendDraw {
-                item,
+                item: DrawItem {
+                    key: canonical.handles.draw_key(mirrored),
+                    index: object_id as usize,
+                },
                 distance_squared: world_center.distance_squared(eye),
             }),
         }
@@ -191,7 +326,8 @@ impl FramePacking {
         let Some(object_id) = self.object_id(candidate, model)? else {
             return Ok(());
         };
-        let item = self.draw_item(pair, object_id, mirrored, prepare)?;
+        let canonical = self.prepare_pair(pair, prepare)?;
+        let item = IndexedDraw::new(canonical.index, object_id, mirrored);
         self.unique_shadow_casters += 1;
         // Preparation and matrix packing happen before spreading this one ID
         // to every light layer intersected by the caster.
@@ -237,57 +373,53 @@ impl FramePacking {
         }
     }
 
-    fn draw_item(
+    fn prepare_pair(
         &mut self,
         pair: usize,
-        object_id: u32,
-        mirrored: bool,
         prepare: impl FnOnce(RawPair) -> Result<RawPair, RenderError>,
-    ) -> Result<DrawItem, RenderError> {
+    ) -> Result<PreparedPair, RenderError> {
         let state = &mut self.pairs[pair];
-        let handles = if let Some(prepared) = state.prepared {
-            prepared
-        } else {
-            let prepared = prepare(state.raw)?;
-            state.prepared = Some(prepared);
-            self.prepares += 1;
-            prepared
+        if let Some(canonical) = state.prepared {
+            return Ok(canonical);
+        }
+        let handles = prepare(state.raw)?;
+        // Canonicalize only once per raw pair. Several stale raw handles can
+        // resolve to the same immutable fallback assets.
+        let index = match self.canonical_by_pair.entry(handles) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let index = u32::try_from(self.canonical_pairs.len())
+                    .ok()
+                    .filter(|&index| index <= u32::MAX >> 1)
+                    .ok_or(RenderError::Capacity("canonical draw pairs"))?;
+                self.canonical_pairs.push(handles);
+                *entry.insert(index)
+            }
         };
-        Ok(DrawItem {
-            key: DrawKey {
-                mesh: handles.mesh,
-                material: handles.material,
-                mirrored,
-            },
-            index: object_id as usize,
-        })
+        let canonical = PreparedPair { handles, index };
+        state.prepared = Some(canonical);
+        self.prepares += 1;
+        Ok(canonical)
     }
 
-    /// Sort canonical handles, not raw pairs: multiple stale handles may
-    /// resolve to the same fallback mesh/material and share a draw call.
+    /// Group opaque and alpha-tested draws by dense canonical key, retaining
+    /// the input order in each group. Transparent draws stay depth-sorted.
     pub(crate) fn finish(&mut self) {
-        batch::sort(&mut self.opaque);
-        batch::sort(&mut self.masked);
+        self.grouping.prepare(&self.canonical_pairs);
+        self.opaque.finish(&mut self.grouping, &mut self.camera_ids);
+        self.masked.finish(&mut self.grouping, &mut self.camera_ids);
         self.blended
             .sort_unstable_by(|a, b| b.distance_squared.total_cmp(&a.distance_squared));
-        self.camera_ids.extend(
-            self.opaque
-                .iter()
-                .chain(&self.masked)
-                .map(|item| item.index as u32)
-                .chain(self.blended.iter().map(|draw| draw.item.index as u32)),
-        );
+        self.camera_ids
+            .extend(self.blended.iter().map(|draw| draw.item.index as u32));
         for layer in &mut self.shadow_layers {
-            batch::sort(&mut layer.opaque);
-            batch::sort(&mut layer.masked);
             layer.first_instance = self.shadow_ids.len();
-            self.shadow_ids.extend(
-                layer
-                    .opaque
-                    .iter()
-                    .chain(&layer.masked)
-                    .map(|item| item.index as u32),
-            );
+            layer
+                .opaque
+                .finish(&mut self.grouping, &mut self.shadow_ids);
+            layer
+                .masked
+                .finish(&mut self.grouping, &mut self.shadow_ids);
         }
     }
 
@@ -392,16 +524,14 @@ impl PackingFixture {
             }
         }
         self.packing.finish();
-        let camera_batches = batch::runs(&self.packing.opaque, 0).count()
-            + batch::runs(&self.packing.masked, 0).count()
+        let camera_batches = self.packing.opaque.ranges.len()
+            + self.packing.masked.ranges.len()
             + self.packing.blended.len();
         let shadow_batches = self
             .packing
             .shadow_layers
             .iter()
-            .map(|layer| {
-                batch::runs(&layer.opaque, 0).count() + batch::runs(&layer.masked, 0).count()
-            })
+            .map(|layer| layer.opaque.ranges.len() + layer.masked.ranges.len())
             .sum();
         Ok(self.packing.sample(camera_batches, shadow_batches))
     }
@@ -410,7 +540,7 @@ impl PackingFixture {
         self.packing
             .objects
             .get(id as usize)
-            .map(|data| Mat4::from_cols_array_2d(&data.model))
+            .map(ObjectData::model_matrix)
     }
 
     pub fn camera_ids(&self) -> &[u32] {
@@ -419,6 +549,87 @@ impl PackingFixture {
 
     pub fn shadow_ids(&self) -> &[u32] {
         &self.packing.shadow_ids
+    }
+}
+
+/// Compare the old in-place draw-item sort against the real stable counting
+/// path with identical, prepacked two-material inputs. Each path emits the
+/// same logical ranges and ID stream; equality checks are outside timing.
+pub struct PackingSortFixture {
+    canonical_pairs: [RawPair; 2],
+    baseline_input: Vec<DrawItem>,
+    baseline: Vec<DrawItem>,
+    baseline_ranges: Vec<(DrawKey, Range<u32>)>,
+    counting: DrawList,
+    grouping: DrawGrouping,
+    ids: Vec<u32>,
+}
+
+impl PackingSortFixture {
+    pub fn new(
+        mesh: Handle<MeshData>,
+        materials: [Handle<MaterialData>; 2],
+        count: u32,
+        material_run: std::num::NonZeroU32,
+    ) -> Self {
+        let canonical_pairs = materials.map(|material| RawPair { mesh, material });
+        let mut counting = DrawList::default();
+        let baseline_input: Vec<_> = (0..count)
+            .map(|object_id| {
+                let pair = (object_id / material_run) % canonical_pairs.len() as u32;
+                counting.push(IndexedDraw::new(pair, object_id, false));
+                DrawItem {
+                    key: canonical_pairs[pair as usize].draw_key(false),
+                    index: object_id as usize,
+                }
+            })
+            .collect();
+        let baseline = baseline_input.clone();
+        Self {
+            canonical_pairs,
+            baseline_input,
+            baseline,
+            baseline_ranges: Vec::new(),
+            counting,
+            grouping: DrawGrouping::default(),
+            ids: Vec::new(),
+        }
+    }
+
+    pub fn reset_comparison_input(&mut self) {
+        self.baseline.copy_from_slice(&self.baseline_input);
+    }
+
+    pub fn sort_comparison(&mut self) {
+        batch::sort(&mut self.baseline);
+        self.ids.clear();
+        self.ids
+            .extend(self.baseline.iter().map(|item| item.index as u32));
+        self.baseline_ranges.clear();
+        self.baseline_ranges.extend(batch::runs(&self.baseline, 0));
+    }
+
+    pub fn sort_counting(&mut self) {
+        self.ids.clear();
+        self.grouping.prepare(&self.canonical_pairs);
+        self.counting.finish(&mut self.grouping, &mut self.ids);
+    }
+
+    pub fn check_same_groups(&mut self) -> bool {
+        self.reset_comparison_input();
+        self.sort_comparison();
+        let baseline = self.ids.clone();
+        self.sort_counting();
+        self.baseline_ranges
+            .iter()
+            .cloned()
+            .eq(self.counting.runs(0))
+            && self.baseline_ranges.iter().all(|(_, range)| {
+                let range = range.start as usize..range.end as usize;
+                let mut sorted = baseline[range.clone()].to_vec();
+                sorted.sort_unstable();
+                self.ids[range] == sorted
+            })
     }
 }
 
@@ -472,6 +683,120 @@ mod tests {
                 .map(|layer| layer.first_instance),
             [0, 1, 1, 2]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn canonical_fallback_aliases_group_stably_and_keep_mirrored_draws_separate()
+    -> anyhow::Result<()> {
+        let mut assets = AssetServer::new()?;
+        let stale = [
+            assets.add_material("stale/old.material".parse()?, MaterialData::default())?,
+            assets.add_material("stale/another.material".parse()?, MaterialData::default())?,
+        ];
+        assets.clear_non_builtin();
+        let masked = assets.add_material(
+            "test/mask.material".parse()?,
+            MaterialData {
+                alpha_mode: AlphaMode::Mask { cutoff: 0.5 },
+                ..Default::default()
+            },
+        )?;
+        let mesh = assets.missing_mesh();
+        let default = assets.material_handle(&"builtin://default_material".parse()?)?;
+        let all = [
+            (stale[1], false),
+            (masked, true),
+            (default, false),
+            (stale[0], true),
+            (stale[0], false),
+            (masked, true),
+            (assets.missing_material(), true),
+            (stale[1], false),
+            (assets.missing_material(), false),
+            (stale[1], true),
+        ];
+        let mut frame = FramePacking::default();
+        let mut resolutions = 0;
+        let mut prepare = |raw: RawPair| {
+            resolutions += 1;
+            Ok(RawPair {
+                mesh: raw.mesh,
+                material: if assets.material(raw.material).is_some() {
+                    raw.material
+                } else {
+                    assets.missing_material()
+                },
+            })
+        };
+        for (material, _) in all {
+            frame.register_candidate(&assets, RawPair { mesh, material });
+        }
+        for (i, (_, mirrored)) in all.into_iter().enumerate() {
+            let x = if mirrored { -1.0 } else { 1.0 };
+            let model = Mat4::from_scale(Vec3::new(x, 1.0, 1.0));
+            frame.add_camera(i, model, mirrored, Vec3::ZERO, Vec3::ZERO, &mut prepare)?;
+            frame.add_shadow(i, model, mirrored, 0b0101, &mut prepare)?;
+        }
+        frame.finish();
+        assert_eq!(
+            resolutions, 5,
+            "preparation runs once per distinct raw handle pair"
+        );
+        assert_eq!(frame.canonical_pairs.len(), 3);
+        let expected_groups: &[(DrawKey, &[u32])] = &[
+            (
+                RawPair {
+                    mesh,
+                    material: default,
+                }
+                .draw_key(false),
+                &[2],
+            ),
+            (
+                RawPair {
+                    mesh,
+                    material: assets.missing_material(),
+                }
+                .draw_key(false),
+                &[0, 4, 7, 8],
+            ),
+            (
+                RawPair {
+                    mesh,
+                    material: assets.missing_material(),
+                }
+                .draw_key(true),
+                &[3, 6, 9],
+            ),
+            (
+                RawPair {
+                    mesh,
+                    material: masked,
+                }
+                .draw_key(true),
+                &[1, 5],
+            ),
+        ];
+        let assert_stream = |opaque: &DrawList, mask: &DrawList, start: u32, ids: &[u32]| {
+            let groups: Vec<_> = opaque
+                .runs(start)
+                .chain(mask.runs(start + opaque.len() as u32))
+                .map(|(key, range)| (key, &ids[range.start as usize..range.end as usize]))
+                .collect();
+            assert_eq!(groups, expected_groups);
+        };
+        assert_stream(&frame.opaque, &frame.masked, 0, &frame.camera_ids);
+        for layer in [0, 2].map(|i| &frame.shadow_layers[i]) {
+            assert_stream(
+                &layer.opaque,
+                &layer.masked,
+                layer.first_instance as u32,
+                &frame.shadow_ids,
+            );
+        }
+        assert_eq!(frame.shadow_map_mask(), 0b0101);
+        assert_eq!(frame.unique_shadow_casters, all.len());
         Ok(())
     }
 }

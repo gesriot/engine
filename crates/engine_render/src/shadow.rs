@@ -1,12 +1,10 @@
 //! Directional-light cascade array and depth-only instanced caster pipelines.
 
-use engine_core::Aabb;
 use wgpu::util::DeviceExt;
 
 use crate::{
-    batch::{self, DrawItem},
     cache::{GpuAssetCache, MeshVertex},
-    culling::CullCandidate,
+    frame_packing::DrawList,
     pbr::{Frame, ObjectData},
 };
 
@@ -18,8 +16,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub(crate) struct ShadowLayerDraws<'a> {
     pub(crate) layer: usize,
     pub(crate) first_instance: u32,
-    pub(crate) opaque: &'a [DrawItem],
-    pub(crate) masked: &'a [DrawItem],
+    pub(crate) opaque: &'a DrawList,
+    pub(crate) masked: &'a DrawList,
 }
 
 pub(crate) struct ShadowMap {
@@ -208,7 +206,7 @@ impl ShadowMap {
                 continue;
             }
             pass.set_pipeline(pipeline);
-            for (key, instances) in batch::runs(items, start) {
+            for (key, instances) in items.runs(start) {
                 let mesh = cache
                     .mesh(key.mesh)
                     .expect("prepared shadow caster mesh is in the GPU cache");
@@ -310,17 +308,4 @@ fn pipeline(
         multiview_mask: None,
         cache: None,
     })
-}
-
-/// Conservative bounds for fitting the depth range. This uses the uncropped
-/// candidate list, so even an off-camera caster can extend the light near plane.
-pub(crate) fn candidate_bounds(candidates: &[CullCandidate]) -> Option<Aabb> {
-    let mut bounds = candidates
-        .iter()
-        .filter_map(|candidate| candidate.local_bounds.transformed(candidate.model));
-    let first = bounds.next()?;
-    let (min, max) = bounds.fold((first.min(), first.max()), |(min, max), aabb| {
-        (min.min(aabb.min()), max.max(aabb.max()))
-    });
-    Aabb::new(min, max)
 }

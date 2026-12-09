@@ -8,17 +8,17 @@ use std::{
 
 use bytemuck::{Pod, Zeroable};
 use engine_assets::{AssetServer, EnvironmentMapData, Handle, MeshData};
-use engine_core::Frustum;
+use engine_core::{Aabb, Frustum};
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use crate::{
     GpuTimestampFrame, GpuTimestampPass, ViewportTarget, WindowFrame,
-    batch::{self, DrawKey},
+    batch::DrawKey,
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
     collider_wire::{self, WireVertex},
-    culling::{CullCandidate, ShadowVisibility, Visibility},
+    culling::{CullCandidate, ShadowVisibility, Visibility, WorldBounds},
     frame_packing::{FramePacking, PackingSample, RawPair},
     ibl::{BakedEnvironment, IblBaker},
     picking::{self, PickingRay},
@@ -102,6 +102,22 @@ pub struct RenderTimings {
     pub camera_culling: Duration,
     pub shadow_culling: Duration,
     pub buffer_preparation: Duration,
+    pub buffer_stages: BufferPreparationTimings,
+}
+
+/// Exclusive CPU spans; staging writes are not GPU execution time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferPreparationTimings {
+    pub collection: Duration,
+    pub packing: Duration,
+    pub sorting: Duration,
+    pub upload: Duration,
+}
+
+impl BufferPreparationTimings {
+    fn total(self) -> Duration {
+        self.collection + self.packing + self.sorting + self.upload
+    }
 }
 
 /// Destination for the final tone-map pass. A surface frame is used directly;
@@ -175,8 +191,11 @@ pub(crate) struct Frame {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ObjectData {
-    pub(crate) model: [[f32; 4]; 4],
-    normal_matrix: [[f32; 4]; 4],
+    // Affine models have an implicit bottom row [0, 0, 0, 1].
+    // WGSL stores these three rows as the columns of a mat3x4.
+    model_rows: [[f32; 4]; 3],
+    // A WGSL mat3x3 has a 16-byte stride between columns.
+    normal_matrix: [[f32; 4]; 3],
 }
 
 impl ObjectData {
@@ -191,10 +210,17 @@ impl ObjectData {
         if !normal.is_finite() {
             return None;
         }
+        let [a, b, c, _] = model.transpose().to_cols_array_2d();
+        let [x, y, z, _] = Mat4::from_mat3(normal).to_cols_array_2d();
         Some(Self {
-            model: model.to_cols_array_2d(),
-            normal_matrix: Mat4::from_mat3(normal).to_cols_array_2d(),
+            model_rows: [a, b, c],
+            normal_matrix: [x, y, z],
         })
+    }
+
+    pub(crate) fn model_matrix(&self) -> Mat4 {
+        let [a, b, c] = self.model_rows;
+        Mat4::from_cols_array_2d(&[a, b, c, [0.0, 0.0, 0.0, 1.0]]).transpose()
     }
 }
 
@@ -776,6 +802,7 @@ pub struct PbrRenderer {
     collider_wire: ColliderWireOverlay,
     cache: GpuAssetCache,
     candidates: Vec<CullCandidate>,
+    world_bounds: WorldBounds,
     picking_meta: Vec<(Entity, Handle<MeshData>)>,
     has_encoded_frame: bool,
     visibility: Visibility,
@@ -885,6 +912,7 @@ impl PbrRenderer {
             collider_wire: ColliderWireOverlay::default(),
             cache: GpuAssetCache::new(device),
             candidates: Vec::new(),
+            world_bounds: WorldBounds::default(),
             picking_meta: Vec::new(),
             has_encoded_frame: false,
             visibility: Visibility::default(),
@@ -1016,16 +1044,19 @@ impl PbrRenderer {
         let mut uniforms =
             self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
         self.collect_candidates(frame.scene, frame.assets);
-        let initial_preparation = prep_start.elapsed();
+        let collection = prep_start.elapsed();
         let culling_start = Instant::now();
         let frustum = Frustum::from_view_projection(frame.camera.view_projection);
+        let scene_bounds = self
+            .world_bounds
+            .prepare(&self.candidates, frame.settings.parallel_culling);
         self.visibility.cull(
-            &self.candidates,
+            self.world_bounds.as_slice(),
             frustum.as_ref(),
             frame.settings.parallel_culling,
         );
         let camera_culling = culling_start.elapsed();
-        let prep_start = Instant::now();
+        let packing_start = Instant::now();
 
         let mut upload = UploadContext {
             device,
@@ -1056,9 +1087,14 @@ impl PbrRenderer {
         // Both independent passes refer to a common object slot by a compact
         // u32 index; the overlapping camera/shadow set is packed only once.
         let visible_objects = drawable;
-        let shadow_culling = self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms)?;
+        let shadow_culling =
+            self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms, scene_bounds)?;
         let shadow_casters = self.packing.unique_shadow_casters;
+        let packing = packing_start.elapsed().saturating_sub(shadow_culling);
+        let sorting_start = Instant::now();
         self.packing.finish();
+        let sorting = sorting_start.elapsed();
+        let upload_start = Instant::now();
 
         let objects_grew = self
             .object_buffer
@@ -1135,8 +1171,12 @@ impl PbrRenderer {
         }
 
         let wire = self.collider_wire.prepare(device, queue, &frame)?;
-        let buffer_preparation =
-            initial_preparation + prep_start.elapsed().saturating_sub(shadow_culling);
+        let buffer_stages = BufferPreparationTimings {
+            collection,
+            packing,
+            sorting,
+            upload: upload_start.elapsed(),
+        };
 
         let mask = self.packing.shadow_map_mask();
         let shadow_draw_calls = if mask == 0 {
@@ -1206,7 +1246,7 @@ impl PbrRenderer {
             let opaque_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.opaque,
-                batch::runs(&self.packing.opaque, 0),
+                self.packing.opaque.runs(0),
             );
             // The total packed object count was validated against u32 and the GPU limits.
             let masked_start = self.packing.opaque.len() as u32;
@@ -1214,7 +1254,7 @@ impl PbrRenderer {
             let mask_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.mask,
-                batch::runs(&self.packing.masked, masked_start),
+                self.packing.masked.runs(masked_start),
             );
             pass.set_pipeline(&self.pipelines.sky);
             pass.set_bind_group(0, &self.frame_group, &[]);
@@ -1271,7 +1311,8 @@ impl PbrRenderer {
         self.timings = RenderTimings {
             camera_culling,
             shadow_culling,
-            buffer_preparation,
+            buffer_preparation: buffer_stages.total(),
+            buffer_stages,
         };
         self.has_encoded_frame = true;
         Ok(())
@@ -1284,6 +1325,7 @@ impl PbrRenderer {
         encoder: &mut wgpu::CommandEncoder,
         frame: &PbrFrame<'_>,
         uniforms: &mut Frame,
+        bounds: Option<Aabb>,
     ) -> Result<Duration, RenderError> {
         let distance = frame.settings.shadow_distance;
         let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
@@ -1292,7 +1334,6 @@ impl PbrRenderer {
             return Ok(Duration::ZERO);
         }
         let culling_start = Instant::now();
-        let bounds = shadow::candidate_bounds(&self.candidates);
         let cascades = || {
             fit_directional_cascades(
                 frame.camera,
@@ -1328,7 +1369,7 @@ impl PbrRenderer {
         // lets a caster reuse one object matrix and one prepared asset pair.
         let frusta = fit.cascades.each_ref().map(|cascade| cascade.frustum);
         self.shadow_visibility.cull(
-            &self.candidates,
+            self.world_bounds.as_slice(),
             &frusta[..active_layers],
             frame.settings.parallel_culling,
         );
@@ -1592,8 +1633,9 @@ pub(crate) mod tests {
             );
         }
         verify_struct!(PBR_SHADER, PointData, position_range, intensity);
+        assert_eq!(size_of::<ObjectData>(), 96);
         for source in [PBR_SHADER, shadow::SHADER] {
-            verify_struct!(source, ObjectData, model, normal_matrix);
+            verify_struct!(source, ObjectData, model_rows, normal_matrix);
             verify_struct!(
                 source,
                 MaterialUniform,
@@ -1642,7 +1684,8 @@ pub(crate) mod tests {
         );
         let data = ObjectData::from_model(linear)
             .expect("nonzero scale has an invertible normal transform");
-        let transformed_normal = Mat4::from_cols_array_2d(&data.normal_matrix)
+        let [x, y, z] = data.normal_matrix;
+        let transformed_normal = Mat4::from_cols_array_2d(&[x, y, z, [0.0, 0.0, 0.0, 1.0]])
             .transform_vector3(Vec3::new(1.0, -1.0, 0.0));
         assert!(
             transformed_normal
@@ -1651,5 +1694,16 @@ pub(crate) mod tests {
                 < 1e-5
         );
         assert!(ObjectData::from_model(Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0))).is_none());
+    }
+
+    #[test]
+    fn compact_model_round_trips_affine_reflection_and_shear() {
+        // A rotated child of a nonuniformly scaled parent produces shear.
+        let model = Mat4::from_scale(Vec3::new(-0.7, 1.25, 2.2))
+            * Mat4::from_rotation_y(0.37)
+            * Mat4::from_translation(Vec3::new(2.0, -3.0, 7.0));
+        let packed = ObjectData::from_model(model)
+            .expect("the affine reflection has an invertible normal transform");
+        assert_eq!(packed.model_matrix(), model);
     }
 }

@@ -19,8 +19,9 @@ struct Frame {
 }
 
 struct ObjectData {
-    model: mat4x4<f32>,
-    normal_matrix: mat4x4<f32>,
+    // The three affine rows are the columns of this transposed matrix.
+    model_rows: mat3x4<f32>,
+    normal_matrix: mat3x3<f32>,
 }
 
 struct PointData {
@@ -83,13 +84,15 @@ fn vs_main(
     @builtin(instance_index) instance_index: u32,
 ) -> VertexOut {
     let object = objects[instance_ids[instance_index]];
-    let world = object.model * vec4<f32>(position, 1.0);
-    let linear_model = mat3x3<f32>(object.model[0].xyz, object.model[1].xyz, object.model[2].xyz);
+    let world = vec4<f32>(vec4<f32>(position, 1.0) * object.model_rows, 1.0);
+    let linear_model = transpose(mat3x3<f32>(
+        object.model_rows[0].xyz, object.model_rows[1].xyz, object.model_rows[2].xyz,
+    ));
     let orientation = select(1.0, -1.0, determinant(linear_model) < 0.0);
     return VertexOut(
         frame.view_projection * world,
         world.xyz,
-        (object.normal_matrix * vec4<f32>(normal, 0.0)).xyz,
+        object.normal_matrix * normal,
         uv,
         linear_model * tangent.xyz,
         tangent.w * orientation,

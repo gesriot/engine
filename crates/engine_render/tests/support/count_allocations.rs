@@ -78,6 +78,18 @@ pub fn measure_shadow(parallel: bool) -> (usize, usize) {
     })
 }
 
+pub fn measure_shared_bounds(parallel: bool) -> (usize, usize) {
+    let mut fixture = CullingFixture::new(50_000).expect("allocator fixture is valid");
+    let baseline = fixture.bounds_frame(false, false);
+    assert!(baseline.scene.is_some());
+    assert!(baseline.visible > 0 && baseline.shadow_casters > 0);
+    measure_warmed(
+        "shared world AABBs and both culling passes",
+        baseline,
+        |_| fixture.bounds_frame(parallel, true),
+    )
+}
+
 fn measure_warmed<T: Copy + std::fmt::Debug + PartialEq>(
     label: &str,
     reference: T,

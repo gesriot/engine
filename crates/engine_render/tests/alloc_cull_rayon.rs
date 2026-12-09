@@ -7,4 +7,5 @@ fn warmed_rayon_culling_and_batching_do_not_allocate() {
         .expect("the dedicated allocation-test process owns the Rayon pool");
     assert_eq!(count_allocations::measure(true), (0, 0));
     assert_eq!(count_allocations::measure_shadow(true), (0, 0));
+    assert_eq!(count_allocations::measure_shared_bounds(true), (0, 0));
 }
