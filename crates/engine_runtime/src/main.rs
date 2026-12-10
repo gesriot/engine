@@ -408,6 +408,15 @@ impl ApplicationHandler for RuntimeApp {
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
             WindowEvent::Resized(size) => {
+                // A queued Win32 WM_SIZE can describe a client rect that has
+                // already changed. Keep the zero-size minimize signal, but use
+                // the current physical extent for nonzero configurations.
+                #[cfg(target_os = "windows")]
+                let size = if size.width == 0 || size.height == 0 {
+                    size
+                } else {
+                    window.window.inner_size()
+                };
                 if let Err(error) = window.surface.resize(&window.gpu, size.width, size.height) {
                     self.stop_with_error(event_loop, error.context("resizing the game surface"));
                 } else if window.drawable() {
