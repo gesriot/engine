@@ -137,3 +137,40 @@ fn measure_warmed<T: Copy + std::fmt::Debug + PartialEq>(
     eprintln!("{label}, {FRAMES} warmed frames: {calls} allocations/reallocations, {bytes} bytes");
     (calls, bytes)
 }
+
+pub fn measure_staged_packing(parallel: bool) -> (usize, usize) {
+    use engine_assets::AssetServer;
+    use engine_render::{PackingCandidate, PackingFixture};
+    use glam::{Mat4, Vec3};
+
+    const COUNT: usize = 4096;
+    let assets = AssetServer::new().expect("built-in assets load");
+    let input = (0..COUNT)
+        .map(|i| PackingCandidate {
+            mesh: assets.missing_mesh(),
+            material: assets.missing_material(),
+            model: Mat4::from_translation(Vec3::X * i as f32),
+            camera_visible: true,
+            shadow_visible: true,
+        })
+        .collect::<Vec<_>>();
+    let mut output = [vec![0; COUNT * 96], vec![0; COUNT * 4], vec![0; COUNT * 4]];
+    let mut fixture = PackingFixture::staged();
+    let reference = PackingFixture::default()
+        .frame(&assets, &input, Vec3::ZERO)
+        .expect("legacy fixture");
+    measure_warmed(
+        "GPU staging planner and parallel fill into warmed storage",
+        reference,
+        |_| {
+            fixture
+                .stage_frame_into(
+                    &assets,
+                    &input,
+                    output.each_mut().map(Vec::as_mut_slice),
+                    parallel,
+                )
+                .expect("direct packing uses exactly the same rows")
+        },
+    )
+}

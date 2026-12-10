@@ -43,6 +43,8 @@ pub enum RenderError {
     CullingWorkers(#[from] rayon::ThreadPoolBuildError),
     #[error("scene exceeds the GPU's {0} buffer limit")]
     Capacity(&'static str),
+    #[error("unable to allocate GPU staging memory for {0}")]
+    Staging(&'static str),
     #[error("a mesh or material could not be uploaded")]
     AssetUpload,
     #[error("material texture {width}×{height} exceeds the GPU texture limit {limit}")]
@@ -212,12 +214,43 @@ impl ObjectData {
         if !normal.is_finite() {
             return None;
         }
+        Some(Self::from_normal_matrix(model, normal))
+    }
+
+    pub(crate) fn pack_validated(model: Mat4) -> Self {
+        let normal = Mat3::from_mat4(model).inverse().transpose();
+        debug_assert!(
+            model.is_finite() && normal.is_finite(),
+            "the planner assigns IDs only to packable models"
+        );
+        Self::from_normal_matrix(model, normal)
+    }
+
+    fn from_normal_matrix(model: Mat4, normal: Mat3) -> Self {
         let [a, b, c, _] = model.transpose().to_cols_array_2d();
         let [x, y, z, _] = Mat4::from_mat3(normal).to_cols_array_2d();
-        Some(Self {
+        Self {
             model_rows: [a, b, c],
             normal_matrix: [x, y, z],
-        })
+        }
+    }
+
+    // For ordinary transforms the inverse is guaranteed finite: each cross
+    // product component is bounded by 2·10^16 and |1/det| by 10^12. Use the
+    // exact legacy check for extreme scales instead of changing admissibility.
+    pub(crate) fn is_packable(model: Mat4) -> bool {
+        let basis = Mat3::from_mat4(model);
+        let det = basis.determinant();
+        if !model.is_finite() || !det.is_finite() || det == 0.0 {
+            return false;
+        }
+        let max_axis = model
+            .x_axis
+            .abs()
+            .max(model.y_axis.abs())
+            .max(model.z_axis.abs())
+            .max_element();
+        (max_axis <= 1e8 && det.abs() >= 1e-12) || basis.inverse().is_finite()
     }
 
     pub(crate) fn model_matrix(&self) -> Mat4 {
@@ -918,7 +951,7 @@ impl PbrRenderer {
             shadow_visibility: ShadowVisibility::default(),
             #[cfg(test)]
             single_cascade_reference: false,
-            packing: FramePacking::default(),
+            packing: FramePacking::staged(),
             points: Vec::new(),
             stats: RenderStats::default(),
             timings: RenderTimings::default(),
@@ -1092,20 +1125,21 @@ impl PbrRenderer {
         let shadow_casters = self.packing.unique_shadow_casters;
         let packing = packing_start.elapsed().saturating_sub(shadow_culling);
         let sorting_start = Instant::now();
-        self.packing.finish();
+        if !self.packing.uses_staging() {
+            self.packing.finish();
+        }
         let sorting = sorting_start.elapsed();
         let upload_start = Instant::now();
 
-        let objects_grew = self
-            .object_buffer
-            .ensure_capacity(device, self.packing.objects.len());
+        let [object_count, camera_id_count, shadow_id_count] = self.packing.counts();
+        let objects_grew = self.object_buffer.ensure_capacity(device, object_count);
         let points_grew = self.point_buffer.ensure_capacity(device, self.points.len());
         let camera_ids_grew = self
             .camera_id_buffer
-            .ensure_capacity(device, self.packing.camera_ids.len());
+            .ensure_capacity(device, camera_id_count);
         let shadow_ids_grew = self
             .shadow_id_buffer
-            .ensure_capacity(device, self.packing.shadow_ids.len());
+            .ensure_capacity(device, shadow_id_count);
         if matches!(objects_grew, Ok(true))
             || matches!(points_grew, Ok(true))
             || matches!(camera_ids_grew, Ok(true))
@@ -1150,33 +1184,39 @@ impl PbrRenderer {
             .as_ref()
             .expect("an environment is baked before encoding the scene");
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniforms));
-        for (buffer, bytes) in [
-            (
-                &self.object_buffer.gpu,
-                bytemuck::cast_slice(&self.packing.objects),
-            ),
-            (&self.point_buffer.gpu, bytemuck::cast_slice(&self.points)),
-            (
-                &self.camera_id_buffer.gpu,
-                bytemuck::cast_slice(&self.packing.camera_ids),
-            ),
-            (
-                &self.shadow_id_buffer.gpu,
-                bytemuck::cast_slice(&self.packing.shadow_ids),
-            ),
-        ] {
-            if !bytes.is_empty() {
-                queue.write_buffer(buffer, 0, bytes);
-            }
+        if !self.points.is_empty() {
+            queue.write_buffer(
+                &self.point_buffer.gpu,
+                0,
+                bytemuck::cast_slice(&self.points),
+            );
         }
+        let buffers = [
+            &self.object_buffer.gpu,
+            &self.camera_id_buffer.gpu,
+            &self.shadow_id_buffer.gpu,
+        ];
+        let staged = if self.packing.uses_staging() {
+            self.packing.upload_staged(
+                queue,
+                buffers,
+                |id| self.candidates.items[id].model,
+                frame.settings.parallel_culling,
+            )?
+        } else {
+            self.packing.upload_buffered(queue, buffers);
+            crate::staging::StageFillTimings::default()
+        };
 
         let wire = self.collider_wire.prepare(device, queue, &frame)?;
         let buffer_stages = BufferPreparationTimings {
             light_and_environment,
             candidates,
-            packing,
-            sorting,
-            upload: upload_start.elapsed(),
+            packing: packing + staged.packing,
+            sorting: sorting + staged.sorting,
+            upload: upload_start
+                .elapsed()
+                .saturating_sub(staged.packing + staged.sorting),
         };
 
         let mask = self.packing.shadow_map_mask();

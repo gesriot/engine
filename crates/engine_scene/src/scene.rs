@@ -1,6 +1,7 @@
 mod physics;
 mod render_mesh_columns;
 mod render_sources;
+mod transform_propagation;
 
 pub use render_mesh_columns::RenderMeshColumns;
 
@@ -19,6 +20,7 @@ use crate::{
     Transform, TransformDirty, Uuid,
 };
 use render_sources::RenderSourceOrder;
+use transform_propagation::TransformQueries;
 
 #[derive(Default)]
 pub struct Scene {
@@ -27,6 +29,7 @@ pub struct Scene {
     roots: Vec<Entity>,
     dirty_roots: Vec<Entity>,
     transform_stack: Vec<(Entity, Mat4)>,
+    transform_queries: TransformQueries,
     // None until needed. Hierarchy moves and source membership changes
     // invalidate it; transform and source property edits do not.
     render_sources: OnceLock<RenderSourceOrder>,
@@ -292,66 +295,6 @@ impl Scene {
         }
         self.render_sources.take();
         Ok(())
-    }
-
-    pub fn propagate_transforms(&mut self) {
-        self.dirty_roots.clear();
-        self.transform_stack.clear();
-
-        // Read flags once to find disjoint dirty branches. This pass never
-        // takes mutable component borrows or changes any archetype.
-        let world = &self.world;
-        self.dirty_roots.extend(
-            world
-                .query::<(Entity, &TransformDirty)>()
-                .iter()
-                .filter_map(|(entity, dirty)| {
-                    if !dirty.0 {
-                        return None;
-                    }
-                    let mut ancestor = parent_of(world, entity);
-                    while let Some(parent) = ancestor {
-                        if world
-                            .get::<&TransformDirty>(parent)
-                            .expect("every live parent has a transform dirty flag")
-                            .0
-                        {
-                            return None;
-                        }
-                        ancestor = parent_of(world, parent);
-                    }
-                    Some(entity)
-                }),
-        );
-
-        for root in self.dirty_roots.iter().copied() {
-            let parent_global = parent_of(&self.world, root).map_or(Mat4::IDENTITY, |parent| {
-                self.world
-                    .get::<&GlobalTransform>(parent)
-                    .expect("a live parent has a global transform")
-                    .0
-            });
-            self.transform_stack.push((root, parent_global));
-            while let Some((entity, parent_global)) = self.transform_stack.pop() {
-                let (local, global, render, dirty) = self
-                    .world
-                    .query_one_mut::<(
-                        &Transform,
-                        &mut GlobalTransform,
-                        &mut RenderGlobalTransform,
-                        &mut TransformDirty,
-                    )>(entity)
-                    .expect("every entity in a live subtree has all required transforms");
-                global.0 = parent_global * local.matrix();
-                render.0 = global.0;
-                dirty.0 = false;
-                let world_matrix = global.0;
-                if let Ok(children) = self.world.get::<&Children>(entity) {
-                    self.transform_stack
-                        .extend(children.0.iter().rev().map(|&child| (child, world_matrix)));
-                }
-            }
-        }
     }
 
     /// Visit renderable meshes without exposing mutable ECS storage. Rendering

@@ -1,10 +1,11 @@
 //! CPU-side frame packing shared by color and shadow rendering.
 
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, time::Instant};
 
 use engine_assets::{AlphaMode, AssetServer, Handle, MaterialData, MeshData};
 use engine_core::Aabb;
 use glam::{Mat4, Vec3};
+use wgpu::WriteOnly;
 
 use crate::{
     RenderError,
@@ -12,6 +13,7 @@ use crate::{
     cache::HandleBuildHasher,
     pbr::ObjectData,
     shadow::CASCADE_COUNT,
+    staging::{self, StageFillTimings},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -151,7 +153,7 @@ impl DrawList {
         self.items.push(item);
     }
 
-    fn finish(&mut self, grouping: &mut DrawGrouping, ids: &mut Vec<u32>) {
+    fn prepare_offsets(&mut self, grouping: &mut DrawGrouping) {
         self.ranges.clear();
         if self.items.is_empty() {
             return;
@@ -171,16 +173,36 @@ impl DrawList {
             }
         }
         debug_assert_eq!(start, self.items.len());
-        let first = ids.len();
-        ids.resize(first + self.items.len(), 0);
-        let output = &mut ids[first..];
+    }
+
+    fn emit_ids(&self, grouping: &mut DrawGrouping, mut write: impl FnMut(usize, u32)) {
         // Increasing each group's write cursor while walking input order is
         // what makes equal-key instances stable, including fallback aliases.
         for item in &self.items {
-            let offset = &mut offsets[item.group as usize];
-            output[*offset] = item.object_id;
+            let offset = &mut grouping.offsets[item.group as usize];
+            write(*offset, item.object_id);
             *offset += 1;
         }
+    }
+
+    fn finish(&mut self, grouping: &mut DrawGrouping, ids: &mut Vec<u32>) {
+        self.prepare_offsets(grouping);
+        let first = ids.len();
+        ids.resize(first + self.items.len(), 0);
+        let output = &mut ids[first..];
+        self.emit_ids(grouping, |offset, id| output[offset] = id);
+    }
+
+    fn finish_staged(&mut self, grouping: &mut DrawGrouping, mut output: WriteOnly<'_, [[u8; 4]]>) {
+        debug_assert_eq!(output.len(), self.items.len());
+        self.prepare_offsets(grouping);
+        self.emit_ids(grouping, |offset, id| {
+            output
+                .slice(offset..=offset)
+                .split_off_first()
+                .expect("the counting cursor points to an index in this draw list")
+                .write(id.to_ne_bytes());
+        });
     }
 
     /// Iterate the ranges without rescanning all instances. Caller validates
@@ -223,6 +245,8 @@ pub(crate) struct FramePacking {
     slots: Vec<ObjectSlot>,
     prepares: usize,
     pub(crate) objects: Vec<ObjectData>,
+    // A direct-upload row stores only its candidate index, not its matrix.
+    staged_rows: Option<Vec<usize>>,
     pub(crate) camera_ids: Vec<u32>,
     pub(crate) shadow_ids: Vec<u32>,
     pub(crate) opaque: DrawList,
@@ -234,6 +258,31 @@ pub(crate) struct FramePacking {
 }
 
 impl FramePacking {
+    pub(crate) fn staged() -> Self {
+        Self {
+            staged_rows: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn uses_staging(&self) -> bool {
+        self.staged_rows.is_some()
+    }
+
+    pub(crate) fn counts(&self) -> [usize; 3] {
+        let objects = self
+            .staged_rows
+            .as_ref()
+            .map_or(self.objects.len(), Vec::len);
+        let camera = self.opaque.len() + self.masked.len() + self.blended.len();
+        let shadow = self
+            .shadow_layers
+            .iter()
+            .map(|layer| layer.opaque.len() + layer.masked.len())
+            .sum();
+        [objects, camera, shadow]
+    }
+
     pub(crate) fn clear(&mut self) {
         self.clear_lists();
         self.slots.clear();
@@ -247,6 +296,9 @@ impl FramePacking {
         self.canonical_by_pair.clear();
         self.canonical_pairs.clear();
         self.objects.clear();
+        if let Some(rows) = &mut self.staged_rows {
+            rows.clear();
+        }
         self.camera_ids.clear();
         self.shadow_ids.clear();
         self.opaque.clear();
@@ -388,15 +440,29 @@ impl FramePacking {
         match slot.object_id {
             INVALID => Ok(None),
             UNSEEN => {
-                let Some(object) = ObjectData::from_model(model) else {
-                    slot.object_id = INVALID;
-                    return Ok(None);
+                let checked_id = |count| {
+                    u32::try_from(count)
+                        .ok()
+                        .filter(|id| *id < INVALID)
+                        .ok_or(RenderError::Capacity("object transforms"))
                 };
-                let id = u32::try_from(self.objects.len())
-                    .ok()
-                    .filter(|id| *id < INVALID)
-                    .ok_or(RenderError::Capacity("object transforms"))?;
-                self.objects.push(object);
+                let id = if let Some(rows) = &mut self.staged_rows {
+                    if !ObjectData::is_packable(model) {
+                        slot.object_id = INVALID;
+                        return Ok(None);
+                    }
+                    let id = checked_id(rows.len())?;
+                    rows.push(candidate);
+                    id
+                } else {
+                    let Some(object) = ObjectData::from_model(model) else {
+                        slot.object_id = INVALID;
+                        return Ok(None);
+                    };
+                    let id = checked_id(self.objects.len())?;
+                    self.objects.push(object);
+                    id
+                };
                 slot.object_id = id;
                 Ok(Some(id))
             }
@@ -454,17 +520,118 @@ impl FramePacking {
         }
     }
 
+    pub(crate) fn upload_buffered(&self, queue: &wgpu::Queue, buffers: [&wgpu::Buffer; 3]) {
+        let outputs = [
+            bytemuck::cast_slice(&self.objects),
+            bytemuck::cast_slice(&self.camera_ids),
+            bytemuck::cast_slice(&self.shadow_ids),
+        ];
+        for (buffer, bytes) in buffers.into_iter().zip(outputs) {
+            if !bytes.is_empty() {
+                queue.write_buffer(buffer, 0, bytes);
+            }
+        }
+    }
+
+    pub(crate) fn upload_staged(
+        &mut self,
+        queue: &wgpu::Queue,
+        [objects, camera, shadow]: [&wgpu::Buffer; 3],
+        model_at: impl Fn(usize) -> Mat4 + Sync,
+        parallel: bool,
+    ) -> Result<StageFillTimings, RenderError> {
+        let [row_count, camera_count, shadow_count] = self.counts();
+        let mut objects = staging::stage(
+            queue,
+            objects,
+            row_count,
+            size_of::<ObjectData>(),
+            "object transforms",
+        )?;
+        let mut camera = staging::stage(
+            queue,
+            camera,
+            camera_count,
+            size_of::<u32>(),
+            "camera instance IDs",
+        )?;
+        let mut shadow = staging::stage(
+            queue,
+            shadow,
+            shadow_count,
+            size_of::<u32>(),
+            "shadow instance IDs",
+        )?;
+        Ok(self.write_staged(
+            [
+                staging::mapped_bytes(&mut objects),
+                staging::mapped_bytes(&mut camera),
+                staging::mapped_bytes(&mut shadow),
+            ],
+            model_at,
+            parallel,
+        ))
+    }
+
+    fn write_staged(
+        &mut self,
+        [objects, camera, shadow]: [WriteOnly<'_, [u8]>; 3],
+        model_at: impl Fn(usize) -> Mat4 + Sync,
+        parallel: bool,
+    ) -> StageFillTimings {
+        let rows = self
+            .staged_rows
+            .as_deref()
+            .expect("only the direct-upload planner supplies staged rows");
+        let packing_start = Instant::now();
+        staging::pack_objects(rows, objects, &model_at, parallel);
+        let packing = packing_start.elapsed();
+
+        let sorting_start = Instant::now();
+        let (camera, camera_remainder) = camera.into_chunks::<4>();
+        let (shadow, shadow_remainder) = shadow.into_chunks::<4>();
+        debug_assert!(camera_remainder.is_empty() && shadow_remainder.is_empty());
+        let (opaque, remaining) = camera.split_at(self.opaque.len());
+        let (masked, blended) = remaining.split_at(self.masked.len());
+        self.grouping.prepare(&self.canonical_pairs);
+        self.opaque.finish_staged(&mut self.grouping, opaque);
+        self.masked.finish_staged(&mut self.grouping, masked);
+        self.blended
+            .sort_unstable_by(|a, b| b.distance_squared.total_cmp(&a.distance_squared));
+        blended.write_iter(
+            self.blended
+                .iter()
+                .map(|draw| (draw.item.index as u32).to_ne_bytes()),
+        );
+
+        let mut first = 0;
+        let mut rest = shadow;
+        for layer in &mut self.shadow_layers {
+            let (opaque, tail) = rest.split_at(layer.opaque.len());
+            let (masked, tail) = tail.split_at(layer.masked.len());
+            layer.first_instance = first;
+            first += layer.opaque.len() + layer.masked.len();
+            layer.opaque.finish_staged(&mut self.grouping, opaque);
+            layer.masked.finish_staged(&mut self.grouping, masked);
+            rest = tail;
+        }
+        debug_assert!(rest.is_empty());
+        StageFillTimings {
+            packing,
+            sorting: sorting_start.elapsed(),
+        }
+    }
+
     pub(crate) fn sample(&self, camera_batches: usize, shadow_batches: usize) -> PackingSample {
-        let camera_instances = self.camera_ids.len();
-        let shadow_instances = self.shadow_ids.len();
+        let [objects, camera_instances, shadow_instances] = self.counts();
         PackingSample {
             prepare_calls: self.prepares,
-            objects: self.objects.len(),
+            objects,
             camera_instances,
             shadow_instances,
             camera_batches,
             shadow_batches,
-            object_bytes: self.objects.len() * size_of::<ObjectData>(),
+            object_bytes: objects * size_of::<ObjectData>(),
             instance_bytes: (camera_instances + shadow_instances) * size_of::<u32>(),
         }
     }
@@ -502,12 +669,77 @@ pub struct PackingFixture {
 }
 
 impl PackingFixture {
+    pub fn staged() -> Self {
+        Self {
+            packing: FramePacking::staged(),
+            metadata: Vec::new(),
+        }
+    }
+
     pub fn frame(
         &mut self,
         assets: &AssetServer,
         candidates: &[PackingCandidate],
         eye: Vec3,
     ) -> Result<PackingSample, RenderError> {
+        self.plan(assets, candidates, eye)?;
+        self.packing.finish();
+        Ok(self.sample())
+    }
+
+    pub fn upload_frame(
+        &mut self,
+        assets: &AssetServer,
+        candidates: &[PackingCandidate],
+        queue: &wgpu::Queue,
+        buffers: [&wgpu::Buffer; 3],
+        parallel: bool,
+    ) -> Result<PackingSample, RenderError> {
+        self.plan(assets, candidates, Vec3::ZERO)?;
+        if self.packing.uses_staging() {
+            self.packing
+                .upload_staged(queue, buffers, |id| candidates[id].model, parallel)?;
+        } else {
+            self.packing.finish();
+            self.packing.upload_buffered(queue, buffers);
+        }
+        Ok(self.sample())
+    }
+
+    /// Exercise the exact planner/filler without counting allocations inside
+    /// wgpu's backend (both native queue writes allocate transient staging).
+    pub fn stage_frame_into(
+        &mut self,
+        assets: &AssetServer,
+        candidates: &[PackingCandidate],
+        targets: [&mut [u8]; 3],
+        parallel: bool,
+    ) -> Result<PackingSample, RenderError> {
+        self.plan(assets, candidates, Vec3::ZERO)?;
+        let [rows, camera, shadow] = self.packing.counts();
+        let [dst_objects, dst_camera, dst_shadow] = targets;
+        self.packing.write_staged(
+            [
+                WriteOnly::from_mut(&mut dst_objects[..rows * size_of::<ObjectData>()]),
+                WriteOnly::from_mut(&mut dst_camera[..camera * size_of::<u32>()]),
+                WriteOnly::from_mut(&mut dst_shadow[..shadow * size_of::<u32>()]),
+            ],
+            |id| candidates[id].model,
+            parallel,
+        );
+        Ok(self.sample())
+    }
+
+    pub fn object_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.packing.objects)
+    }
+
+    fn plan(
+        &mut self,
+        assets: &AssetServer,
+        candidates: &[PackingCandidate],
+        eye: Vec3,
+    ) -> Result<(), RenderError> {
         self.packing.clear();
         self.metadata.clear();
         for candidate in candidates {
@@ -554,7 +786,10 @@ impl PackingFixture {
                 )?;
             }
         }
-        self.packing.finish();
+        Ok(())
+    }
+
+    fn sample(&self) -> PackingSample {
         let camera_batches = self.packing.opaque.ranges.len()
             + self.packing.masked.ranges.len()
             + self.packing.blended.len();
@@ -564,7 +799,7 @@ impl PackingFixture {
             .iter()
             .map(|layer| layer.opaque.ranges.len() + layer.masked.ranges.len())
             .sum();
-        Ok(self.packing.sample(camera_batches, shadow_batches))
+        self.packing.sample(camera_batches, shadow_batches)
     }
 
     pub fn model_at(&self, id: u32) -> Option<Mat4> {
@@ -675,45 +910,52 @@ mod tests {
             mesh: assets.mesh_handle(&"builtin://cube".parse()?)?,
             material: assets.material_handle(&"builtin://default_material".parse()?)?,
         };
-        let mut packing = FramePacking::default();
-        packing.register_candidate(&assets, raw);
-        packing.register_candidate(&assets, raw);
-        let mut prepares = 0;
-        let mut prepare = |raw| {
-            prepares += 1;
-            Ok(raw)
-        };
-        packing.add_camera(
-            0,
-            Mat4::IDENTITY,
-            false,
-            Vec3::ZERO,
-            Vec3::ZERO,
-            &mut prepare,
-        )?;
-        packing.add_shadow(0, Mat4::IDENTITY, false, 0b1001, &mut prepare)?;
-        packing.add_shadow(
-            1,
-            Mat4::from_translation(Vec3::X),
-            false,
-            0b0100,
-            &mut prepare,
-        )?;
-        packing.finish();
+        let models = [Mat4::IDENTITY, Mat4::from_translation(Vec3::X)];
+        for mut packing in [FramePacking::default(), FramePacking::staged()] {
+            packing.register_candidate(&assets, raw);
+            packing.register_candidate(&assets, raw);
+            let mut prepares = 0;
+            let mut prepare = |raw| {
+                prepares += 1;
+                Ok(raw)
+            };
+            packing.add_camera(0, models[0], false, Vec3::ZERO, Vec3::ZERO, &mut prepare)?;
+            packing.add_shadow(0, models[0], false, 0b1001, &mut prepare)?;
+            packing.add_shadow(1, models[1], false, 0b0100, &mut prepare)?;
 
-        assert_eq!(prepares, 1);
-        assert_eq!(packing.objects.len(), 2);
-        assert_eq!(packing.unique_shadow_casters, 2);
-        assert_eq!(packing.shadow_map_mask(), 0b1101);
-        assert_eq!(packing.camera_ids, [0]);
-        assert_eq!(packing.shadow_ids, [0, 1, 0]);
-        assert_eq!(
-            packing
-                .shadow_layers
-                .each_ref()
-                .map(|layer| layer.first_instance),
-            [0, 1, 1, 2]
-        );
+            if packing.uses_staging() {
+                let mut objects = [0_u8; 2 * size_of::<ObjectData>()];
+                let mut camera = [0_u8; size_of::<u32>()];
+                let mut shadow = [0_u8; 3 * size_of::<u32>()];
+                packing.write_staged(
+                    [
+                        WriteOnly::from_mut(&mut objects[..]),
+                        WriteOnly::from_mut(&mut camera[..]),
+                        WriteOnly::from_mut(&mut shadow[..]),
+                    ],
+                    |id| models[id],
+                    true,
+                );
+                assert_eq!(camera, 0_u32.to_ne_bytes());
+                assert_eq!(&shadow, bytemuck::bytes_of(&[0_u32, 1, 0]));
+            } else {
+                packing.finish();
+                assert_eq!(packing.objects.len(), 2);
+                assert_eq!(packing.camera_ids, [0]);
+                assert_eq!(packing.shadow_ids, [0, 1, 0]);
+            }
+            assert_eq!(prepares, 1);
+            assert_eq!(packing.counts(), [2, 1, 3]);
+            assert_eq!(packing.unique_shadow_casters, 2);
+            assert_eq!(packing.shadow_map_mask(), 0b1101);
+            assert_eq!(
+                packing
+                    .shadow_layers
+                    .each_ref()
+                    .map(|layer| layer.first_instance),
+                [0, 1, 1, 2]
+            );
+        }
         Ok(())
     }
 

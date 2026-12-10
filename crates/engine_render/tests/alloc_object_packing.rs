@@ -162,3 +162,85 @@ fn warmed_counting_groups_for_fifty_thousand_draws_do_not_allocate() -> anyhow::
     }
     Ok(())
 }
+
+#[test]
+fn staged_rows_and_indices_match_legacy_bytes_for_mixed_and_empty_frames() -> anyhow::Result<()> {
+    engine_render::initialize_culling_workers()?;
+    let mut assets = AssetServer::new()?;
+    let cube = assets.mesh_handle(&"builtin://cube".parse()?)?;
+    let plane = assets.mesh_handle(&"builtin://plane".parse()?)?;
+    let sphere = assets.mesh_handle(&"builtin://sphere".parse()?)?;
+    let opaque = assets.material_handle(&"builtin://default_material".parse()?)?;
+    let mask = assets.add_material(
+        "metrics/stage_mask.ron".parse()?,
+        MaterialData {
+            alpha_mode: AlphaMode::Mask { cutoff: 0.5 },
+            ..Default::default()
+        },
+    )?;
+    let blend = assets.add_material(
+        "metrics/stage_blend.ron".parse()?,
+        MaterialData {
+            alpha_mode: AlphaMode::Blend,
+            ..Default::default()
+        },
+    )?;
+    const COUNT: usize = 1800;
+    let mut input: Vec<_> = (0..COUNT)
+        .map(|i| {
+            let scale = match i % 41 {
+                0 => Vec3::new(0.0, 1.0, 1.0), // singular; must not claim a row
+                1 => Vec3::new(-1.0, 1.0, 1.0),
+                2 => Vec3::new(1.0e-21, 1.0, 1.0), // finite inverse on the slow path
+                3 => Vec3::new(f32::from_bits(1), 1.0, 1.0), // overflowing inverse
+                _ => Vec3::new(1.0, 1.2, 1.3),
+            };
+            PackingCandidate {
+                mesh: [cube, plane, sphere][(i / 3) % 3],
+                material: [opaque, mask, blend][i % 3],
+                model: Mat4::from_scale_rotation_translation(
+                    scale,
+                    Quat::from_rotation_y(i as f32 * 0.01),
+                    Vec3::new(1.0, 2.0, -(i as f32 + 1.0)),
+                ),
+                camera_visible: i % 7 != 0,
+                shadow_visible: i % 11 != 0,
+            }
+        })
+        .collect();
+    let mut unpacked = [
+        vec![0xCD; COUNT * 96],
+        vec![0xCD; COUNT * 4],
+        vec![0xCD; COUNT * 4],
+    ];
+    let mut legacy = PackingFixture::default();
+    let mut direct = PackingFixture::staged();
+
+    for _ in 0..2 {
+        let before = legacy.frame(&assets, &input, Vec3::ZERO)?;
+        assert!(before.objects > 512, "the fixture crosses the Rayon cutoff");
+        let after = direct.stage_frame_into(
+            &assets,
+            &input,
+            unpacked.each_mut().map(Vec::as_mut_slice),
+            true,
+        )?;
+        assert_eq!(before, after);
+        for (fresh, old) in unpacked.iter().zip([
+            legacy.object_bytes(),
+            bytemuck::cast_slice(legacy.camera_ids()),
+            bytemuck::cast_slice(legacy.shadow_ids()),
+        ]) {
+            assert_eq!(&fresh[..old.len()], old);
+            assert!(fresh[old.len()..].iter().all(|&value| value == 0xCD));
+        }
+        input.reverse();
+        for output in &mut unpacked {
+            output.fill(0xCD);
+        }
+    }
+
+    let empty = direct.stage_frame_into(&assets, &[], [&mut [], &mut [], &mut []], true)?;
+    assert_eq!(empty, PackingSample::default());
+    Ok(())
+}
