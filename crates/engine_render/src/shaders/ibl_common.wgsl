@@ -9,12 +9,10 @@ struct Params {
 }
 
 fn fullscreen_position(index: u32) -> vec2<f32> {
-    let triangle = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>( 3.0, -1.0),
-        vec2<f32>(-1.0,  3.0),
-    );
-    return triangle[index];
+    // Draw exactly three vertices. Do not use a dynamically indexed local
+    // array: Naga 30 emits an invalid Vulkan ArrayStride for Function storage.
+    let corners = vec2<u32>((index << 1u) & 2u, index & 2u);
+    return 2.0 * vec2<f32>(corners) - 1.0;
 }
 
 // Inverse of the native WebGPU cube sampler's face coordinate transform.

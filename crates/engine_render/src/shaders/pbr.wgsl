@@ -266,11 +266,20 @@ struct DirectionalShadow {
     debug_weight: f32,
 }
 
+fn cascade_debug_color(layer: u32) -> vec3<f32> {
+    switch layer {
+        case 0u: { return vec3<f32>(1.0, 0.05, 0.04); }
+        case 1u: { return vec3<f32>(0.04, 1.0, 0.08); }
+        case 2u: { return vec3<f32>(0.05, 0.12, 1.0); }
+        default: { return vec3<f32>(1.0, 0.70, 0.04); }
+    }
+}
+
 fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> DirectionalShadow {
     let cascade_count = frame.shadow_options.x;
-    var result = DirectionalShadow(1.0, vec3<f32>(0.0), 0.0);
+    let unshadowed = DirectionalShadow(1.0, vec3<f32>(0.0), 0.0);
     if cascade_count == 0u {
-        return result;
+        return unshadowed;
     }
     let camera_depth = dot(
         fragment.world_position - frame.eye_exposure.xyz, frame.shadow_view_forward.xyz,
@@ -278,7 +287,7 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> Directi
     if camera_depth < frame.shadow_view_forward.w
         || camera_depth > frame.shadow_cascade_end[cascade_count - 1u]
     {
-        return result;
+        return unshadowed;
     }
 
     var layer = 0u;
@@ -293,22 +302,21 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> Directi
         blend = smoothstep(start, end, camera_depth);
     }
 
+    // Keep mutable locals scalar/vector: Naga 30 decorates Function-storage
+    // composites with invalid explicit layout for Vulkan (10684).
+    var debug_weight = 0.0;
+    var debug_tint = vec3<f32>(0.0);
     if frame.shadow_options.y != 0u {
-        let colors = array<vec3<f32>, 4>(
-            vec3<f32>(1.0, 0.05, 0.04),
-            vec3<f32>(0.04, 1.0, 0.08),
-            vec3<f32>(0.05, 0.12, 1.0),
-            vec3<f32>(1.0, 0.70, 0.04),
-        );
-        result.debug_weight = 0.38;
-        result.debug_tint = colors[layer];
+        debug_weight = 0.38;
+        debug_tint = cascade_debug_color(layer);
         if has_next {
-            result.debug_tint = mix(result.debug_tint, colors[layer + 1u], blend);
+            debug_tint = mix(debug_tint, cascade_debug_color(layer + 1u), blend);
         } else {
-            result.debug_weight *= 1.0 - blend;
+            debug_weight *= 1.0 - blend;
         }
     }
 
+    var visibility = 1.0;
     if material.roughness_unlit.y <= 0.5 {
         // The rasterized triangle plane is independent of smooth normals
         // and normal maps. Degenerate derivatives fall back to the mesh normal.
@@ -322,16 +330,16 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> Directi
         let facing = clamp(dot(n, to_light), -1.0, 1.0);
         let normal_to_light = select(-n, n, facing >= 0.0);
         let cosine = abs(facing);
-        result.visibility = cascade_visibility(fragment.world_position, normal_to_light, cosine, layer);
+        visibility = cascade_visibility(fragment.world_position, normal_to_light, cosine, layer);
         if blend > 0.0 {
             var next = 1.0;
             if has_next {
                 next = cascade_visibility(fragment.world_position, normal_to_light, cosine, layer + 1u);
             }
-            result.visibility = mix(result.visibility, next, blend);
+            visibility = mix(visibility, next, blend);
         }
     }
-    return result;
+    return DirectionalShadow(visibility, debug_tint, debug_weight);
 }
 
 fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32) -> vec3<f32> {

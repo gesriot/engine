@@ -11,7 +11,7 @@ use engine_assets::{AssetServer, EnvironmentMapData, MaterialData};
 use engine_scene::{EnvironmentComponent, MeshComponent, Scene, Transform};
 use glam::{Mat4, Vec3};
 use half::f16;
-use image::{Rgba, RgbaImage};
+use image::{ImageFormat, Rgb, Rgba, RgbaImage, codecs::hdr::HdrEncoder};
 
 use crate::{
     GpuContext, PbrFrame, PbrRenderer, ViewportCamera, ViewportSettings, ViewportTarget,
@@ -343,6 +343,153 @@ fn rgb_patch(image: &RgbaImage, center: [u32; 2]) -> Vec3 {
     sum / 25.0
 }
 
+fn render_viewport(
+    gpu: &GpuContext,
+    renderer: &mut PbrRenderer,
+    frame: PbrFrame<'_>,
+    viewport: &ViewportTarget,
+) -> Result<RgbaImage> {
+    let mut encoder = encoder(gpu);
+    renderer.encode(&gpu.device, &gpu.queue, &mut encoder, frame)?;
+    read_rgba8(gpu, encoder, viewport.color_texture())
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn sky_background_survives_mesh_and_grid() -> Result<()> {
+    let name = "sky_background_survives_mesh_and_grid";
+    let gpu = test_gpu(name)?;
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let mut assets = AssetServer::new()?;
+
+    // Decode an actual Radiance HDR with over-range values and a distinctive warm gradient.
+    const HDR_WIDTH: usize = 16;
+    const HDR_HEIGHT: usize = 8;
+    let radiance = (0..HDR_HEIGHT)
+        .flat_map(|row| {
+            std::iter::repeat_n(Rgb([2.0 - row as f32 / 4.0, 0.125, 0.0625]), HDR_WIDTH)
+        })
+        .collect::<Vec<_>>();
+    let mut encoded = Vec::new();
+    HdrEncoder::new(&mut encoded).encode(&radiance, HDR_WIDTH, HDR_HEIGHT)?;
+    let decoded = image::load_from_memory_with_format(&encoded, ImageFormat::Hdr)?.into_rgb32f();
+    let hdr = assets.add_environment_map(
+        "sky-regression.hdr".parse()?,
+        EnvironmentMapData::new(
+            decoded.width(),
+            decoded.height(),
+            decoded
+                .pixels()
+                .map(|Rgb([r, g, b])| [*r, *g, *b, 1.0])
+                .collect(),
+        )?,
+    )?;
+
+    const WIDTH: u32 = 192;
+    const HEIGHT: u32 = 144;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [WIDTH, HEIGHT]);
+    let position = Vec3::new(0.0, 0.65, 3.5);
+    let camera = ViewportCamera {
+        position,
+        view_projection: Mat4::perspective_rh(
+            55.0_f32.to_radians(),
+            WIDTH as f32 / HEIGHT as f32,
+            0.1,
+            100.0,
+        ) * Mat4::look_to_rh(position, Vec3::NEG_Z, Vec3::Y),
+    };
+    let mut montage = RgbaImage::new(3 * WIDTH, 2 * HEIGHT);
+    let mut sky_samples = Vec::new();
+    for (row, (label, environment)) in [("procedural", assets.procedural_sky()), ("HDR", hdr)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut scene = Scene::new();
+        let source = scene.spawn()?;
+        scene.set_environment(
+            source,
+            EnvironmentComponent::new(environment, EnvironmentComponent::DEFAULT_INTENSITY),
+        )?;
+        let render = |renderer: &mut PbrRenderer, scene: &Scene, grid| {
+            render_viewport(
+                &gpu,
+                renderer,
+                PbrFrame {
+                    target: (&viewport).into(),
+                    scene,
+                    assets: &assets,
+                    camera,
+                    settings: ViewportSettings {
+                        grid,
+                        ..Default::default()
+                    },
+                },
+                &viewport,
+            )
+        };
+        let empty = render(&mut renderer, &scene, false)?;
+        let cube = scene.spawn()?;
+        scene.set_mesh(
+            cube,
+            MeshComponent::new(
+                assets.mesh_handle(&"builtin://cube".parse()?)?,
+                assets.missing_material(),
+            ),
+        )?;
+        scene.set_transform(
+            cube,
+            Transform {
+                position: Vec3::Y * 0.65,
+                ..Default::default()
+            },
+        )?;
+        scene.propagate_transforms();
+        let with_mesh = render(&mut renderer, &scene, false)?;
+        let with_grid = render(&mut renderer, &scene, true)?;
+        for (column, image) in [&empty, &with_mesh, &with_grid].into_iter().enumerate() {
+            image::imageops::replace(
+                &mut montage,
+                image,
+                i64::from(WIDTH) * column as i64,
+                i64::from(HEIGHT) * row as i64,
+            );
+        }
+        save_png(name, &montage)?;
+
+        let sky = empty.get_pixel(WIDTH / 2, 8);
+        assert_ne!(
+            sky,
+            empty.get_pixel(WIDTH / 2, HEIGHT - 12),
+            "{label} environment should show a gradient in the empty-scene reference"
+        );
+        sky_samples.push(*sky);
+        assert_ne!(
+            empty.get_pixel(WIDTH / 2, HEIGHT / 2),
+            with_mesh.get_pixel(WIDTH / 2, HEIGHT / 2),
+            "the cube must be drawn before the sky"
+        );
+        assert_ne!(with_mesh, with_grid, "the grid must be drawn");
+        // Top quarter is entirely above both cube and floor grid, including MSAA edges.
+        for (scene, image) in [("mesh", &with_mesh), ("mesh and grid", &with_grid)] {
+            for y in 0..HEIGHT / 4 {
+                for x in 0..WIDTH {
+                    assert_eq!(
+                        image.get_pixel(x, y),
+                        empty.get_pixel(x, y),
+                        "{label} sky background changed at ({x}, {y}) with {scene}"
+                    );
+                }
+            }
+        }
+    }
+    assert_ne!(
+        sky_samples[0], sky_samples[1],
+        "test environments must differ"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a working native graphics adapter, but not a display server"]
 fn procedural_sky_lights_metallic_roughness_sphere_matrix() -> Result<()> {
@@ -397,27 +544,37 @@ fn procedural_sky_lights_metallic_roughness_sphere_matrix() -> Result<()> {
     let view = Mat4::look_at_rh(position, Vec3::ZERO, Vec3::Y);
     let projection =
         Mat4::orthographic_rh(-HALF_WORLD, HALF_WORLD, -HALF_WORLD, HALF_WORLD, 0.1, 100.0);
-    let mut encoder = encoder(&gpu);
-    renderer.encode(
-        &gpu.device,
-        &gpu.queue,
-        &mut encoder,
-        PbrFrame {
+    let camera = ViewportCamera {
+        view_projection: projection * view,
+        position,
+    };
+    let settings = ViewportSettings {
+        grid: false,
+        ..Default::default()
+    };
+    let render = |renderer: &mut PbrRenderer, scene: &Scene| {
+        let frame = PbrFrame {
             target: (&viewport).into(),
-            scene: &scene,
+            scene,
             assets: &assets,
-            camera: ViewportCamera {
-                view_projection: projection * view,
-                position,
-            },
-            settings: ViewportSettings {
-                grid: false,
-                ..Default::default()
-            },
-        },
-    )?;
-    let png = read_rgba8(&gpu, encoder, viewport.color_texture())?;
+            camera,
+            settings,
+        };
+        render_viewport(&gpu, renderer, frame, &viewport)
+    };
+    let empty = render(&mut renderer, &Scene::new())?;
+    let png = render(&mut renderer, &scene)?;
     save_png(name, &png)?;
+    // Even the topmost sphere cannot cover these rows.
+    for y in 0..12 {
+        for x in 0..SIZE {
+            assert_eq!(
+                png.get_pixel(x, y),
+                empty.get_pixel(x, y),
+                "matrix sky background changed at ({x}, {y}) after drawing the spheres"
+            );
+        }
+    }
 
     // Stay inside the top-right sphere (metallic 1, roughness 0), away
     // from both the silhouette and the horizon reflected at its center.

@@ -476,7 +476,9 @@ impl Layouts {
         });
         let sky_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HDR skybox pipeline layout"),
-            bind_group_layouts: &[Some(&frame), None, Some(ibl)],
+            // A hole at group 1 can leave group 2 bound under the mesh layout
+            // when switching to the sky pipeline. Keep the sky groups contiguous.
+            bind_group_layouts: &[Some(&frame), Some(ibl)],
             immediate_size: 0,
         });
         let grid_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1282,11 +1284,10 @@ impl PbrRenderer {
             });
             // The three logical geometry passes share these HDR attachments so MSAA
             // resolves only once, after transparency has been composited in linear space.
-            pass.set_bind_group(0, &self.frame_group, &[]);
-            pass.set_bind_group(2, &environment.baked.bind_group, &[]);
             let opaque_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.opaque,
+                &environment.baked.bind_group,
                 self.packing.opaque.runs(0),
             );
             // The total packed object count was validated against u32 and the GPU limits.
@@ -1295,11 +1296,12 @@ impl PbrRenderer {
             let mask_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.mask,
+                &environment.baked.bind_group,
                 self.packing.masked.runs(masked_start),
             );
             pass.set_pipeline(&self.pipelines.sky);
             pass.set_bind_group(0, &self.frame_group, &[]);
-            pass.set_bind_group(2, &environment.baked.bind_group, &[]);
+            pass.set_bind_group(1, &environment.baked.bind_group, &[]);
             pass.draw(0..3, 0..1);
             if frame.settings.grid {
                 pass.set_pipeline(&self.pipelines.grid);
@@ -1307,11 +1309,10 @@ impl PbrRenderer {
                 pass.set_vertex_buffer(0, self.grid.slice(..));
                 pass.draw(0..self.grid_vertices, 0..1);
             }
-            pass.set_bind_group(0, &self.frame_group, &[]);
-            pass.set_bind_group(2, &environment.baked.bind_group, &[]);
             let blend_calls = self.draw_meshes(
                 &mut pass,
                 &self.pipelines.blend,
+                &environment.baked.bind_group,
                 self.packing
                     .blended
                     .iter()
@@ -1459,6 +1460,7 @@ impl PbrRenderer {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &[wgpu::RenderPipeline; 4],
+        ibl_group: &wgpu::BindGroup,
         draws: impl Iterator<Item = (DrawKey, Range<u32>)>,
     ) -> usize {
         let mut previous_pipeline = None;
@@ -1477,6 +1479,8 @@ impl PbrRenderer {
             let pipeline = 2 * usize::from(key.mirrored) + usize::from(material.double_sided);
             if previous_pipeline != Some(pipeline) {
                 pass.set_pipeline(&pipelines[pipeline]);
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_bind_group(2, ibl_group, &[]);
                 previous_pipeline = Some(pipeline);
             }
             pass.set_bind_group(1, &material.bind_group, &[]);

@@ -123,15 +123,13 @@ impl GameWindow {
                 )
                 .context("creating the runtime window")?,
         );
-        let size = window.inner_size();
         let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ));
         let (gpu, mut surface) = pollster::block_on(GpuContext::for_window_with_options(
             descriptor,
             window.clone(),
-            size.width,
-            size.height,
+            |window| window.inner_size().into(),
             surface_format,
             GpuContextOptions {
                 timestamp_queries: gpu_sample_capacity > 0,

@@ -309,6 +309,22 @@ fn disk_path(root: &Path, address: &AssetPath, must_exist: bool) -> Result<PathB
     Ok(target)
 }
 
+pub(crate) fn recovery_path(root: &Path, source: Option<&AssetPath>) -> Result<PathBuf> {
+    let address = if let Some(source) = source {
+        let relative = validate_address(source)?.with_extension("recovered.ron");
+        relative
+            .to_str()
+            .context("scene recovery path is not UTF-8")?
+            .parse()?
+    } else {
+        let directory = root.join("scenes");
+        fs::create_dir_all(&directory)
+            .with_context(|| format!("creating {}", directory.display()))?;
+        "scenes/untitled.recovered.ron".parse()?
+    };
+    disk_path(root, &address, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

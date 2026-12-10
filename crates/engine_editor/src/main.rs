@@ -22,8 +22,8 @@ use camera::{CameraInput, EditorCamera};
 use dock::{EditorDock, ViewportInput};
 use engine_core::{InputState, Key, Time, logging};
 use engine_render::{
-    GpuContext, PbrFrame, PbrRenderer, PickingRay, RenderStats, RenderTimings, ViewportCamera,
-    ViewportTarget, WindowSurface,
+    GpuContext, PbrFrame, PbrRenderer, PickingRay, RenderError, RenderStats, RenderTimings,
+    ViewportCamera, ViewportTarget, WindowSurface,
 };
 use glam::{Mat4, Vec2, Vec3};
 use state::{EditorMode, EditorState};
@@ -76,8 +76,13 @@ struct PickFrame {
     asset_revision: u64,
 }
 
+enum WindowFailure {
+    Gpu(anyhow::Error),
+    Other(anyhow::Error),
+}
+
 impl EditorWindow {
-    fn open(event_loop: &ActiveEventLoop) -> Result<Self> {
+    fn open(event_loop: &ActiveEventLoop) -> Result<Self, WindowFailure> {
         let window = Arc::new(
             event_loop
                 .create_window(
@@ -85,20 +90,20 @@ impl EditorWindow {
                         .with_title("Engine Editor")
                         .with_inner_size(LogicalSize::new(1100.0, 720.0)),
                 )
-                .context("creating the editor window")?,
+                .context("creating the editor window")
+                .map_err(WindowFailure::Other)?,
         );
-        let size = window.inner_size();
         let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ));
         let (gpu, surface) = pollster::block_on(GpuContext::for_window(
             descriptor,
             window.clone(),
-            size.width,
-            size.height,
+            |window| window.inner_size().into(),
             choose_window_format,
         ))
-        .context("initializing wgpu for the editor")?;
+        .context("initializing wgpu for the editor")
+        .map_err(WindowFailure::Gpu)?;
 
         tracing::info!(format = ?surface.format(), "Editor framebuffer selected");
         let egui_ctx = egui::Context::default();
@@ -210,11 +215,19 @@ impl EditorWindow {
         self.gameplay_input.end_frame();
     }
 
-    fn redraw(&mut self, event_loop: &ActiveEventLoop, state: &mut EditorState) -> Result<()> {
+    fn redraw(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        state: &mut EditorState,
+    ) -> Result<(), WindowFailure> {
         if !self.drawable() {
             return Ok(());
         }
-        let Some(frame) = self.surface.acquire(&self.gpu)? else {
+        let Some(frame) = self
+            .surface
+            .acquire(&self.gpu)
+            .map_err(WindowFailure::Gpu)?
+        else {
             return Ok(());
         };
 
@@ -367,7 +380,7 @@ impl EditorWindow {
             let [width, height] = self.viewport.size();
             let projection = EditorCamera::projection(width as f32 / height as f32);
             let view_projection = projection * self.camera.view();
-            self.renderer.encode(
+            let encoded = self.renderer.encode(
                 &self.gpu.device,
                 &self.gpu.queue,
                 &mut encoder,
@@ -381,7 +394,19 @@ impl EditorWindow {
                     },
                     settings: self.dock.viewport_settings(),
                 },
-            )?;
+            );
+            if let Err(error) = encoded {
+                // A failed encoder can return before surface.present checks the
+                // callback flag. Keep the original encode error in the report.
+                return Err(
+                    if matches!(error, RenderError::Staging(_)) || self.gpu.check_device().is_err()
+                    {
+                        WindowFailure::Gpu(error.into())
+                    } else {
+                        WindowFailure::Other(error.into())
+                    },
+                );
+            }
             self.last_pick_frame = Some(PickFrame {
                 view_projection,
                 mode: state.mode(),
@@ -429,7 +454,9 @@ impl EditorWindow {
             self.egui_renderer.render(&mut pass, &jobs, &screen);
         }
         self.window.pre_present_notify();
-        self.surface.present(&self.gpu, frame, encoder.finish())?;
+        self.surface
+            .present(&self.gpu, frame, encoder.finish())
+            .map_err(WindowFailure::Gpu)?;
         self.keys.end_frame();
         for id in &free_after_present {
             self.egui_renderer.free_texture(id);
@@ -446,7 +473,31 @@ struct EditorApp {
 }
 
 impl EditorApp {
-    fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+    fn fail(&mut self, event_loop: &ActiveEventLoop, failure: WindowFailure) {
+        if self.error.is_some() {
+            return;
+        }
+        let error = match failure {
+            WindowFailure::Other(error) => error,
+            WindowFailure::Gpu(error) => {
+                let root = self.state.asset_browser.root().to_owned();
+                match self.state.recover_scene(&root) {
+                    Ok(Some(path)) => {
+                        tracing::warn!(path = %path.display(), "Saved scene recovery copy");
+                        eprintln!(
+                            "engine_editor: saved scene recovery copy to {}",
+                            path.display()
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::error!(error = %format_args!("{error:#}"), "Could not save scene recovery copy");
+                        eprintln!("engine_editor: could not save scene recovery copy: {error:#}");
+                    }
+                }
+                error
+            }
+        };
         if let Some(window) = &mut self.window {
             window.stop_flight();
         }
@@ -498,8 +549,17 @@ impl ApplicationHandler for EditorApp {
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
+                // A queued Win32 WM_SIZE can describe a client rect that has
+                // already changed. Keep the zero-size minimize signal, but use
+                // the current physical extent for nonzero configurations.
+                #[cfg(target_os = "windows")]
+                let size = if size.width == 0 || size.height == 0 {
+                    size
+                } else {
+                    window.window.inner_size()
+                };
                 if let Err(error) = window.surface.resize(&window.gpu, size.width, size.height) {
-                    self.fail(event_loop, error);
+                    self.fail(event_loop, WindowFailure::Gpu(error));
                 } else if window.drawable() {
                     window.window.request_redraw();
                 } else {
@@ -582,11 +642,14 @@ impl ApplicationHandler for EditorApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(window) = &self.window
-            && window.drawable()
-        {
-            window.window.request_redraw();
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(window) = &self.window {
+            // Handle a reported device loss even if the window is occluded.
+            if let Err(error) = window.gpu.check_device() {
+                self.fail(event_loop, WindowFailure::Gpu(error));
+            } else if window.drawable() {
+                window.window.request_redraw();
+            }
         }
     }
 }

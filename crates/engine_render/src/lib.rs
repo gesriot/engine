@@ -136,8 +136,7 @@ impl GpuContext {
     pub async fn for_window<W>(
         descriptor: wgpu::InstanceDescriptor,
         window: W,
-        width: u32,
-        height: u32,
+        physical_size: impl FnOnce(&W) -> [u32; 2],
         choose_format: impl FnOnce(&[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat>,
     ) -> Result<(Self, WindowSurface<W>)>
     where
@@ -146,8 +145,7 @@ impl GpuContext {
         Self::for_window_with_options(
             descriptor,
             window,
-            width,
-            height,
+            physical_size,
             choose_format,
             GpuContextOptions::default(),
         )
@@ -157,8 +155,7 @@ impl GpuContext {
     pub async fn for_window_with_options<W>(
         descriptor: wgpu::InstanceDescriptor,
         window: W,
-        width: u32,
-        height: u32,
+        physical_size: impl FnOnce(&W) -> [u32; 2],
         choose_format: impl FnOnce(&[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat>,
         options: GpuContextOptions,
     ) -> Result<(Self, WindowSurface<W>)>
@@ -205,7 +202,7 @@ impl GpuContext {
         });
 
         let mut config = surface
-            .get_default_config(&adapter, width.max(1), height.max(1))
+            .get_default_config(&adapter, 1, 1)
             .context("graphics adapter does not support the window surface")?;
         let caps = surface.get_capabilities(&adapter);
         config.format =
@@ -235,11 +232,15 @@ impl GpuContext {
             config,
             size: None,
         };
+        // Adapter and device creation can outlast the initial client rect.
+        // Read the live physical extent only once the swapchain can be configured.
+        let [width, height] = physical_size(&window_surface.window);
         window_surface.resize(&gpu, width, height)?;
         Ok((gpu, window_surface))
     }
 
-    fn check_device(&self) -> Result<()> {
+    /// Check the device callbacks' failure flag without calling into wgpu.
+    pub fn check_device(&self) -> Result<()> {
         ensure!(
             !self.failed.load(Ordering::Acquire),
             "GPU failed; see preceding wgpu error"

@@ -192,7 +192,6 @@ impl ShadowMap {
             ..Default::default()
         });
         let mut calls = 0;
-        pass.set_bind_group(0, &self.caster_groups[draws.layer], &[]);
         for (items, start, pipeline, use_material) in [
             (draws.opaque, draws.first_instance, &self.opaque, false),
             (
@@ -206,6 +205,7 @@ impl ShadowMap {
                 continue;
             }
             pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &self.caster_groups[draws.layer], &[]);
             for (key, instances) in items.runs(start) {
                 let mesh = cache
                     .mesh(key.mesh)

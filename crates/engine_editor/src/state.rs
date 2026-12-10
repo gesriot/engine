@@ -1,5 +1,5 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -16,6 +16,7 @@ use crate::{
     asset_browser::AssetBrowser,
     console::Console,
     inspector::{InspectorRegistry, InspectorSession},
+    toolbar,
     undo::{self, EditCoalescer, EditorCommand, Placement, SubtreeSnapshot, UndoStack},
 };
 
@@ -225,6 +226,29 @@ impl EditorState {
         self.dirty = false;
         self.asset_browser.refresh();
         Ok(())
+    }
+
+    /// Persist the unsaved Edit scene after a fatal GPU error. Play is a
+    /// disposable copy; neither recovering nor reporting its path needs a GPU.
+    pub(crate) fn recover_scene(&mut self, root: &Path) -> Result<Option<PathBuf>> {
+        if !self.dirty && self.runtime.is_none() {
+            // A drag can change the live scene before it reaches undo history.
+            self.finish_edit()?;
+        }
+        if !self.dirty {
+            return Ok(None);
+        }
+        let target = toolbar::recovery_path(root, self.scene_path.as_ref())?;
+        SceneFile::from_scene(
+            &self.editor_scene,
+            &SerializeContext {
+                assets: &self.assets,
+            },
+            &self.components,
+        )
+        .with_context(|| format!("serializing scene recovery copy {}", target.display()))?
+        .write_atomic(&target)?;
+        Ok(Some(target))
     }
 
     pub(crate) fn load_scene(&mut self, address: AssetPath, file: SceneFile) -> Result<()> {
@@ -527,6 +551,84 @@ mod tests {
     use engine_scene::{GlobalTransform, SerializedEntity, Transform};
     use glam::Vec3;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn recovery_keeps_original_and_captures_an_unfinished_scene_edit() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("assets");
+        let path: AssetPath = "scenes/Workshop.v1.RON".parse()?;
+        let original = root.join("scenes/Workshop.v1.RON");
+        std::fs::create_dir_all(root.join("scenes"))?;
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        state.create_entity(None, Some(Primitive::Cube))?;
+        let uuid = state.selected.context("fixture cube is selected")?;
+        state.save_scene(path.clone(), &original)?;
+        let original_bytes = std::fs::read(&original)?;
+
+        state.begin_edit(uuid, "Transform")?;
+        // A text field that merely captured focus has not changed the scene.
+        assert_eq!(state.recover_scene(&root)?, None);
+        state.begin_edit(uuid, "Transform")?;
+        let entity = state.resolve(uuid)?;
+        let transform = Transform {
+            position: Vec3::new(7.0, -1.0, 2.0),
+            ..Transform::default()
+        };
+        state.scene_mut().set_transform(entity, transform)?;
+        assert!(!state.is_dirty());
+
+        let recovered = state
+            .recover_scene(&root)?
+            .context("dirty scene recovered")?;
+        assert_eq!(
+            recovered,
+            root.canonicalize()?
+                .join("scenes/Workshop.v1.recovered.ron")
+        );
+        assert_eq!(state.scene_path(), Some(&path));
+        assert_eq!(std::fs::read(&original)?, original_bytes);
+        let recovered = SceneFile::read(&recovered)?;
+        let mut restored = EditorState::new(LogBuffer::new(8))?;
+        restored.load_scene(path, recovered)?;
+        let entity = restored.resolve(uuid)?;
+        assert_eq!(
+            *restored
+                .scene()
+                .component::<Transform>(entity)
+                .context("recovered cube has a Transform")?,
+            transform
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn untitled_recovery_creates_scenes_directory_and_excludes_play_edits() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("assets");
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        assert_eq!(state.recover_scene(&root)?, None);
+        assert!(!root.exists());
+
+        state.create_entity(None, None)?;
+        let edited = state.selected.context("Edit entity is selected")?;
+        state.play()?;
+        state.create_entity(None, None)?;
+        let transient = state.selected.context("Play entity is selected")?;
+        assert_ne!(transient, edited);
+        assert!(state.scene().entity_by_uuid(transient).is_some());
+
+        let recovered = state
+            .recover_scene(&root)?
+            .context("dirty scene recovered")?;
+        assert_eq!(
+            recovered,
+            root.canonicalize()?.join("scenes/untitled.recovered.ron")
+        );
+        let saved = SceneFile::read(&recovered)?;
+        assert_eq!(saved.entities.len(), 1);
+        assert_eq!(saved.entities[0].uuid, edited);
+        Ok(())
+    }
 
     #[test]
     fn importing_glb_is_one_undoable_subtree() -> Result<()> {

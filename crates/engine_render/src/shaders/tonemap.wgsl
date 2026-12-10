@@ -29,12 +29,8 @@ fn aces_fitted(color: vec3<f32>) -> vec3<f32> {
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let triangle = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>( 3.0, -1.0),
-        vec2<f32>(-1.0,  3.0),
-    );
-    return vec4<f32>(triangle[index], 0.0, 1.0);
+    let corners = vec2<u32>((index << 1u) & 2u, index & 2u);
+    return vec4<f32>(2.0 * vec2<f32>(corners) - 1.0, 0.0, 1.0);
 }
 
 fn map_hdr(position: vec4<f32>) -> vec3<f32> {
