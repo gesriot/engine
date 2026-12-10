@@ -6,11 +6,14 @@
 
 use engine_assets::{AssetError, AssetServer, AssetStorage, MaterialData};
 use engine_core::{Aabb, Frustum};
+use engine_scene::{MeshComponent, Scene, SceneError, Transform, Uuid};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::{
     batch::{self, DrawItem, DrawKey},
+    candidates::CandidateBuffer,
     culling::{CullCandidate, ShadowVisibility, Visibility, WorldBounds},
+    frame_packing::FramePacking,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +24,68 @@ pub enum CullingFixtureError {
     Frustum,
     #[error(transparent)]
     Asset(#[from] AssetError),
+    #[error(transparent)]
+    Scene(#[from] SceneError),
+}
+
+/// Headless driver of the live CPU candidate collector. Like the stress
+/// runtime it has one mesh, two interleaved materials and parented instances.
+pub struct CandidateCollectionFixture {
+    scene: Scene,
+    assets: AssetServer,
+    candidates: CandidateBuffer,
+    packing: FramePacking,
+}
+
+impl CandidateCollectionFixture {
+    pub fn new(count: usize) -> Result<Self, CullingFixtureError> {
+        if u32::try_from(count).is_err() {
+            return Err(CullingFixtureError::Count);
+        }
+        let assets = AssetServer::new()?;
+        let mesh = assets.mesh_handle(&"builtin://cube".parse()?)?;
+        let materials = [
+            assets.material_handle(&"builtin://default_material".parse()?)?,
+            assets.missing_material(),
+        ];
+        let mut scene = Scene::new();
+        let root = scene.spawn_with_uuid(Uuid::from_u128(1))?;
+        for block in 0..count.div_ceil(128) {
+            let parent = scene.spawn_with_uuid(Uuid::from_u128((count + block + 2) as u128))?;
+            scene.set_parent(parent, Some(root))?;
+            for i in block * 128..((block + 1) * 128).min(count) {
+                let entity = scene.spawn_with_uuid(Uuid::from_u128((i + 2) as u128))?;
+                scene.set_parent(entity, Some(parent))?;
+                scene.set_mesh(entity, MeshComponent::new(mesh, materials[i % 2]))?;
+                scene.set_transform(
+                    entity,
+                    Transform {
+                        position: Vec3::new((i % 300) as f32, (i % 8) as f32, (i / 300) as f32),
+                        scale: Vec3::new(0.6, 0.5, 0.6),
+                        ..Default::default()
+                    },
+                )?;
+            }
+        }
+        scene.propagate_transforms();
+        Ok(Self {
+            scene,
+            assets,
+            candidates: CandidateBuffer::default(),
+            packing: FramePacking::default(),
+        })
+    }
+
+    pub fn frame(&mut self, parallel: bool) -> usize {
+        self.candidates
+            .collect(&self.scene, &self.assets, parallel, &mut self.packing);
+        std::hint::black_box((
+            &self.candidates.items,
+            &self.candidates.picking_meta,
+            &self.packing,
+        ));
+        self.candidates.items.len()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

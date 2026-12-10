@@ -1,8 +1,13 @@
 mod physics;
+mod render_mesh_columns;
+mod render_sources;
+
+pub use render_mesh_columns::RenderMeshColumns;
 
 use std::{
     any::TypeId,
     collections::{HashMap, hash_map::Entry},
+    sync::OnceLock,
 };
 
 use glam::{Mat4, Vec3};
@@ -13,6 +18,7 @@ use crate::{
     LightComponent, MeshComponent, Parent, RenderGlobalTransform, SceneError, ScriptComponent, Tag,
     Transform, TransformDirty, Uuid,
 };
+use render_sources::RenderSourceOrder;
 
 #[derive(Default)]
 pub struct Scene {
@@ -21,6 +27,9 @@ pub struct Scene {
     roots: Vec<Entity>,
     dirty_roots: Vec<Entity>,
     transform_stack: Vec<(Entity, Mat4)>,
+    // None until needed. Hierarchy moves and source membership changes
+    // invalidate it; transform and source property edits do not.
+    render_sources: OnceLock<RenderSourceOrder>,
 }
 
 impl Scene {
@@ -238,6 +247,7 @@ impl Scene {
             }
         }
         self.mark_dirty(child);
+        self.render_sources.take();
         Ok(())
     }
 
@@ -280,6 +290,7 @@ impl Scene {
                 .expect("the detached subtree contains only live entities");
             self.by_uuid.remove(&uuid);
         }
+        self.render_sources.take();
         Ok(())
     }
 
@@ -367,51 +378,6 @@ impl Scene {
         }
     }
 
-    /// First authored camera in ordered depth-first pre-order. The caller
-    /// validates the lens and pose; an invalid first camera is not skipped.
-    pub fn first_render_camera(
-        &self,
-        scratch: &mut Vec<Entity>,
-    ) -> Option<(RenderGlobalTransform, CameraComponent)> {
-        self.find_in_hierarchy(scratch, |entity| {
-            let camera = self.component::<CameraComponent>(entity)?;
-            let pose = self
-                .component::<RenderGlobalTransform>(entity)
-                .expect("every scene entity with a camera has a render pose");
-            Some((*pose, *camera))
-        })
-    }
-
-    /// Lights are visited depth-first from the ordered roots, so the first
-    /// directional light is chosen independently of ECS archetype order.
-    pub fn visit_render_lights(
-        &self,
-        stack: &mut Vec<Entity>,
-        mut visit: impl FnMut(RenderGlobalTransform, &LightComponent),
-    ) {
-        self.visit_in_hierarchy(stack, |entity| {
-            if let Some(light) = self.component::<LightComponent>(entity) {
-                let pose = self
-                    .component::<RenderGlobalTransform>(entity)
-                    .expect("every scene entity with a light has a render pose");
-                visit(*pose, &light);
-            }
-        });
-    }
-
-    /// Environments use world directions, and are visited in hierarchy order.
-    pub fn visit_render_environments(
-        &self,
-        stack: &mut Vec<Entity>,
-        mut visit: impl FnMut(&EnvironmentComponent),
-    ) {
-        self.visit_in_hierarchy(stack, |entity| {
-            if let Some(environment) = self.component::<EnvironmentComponent>(entity) {
-                visit(&environment);
-            }
-        });
-    }
-
     pub fn has_scripts(&self) -> bool {
         self.world
             .query::<&ScriptComponent>()
@@ -438,29 +404,14 @@ impl Scene {
     }
 
     fn visit_in_hierarchy(&self, stack: &mut Vec<Entity>, mut visit: impl FnMut(Entity)) {
-        let _ = self.find_in_hierarchy::<()>(stack, |entity| {
-            visit(entity);
-            None
-        });
-    }
-
-    fn find_in_hierarchy<T>(
-        &self,
-        stack: &mut Vec<Entity>,
-        mut find: impl FnMut(Entity) -> Option<T>,
-    ) -> Option<T> {
         stack.clear();
         stack.extend(self.roots.iter().rev().copied());
         while let Some(entity) = stack.pop() {
-            if let Some(found) = find(entity) {
-                stack.clear();
-                return Some(found);
-            }
+            visit(entity);
             if let Some(children) = self.children(entity) {
                 stack.extend(children.0.iter().rev().copied());
             }
         }
-        None
     }
 
     /// Clone registered components and hierarchy, but not derived world poses.
@@ -512,11 +463,18 @@ impl Scene {
         entity: Entity,
         value: T,
     ) -> Result<(), SceneError> {
+        let type_id = TypeId::of::<T>();
+        let new_render_source = render_sources::is_render_source(type_id)
+            && self.render_sources.get().is_some()
+            && self.component::<T>(entity).is_none();
         self.world
             .insert_one(entity, value)
             .map_err(|_| SceneError::NoSuchEntity(entity))?;
-        if TypeId::of::<T>() == TypeId::of::<Transform>() {
+        if type_id == TypeId::of::<Transform>() {
             self.mark_dirty(entity);
+        }
+        if new_render_source {
+            self.render_sources.take();
         }
         Ok(())
     }
@@ -533,6 +491,9 @@ impl Scene {
             self.world
                 .remove_one::<T>(entity)
                 .expect("the checked component exists on this live entity");
+            if render_sources::is_render_source(TypeId::of::<T>()) {
+                self.render_sources.take();
+            }
         }
         Ok(())
     }
@@ -608,16 +569,12 @@ mod tests {
             .get::<&mut RenderGlobalTransform>(child)
             .expect("the fixture child has a render pose")
             .0 = pose;
-        let mut traversal = Vec::new();
         let mut visits = Vec::new();
-        scene.visit_render_lights(&mut traversal, |pose, light| {
-            visits.push((pose.0, light.intensity))
-        });
+        scene.visit_render_lights(|pose, light| visits.push((pose.0, light.intensity)));
         assert_eq!(
             visits,
             [(Mat4::IDENTITY, 1.0), (pose, 2.0), (Mat4::IDENTITY, 3.0)]
         );
-        assert!(traversal.is_empty());
         Ok(())
     }
 
@@ -633,13 +590,9 @@ mod tests {
         for (entity, intensity) in [(last, 3.0), (child, 2.0), (first, 1.0)] {
             scene.set_environment(entity, EnvironmentComponent::new(map, intensity))?;
         }
-        let mut stack = Vec::new();
         let mut visits = Vec::new();
-        scene.visit_render_environments(&mut stack, |environment| {
-            visits.push(environment.intensity)
-        });
+        scene.visit_render_environments(|environment| visits.push(environment.intensity));
         assert_eq!(visits, [1.0, 2.0, 3.0]);
-        assert!(stack.is_empty());
         Ok(())
     }
 
@@ -1130,9 +1083,7 @@ mod tests {
         let first_camera = scene.spawn()?;
         let first_branch = scene.spawn()?;
         let root = scene.spawn()?;
-        let mut scratch = vec![later_root];
-        assert!(scene.first_render_camera(&mut scratch).is_none());
-        assert!(scratch.is_empty());
+        assert!(scene.first_render_camera().is_none());
         scene.set_parent_at_index(root, None, 0)?;
         scene.set_parent(sibling, Some(root))?;
         scene.set_parent_at_index(first_branch, Some(root), 0)?;
@@ -1172,7 +1123,7 @@ mod tests {
         scene.update_render_transforms(0.25);
 
         let (render, found) = scene
-            .first_render_camera(&mut scratch)
+            .first_render_camera()
             .expect("the earliest camera is nested in the first root");
         assert_eq!(found, lens);
         assert_eq!(render.0.w_axis.truncate(), Vec3::new(2.0, 1.0, 1.0));
@@ -1180,14 +1131,13 @@ mod tests {
             scene.world_position_now(first_camera),
             Some(Vec3::new(8.0, 1.0, 1.0))
         );
-        assert!(scratch.is_empty());
 
         // A camera on the root itself wins over its descendants, even if its
         // parameters are invalid; scene traversal does not validate the lens.
         let invalid_lens = CameraComponent { near: 0.0, ..lens };
         scene.set_camera(root, invalid_lens)?;
         let (render, found) = scene
-            .first_render_camera(&mut scratch)
+            .first_render_camera()
             .expect("the root camera precedes all its descendants");
         assert_eq!(found, invalid_lens);
         assert_eq!(render.0.w_axis.truncate(), Vec3::X * 2.0);

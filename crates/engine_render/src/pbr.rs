@@ -7,7 +7,7 @@ use std::{
 };
 
 use bytemuck::{Pod, Zeroable};
-use engine_assets::{AssetServer, EnvironmentMapData, Handle, MeshData};
+use engine_assets::{AssetServer, EnvironmentMapData, Handle};
 use engine_core::{Aabb, Frustum};
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
@@ -17,8 +17,9 @@ use crate::{
     GpuTimestampFrame, GpuTimestampPass, ViewportTarget, WindowFrame,
     batch::DrawKey,
     cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
+    candidates::CandidateBuffer,
     collider_wire::{self, WireVertex},
-    culling::{CullCandidate, ShadowVisibility, Visibility, WorldBounds},
+    culling::{ShadowVisibility, Visibility, WorldBounds},
     frame_packing::{FramePacking, PackingSample, RawPair},
     ibl::{BakedEnvironment, IblBaker},
     picking::{self, PickingRay},
@@ -108,7 +109,8 @@ pub struct RenderTimings {
 /// Exclusive CPU spans; staging writes are not GPU execution time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BufferPreparationTimings {
-    pub collection: Duration,
+    pub light_and_environment: Duration,
+    pub candidates: Duration,
     pub packing: Duration,
     pub sorting: Duration,
     pub upload: Duration,
@@ -116,7 +118,7 @@ pub struct BufferPreparationTimings {
 
 impl BufferPreparationTimings {
     fn total(self) -> Duration {
-        self.collection + self.packing + self.sorting + self.upload
+        self.light_and_environment + self.candidates + self.packing + self.sorting + self.upload
     }
 }
 
@@ -801,9 +803,8 @@ pub struct PbrRenderer {
     grid_vertices: u32,
     collider_wire: ColliderWireOverlay,
     cache: GpuAssetCache,
-    candidates: Vec<CullCandidate>,
+    candidates: CandidateBuffer,
     world_bounds: WorldBounds,
-    picking_meta: Vec<(Entity, Handle<MeshData>)>,
     has_encoded_frame: bool,
     visibility: Visibility,
     shadow_visibility: ShadowVisibility,
@@ -811,7 +812,6 @@ pub struct PbrRenderer {
     single_cascade_reference: bool,
     packing: FramePacking,
     points: Vec<PointData>,
-    hierarchy_stack: Vec<Entity>,
     stats: RenderStats,
     timings: RenderTimings,
 }
@@ -911,9 +911,8 @@ impl PbrRenderer {
             grid_vertices: vertices.len() as u32,
             collider_wire: ColliderWireOverlay::default(),
             cache: GpuAssetCache::new(device),
-            candidates: Vec::new(),
+            candidates: CandidateBuffer::default(),
             world_bounds: WorldBounds::default(),
-            picking_meta: Vec::new(),
             has_encoded_frame: false,
             visibility: Visibility::default(),
             shadow_visibility: ShadowVisibility::default(),
@@ -921,7 +920,6 @@ impl PbrRenderer {
             single_cascade_reference: false,
             packing: FramePacking::default(),
             points: Vec::new(),
-            hierarchy_stack: Vec::new(),
             stats: RenderStats::default(),
             timings: RenderTimings::default(),
         }
@@ -966,8 +964,8 @@ impl PbrRenderer {
         let mut best = f32::INFINITY;
         let mut entity = None;
         for visible in &self.visibility.items {
-            let candidate = &self.candidates[visible.candidate];
-            let (candidate_entity, raw_mesh) = self.picking_meta[visible.candidate];
+            let candidate = &self.candidates.items[visible.candidate];
+            let (candidate_entity, raw_mesh) = self.candidates.picking_meta[visible.candidate];
             if let Some(distance) = picking::candidate_distance(
                 ray,
                 visible.world_bounds,
@@ -1043,13 +1041,15 @@ impl PbrRenderer {
             self.select_environment(frame.scene, frame.assets);
         let mut uniforms =
             self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
-        self.collect_candidates(frame.scene, frame.assets);
-        let collection = prep_start.elapsed();
+        let candidate_start = Instant::now();
+        let light_and_environment = candidate_start - prep_start;
+        self.collect_candidates(frame.scene, frame.assets, frame.settings.parallel_culling);
         let culling_start = Instant::now();
+        let candidates = culling_start - candidate_start;
         let frustum = Frustum::from_view_projection(frame.camera.view_projection);
         let scene_bounds = self
             .world_bounds
-            .prepare(&self.candidates, frame.settings.parallel_culling);
+            .prepare(&self.candidates.items, frame.settings.parallel_culling);
         self.visibility.cull(
             self.world_bounds.as_slice(),
             frustum.as_ref(),
@@ -1069,7 +1069,7 @@ impl PbrRenderer {
         let mut drawable = 0;
         for index in 0..self.visibility.items.len() {
             let visible = self.visibility.items[index];
-            let candidate = self.candidates[visible.candidate];
+            let candidate = self.candidates.items[visible.candidate];
             if self.packing.add_camera(
                 visible.candidate,
                 candidate.model,
@@ -1172,7 +1172,8 @@ impl PbrRenderer {
 
         let wire = self.collider_wire.prepare(device, queue, &frame)?;
         let buffer_stages = BufferPreparationTimings {
-            collection,
+            light_and_environment,
+            candidates,
             packing,
             sorting,
             upload: upload_start.elapsed(),
@@ -1381,7 +1382,7 @@ impl PbrRenderer {
             material_layout: &self.layouts.material,
         };
         for visible in &self.shadow_visibility.items {
-            let candidate = self.candidates[visible.candidate];
+            let candidate = self.candidates.items[visible.candidate];
             self.packing.add_shadow(
                 visible.candidate,
                 candidate.model,
@@ -1447,20 +1448,9 @@ impl PbrRenderer {
         calls
     }
 
-    fn collect_candidates(&mut self, scene: &Scene, assets: &AssetServer) {
-        self.candidates.clear();
-        self.picking_meta.clear();
-        self.packing.clear();
-        scene.visit_indexed_render_meshes(|entity, pose, mesh| {
-            self.picking_meta.push((entity, mesh.mesh));
-            let key = DrawKey::new(mesh.mesh, mesh.material, pose.0);
-            let local_bounds = self.packing.register_candidate(assets, key.into());
-            self.candidates.push(CullCandidate {
-                key,
-                model: pose.0,
-                local_bounds,
-            });
-        });
+    fn collect_candidates(&mut self, scene: &Scene, assets: &AssetServer, parallel: bool) {
+        self.candidates
+            .collect(scene, assets, parallel, &mut self.packing);
     }
 
     fn select_environment<'a>(
@@ -1469,7 +1459,7 @@ impl PbrRenderer {
         assets: &'a AssetServer,
     ) -> (Handle<EnvironmentMapData>, f32, &'a EnvironmentMapData) {
         let mut selected = None;
-        scene.visit_render_environments(&mut self.hierarchy_stack, |environment| {
+        scene.visit_render_environments(|environment| {
             if selected.is_none() {
                 selected = Some((environment.map, environment.intensity));
             } else if !self.warned_environments {
@@ -1499,7 +1489,7 @@ impl PbrRenderer {
     ) -> Result<Frame, RenderError> {
         self.points.clear();
         let mut sun = None;
-        scene.visit_render_lights(&mut self.hierarchy_stack, |pose, light| match light.kind {
+        scene.visit_render_lights(|pose, light| match light.kind {
             LightKind::Directional => {
                 if sun.is_none() {
                     let direction = pose.0.transform_vector3(Vec3::NEG_Z).normalize_or_zero();

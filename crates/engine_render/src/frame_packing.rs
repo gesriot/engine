@@ -72,9 +72,18 @@ struct PreparedPair {
 const UNSEEN: u32 = u32::MAX;
 const INVALID: u32 = u32::MAX - 1;
 
-struct ObjectSlot {
-    pair: usize,
+pub(crate) struct ObjectSlot {
+    pub(crate) pair: usize,
     object_id: u32,
+}
+
+impl ObjectSlot {
+    pub(crate) fn unseen(pair: usize) -> Self {
+        Self {
+            pair,
+            object_id: UNSEEN,
+        }
+    }
 }
 
 pub(crate) struct BlendDraw {
@@ -226,12 +235,17 @@ pub(crate) struct FramePacking {
 
 impl FramePacking {
     pub(crate) fn clear(&mut self) {
+        self.clear_lists();
+        self.slots.clear();
+    }
+
+    /// Reset draw state but keep provisioned object slots for ordered batch writes.
+    pub(crate) fn clear_lists(&mut self) {
         self.pairs_by_raw.clear();
         self.last_pair = None;
         self.pairs.clear();
         self.canonical_by_pair.clear();
         self.canonical_pairs.clear();
-        self.slots.clear();
         self.objects.clear();
         self.camera_ids.clear();
         self.shadow_ids.clear();
@@ -250,7 +264,13 @@ impl FramePacking {
     /// Register the candidate in traversal order, and reuse pair-invariant
     /// mesh bounds even before knowing which camera/light frusta contain it.
     pub(crate) fn register_candidate(&mut self, assets: &AssetServer, raw: RawPair) -> Aabb {
-        let pair = match self.last_pair {
+        let pair = self.register_pair(assets, raw);
+        self.slots.push(ObjectSlot::unseen(pair));
+        self.pairs[pair].bounds
+    }
+
+    pub(crate) fn register_pair(&mut self, assets: &AssetServer, raw: RawPair) -> usize {
+        match self.last_pair {
             Some((last, pair)) if last == raw => pair,
             _ => {
                 let pair = *self.pairs_by_raw.entry(raw).or_insert_with(|| {
@@ -261,12 +281,23 @@ impl FramePacking {
                 self.last_pair = Some((raw, pair));
                 pair
             }
-        };
-        self.slots.push(ObjectSlot {
-            pair,
-            object_id: UNSEEN,
-        });
-        self.pairs[pair].bounds
+        }
+    }
+
+    pub(crate) fn slots_for(&mut self, range: Range<usize>) -> &mut [ObjectSlot] {
+        if self.slots.len() < range.end {
+            self.slots.resize_with(range.end, || ObjectSlot::unseen(0));
+        }
+        &mut self.slots[range]
+    }
+
+    pub(crate) fn truncate_slots(&mut self, len: usize) {
+        self.slots.truncate(len);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn candidate_pair(&self, index: usize) -> RawPair {
+        self.pairs[self.slots[index].pair].raw
     }
 
     pub(crate) fn add_camera(

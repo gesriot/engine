@@ -14,6 +14,7 @@ use anyhow::{Context, Result, ensure};
 mod batch;
 mod benchmark_support;
 mod cache;
+mod candidates;
 #[cfg(test)]
 mod collider_tests;
 mod collider_wire;
@@ -42,7 +43,8 @@ mod viewport;
 
 #[doc(hidden)]
 pub use benchmark_support::{
-    CullingFixture, CullingFixtureError, CullingSample, WorldBoundsSample,
+    CandidateCollectionFixture, CullingFixture, CullingFixtureError, CullingSample,
+    WorldBoundsSample,
 };
 pub use culling::initialize_culling_workers;
 #[doc(hidden)]

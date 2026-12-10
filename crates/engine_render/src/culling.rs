@@ -1,4 +1,4 @@
-//! Reusable candidate/visibility storage. The scene itself is never accessed by workers.
+//! Reusable bounds and visibility storage populated from collected candidates.
 
 use engine_core::{Aabb, Frustum};
 use glam::{Mat4, Vec3};
@@ -22,7 +22,7 @@ pub fn initialize_culling_workers() -> Result<(), RenderError> {
 const CHUNK_SIZE: usize = 256;
 const MAX_SHADOW_CASCADES: usize = 4;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CullCandidate {
     pub(crate) key: DrawKey,
     pub(crate) model: Mat4,

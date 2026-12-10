@@ -8,4 +8,5 @@ fn warmed_rayon_culling_and_batching_do_not_allocate() {
     assert_eq!(count_allocations::measure(true), (0, 0));
     assert_eq!(count_allocations::measure_shadow(true), (0, 0));
     assert_eq!(count_allocations::measure_shared_bounds(true), (0, 0));
+    assert_eq!(count_allocations::measure_candidates(true), (0, 0));
 }

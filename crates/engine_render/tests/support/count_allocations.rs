@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use engine_render::CullingFixture;
+use engine_render::{CandidateCollectionFixture, CullingFixture};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -47,6 +47,15 @@ unsafe impl GlobalAlloc for CountingAllocator {
         // SAFETY: forwarded the caller's matching live pointer and layout to System.
         unsafe { System.dealloc(ptr, layout) }
     }
+}
+
+pub fn measure_candidates(parallel: bool) -> (usize, usize) {
+    const COUNT: usize = 50_000;
+    let mut fixture =
+        CandidateCollectionFixture::new(COUNT).expect("allocator candidate fixture is valid");
+    measure_warmed("ordered candidate and picking collection", COUNT, |_| {
+        fixture.frame(parallel)
+    })
 }
 
 pub fn measure(parallel: bool) -> (usize, usize) {

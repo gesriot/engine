@@ -60,9 +60,8 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     let cube = entity(cube_id)?;
     let mover = entity(mover_id)?;
     let level = entity(level_id)?;
-    let mut camera_traversal = Vec::new();
     let (camera_world, lens) = scene
-        .first_render_camera(&mut camera_traversal)
+        .first_render_camera()
         .context("runtime camera selection cannot find the chase camera")?;
     assert_eq!(
         lens,

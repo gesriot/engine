@@ -119,8 +119,9 @@ impl Profile {
             mean_ms(|sample| sample.rendering.buffer_preparation),
         );
         println!(
-            "Buffer preparation CPU means (ms): collection {:.3}, packing {:.3}, sorting {:.3}, upload {:.3}",
-            mean_ms(|sample| sample.rendering.buffer_stages.collection),
+            "Buffer preparation CPU means (ms): light/environment {:.3}, candidates {:.3}, packing {:.3}, sorting {:.3}, upload {:.3}",
+            mean_ms(|sample| sample.rendering.buffer_stages.light_and_environment),
+            mean_ms(|sample| sample.rendering.buffer_stages.candidates),
             mean_ms(|sample| sample.rendering.buffer_stages.packing),
             mean_ms(|sample| sample.rendering.buffer_stages.sorting),
             mean_ms(|sample| sample.rendering.buffer_stages.upload),
@@ -222,7 +223,7 @@ fn report_slowest(ordered: &[(usize, &FrameSample)], warmup: usize) {
     for &(i, sample) in &ordered[..count] {
         let stages = sample.rendering.buffer_stages;
         println!(
-            "  #{}: frame {:.3} | hierarchy {:.3}, camera culling {:.3}, shadow culling {:.3}, physics {:.3}, Luau {:.3}, buffer preparation {:.3} (collection {:.3}, packing {:.3}, sorting {:.3}, upload {:.3}), acquire {:.3}, submit {:.3}, present {:.3}",
+            "  #{}: frame {:.3} | hierarchy {:.3}, camera culling {:.3}, shadow culling {:.3}, physics {:.3}, Luau {:.3}, buffer preparation {:.3} (light/environment {:.3}, candidates {:.3}, packing {:.3}, sorting {:.3}, upload {:.3}), acquire {:.3}, submit {:.3}, present {:.3}",
             warmup + i + 1,
             milliseconds(sample.interval),
             milliseconds(sample.simulation.hierarchy),
@@ -231,7 +232,8 @@ fn report_slowest(ordered: &[(usize, &FrameSample)], warmup: usize) {
             milliseconds(sample.simulation.physics),
             milliseconds(sample.simulation.luau),
             milliseconds(sample.rendering.buffer_preparation),
-            milliseconds(stages.collection),
+            milliseconds(stages.light_and_environment),
+            milliseconds(stages.candidates),
             milliseconds(stages.packing),
             milliseconds(stages.sorting),
             milliseconds(stages.upload),

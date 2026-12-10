@@ -32,9 +32,8 @@ fn saved_scene_has_a_200_meter_plane_and_lit_props_in_every_cascade() -> Result<
         &mut DeserializeContext::new(&mut assets),
         &ComponentRegistry::new(),
     )?;
-    let mut scratch = Vec::new();
     let (camera, lens) = scene
-        .first_render_camera(&mut scratch)
+        .first_render_camera()
         .context("fixture camera is visible to the standalone runtime")?;
     let eye = camera.0.w_axis.truncate();
     let forward = camera.0.transform_vector3(Vec3::NEG_Z).normalize();
@@ -48,7 +47,7 @@ fn saved_scene_has_a_200_meter_plane_and_lit_props_in_every_cascade() -> Result<
     .context("fixture camera has a finite perspective frustum")?;
 
     let mut directional_lights = 0;
-    scene.visit_render_lights(&mut scratch, |pose, source| {
+    scene.visit_render_lights(|pose, source| {
         if source.kind == LightKind::Directional {
             directional_lights += 1;
             let sun = pose.0.transform_vector3(Vec3::NEG_Z).normalize();

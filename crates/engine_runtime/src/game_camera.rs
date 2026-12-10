@@ -2,16 +2,12 @@ use std::f32::consts::PI;
 
 use anyhow::{Context, Result, ensure};
 use engine_render::ViewportCamera;
-use engine_scene::{CameraComponent, Entity, RenderGlobalTransform, Scene};
+use engine_scene::{CameraComponent, RenderGlobalTransform, Scene};
 use glam::{Mat4, Vec3};
 
-pub(crate) fn active_camera(
-    scene: &Scene,
-    scratch: &mut Vec<Entity>,
-    aspect: f32,
-) -> Result<(ViewportCamera, f32)> {
+pub(crate) fn active_camera(scene: &Scene, aspect: f32) -> Result<(ViewportCamera, f32)> {
     let (pose, lens) = scene
-        .first_render_camera(scratch)
+        .first_render_camera()
         .context("the scene has no CameraComponent; add a camera to run it")?;
     Ok((from_component(pose, lens, aspect)?, lens.ev100))
 }
@@ -86,8 +82,7 @@ mod tests {
 
     #[test]
     fn missing_camera_has_a_clear_error_without_a_window() {
-        let error = active_camera(&Scene::new(), &mut Vec::new(), 1.0)
-            .expect_err("an empty scene has no camera");
+        let error = active_camera(&Scene::new(), 1.0).expect_err("an empty scene has no camera");
         assert!(error.to_string().contains("CameraComponent"));
     }
 
@@ -112,9 +107,8 @@ mod tests {
             },
         )?;
         scene.propagate_transforms();
-        let mut scratch = Vec::new();
-        let (wide, ev100) = active_camera(&scene, &mut scratch, 2.0)?;
-        let (square, _) = active_camera(&scene, &mut scratch, 1.0)?;
+        let (wide, ev100) = active_camera(&scene, 2.0)?;
+        let (square, _) = active_camera(&scene, 1.0)?;
         assert_eq!(wide.position, position);
         assert_eq!(ev100, 4.5);
         assert!(

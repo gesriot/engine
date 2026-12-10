@@ -23,7 +23,7 @@ use engine_render::{
     GpuContext, GpuContextOptions, GpuTimestampProfiler, PbrFrame, PbrRenderer, ViewportSettings,
     WindowSurface, initialize_culling_workers,
 };
-use engine_scene::{ComponentRegistry, DeserializeContext, Entity, Scene, SceneFile};
+use engine_scene::{ComponentRegistry, DeserializeContext, Scene, SceneFile};
 use glam::Vec2;
 use winit::{
     application::ApplicationHandler,
@@ -84,7 +84,6 @@ struct GameWindow {
     renderer: PbrRenderer,
     gpu: GpuContext,
     window: Arc<Window>,
-    camera_walk: Vec<Entity>,
     time: Option<Time>,
     previous_present: Option<Instant>,
     pending_acquire: Duration,
@@ -162,7 +161,6 @@ impl GameWindow {
             renderer,
             gpu,
             window,
-            camera_walk: Vec::new(),
             time: None,
             previous_present: None,
             pending_acquire: Duration::ZERO,
@@ -243,11 +241,8 @@ impl GameWindow {
         time.update(begin);
         let simulation = world.tick(time.raw_delta(), assets, &mut self.input)?;
         let [width, height] = surface_frame.size();
-        let (camera, ev100) = game_camera::active_camera(
-            world.scene(),
-            &mut self.camera_walk,
-            width as f32 / height as f32,
-        )?;
+        let (camera, ev100) =
+            game_camera::active_camera(world.scene(), width as f32 / height as f32)?;
         let mut settings = ViewportSettings {
             ev100,
             grid: false,
@@ -530,12 +525,8 @@ fn run() -> Result<()> {
     let world = if let Some(count) = options.stress {
         let stress = StressScene::new(count, &mut assets)
             .with_context(|| format!("constructing stress scene with {count} instances"))?;
-        game_camera::active_camera(
-            &stress.scene,
-            &mut Vec::new(),
-            stress::WIDTH as f32 / stress::HEIGHT as f32,
-        )
-        .context("validating the stress camera")?;
+        game_camera::active_camera(&stress.scene, stress::WIDTH as f32 / stress::HEIGHT as f32)
+            .context("validating the stress camera")?;
         GameWorld::Stress(Box::new(stress))
     } else {
         let scene = SceneFile::read(&options.scene)
@@ -546,7 +537,7 @@ fn run() -> Result<()> {
             )
             .with_context(|| format!("loading scene {}", options.scene.display()))?;
         let simulation = Simulation::new(scene);
-        game_camera::active_camera(simulation.scene(), &mut Vec::new(), 1.0)
+        game_camera::active_camera(simulation.scene(), 1.0)
             .with_context(|| format!("starting scene {}", options.scene.display()))?;
         GameWorld::Game(Box::new(simulation))
     };

@@ -19,6 +19,6 @@ pub use physics_components::{
     RigidBodyComponent, RigidBodyKind,
 };
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
-pub use scene::Scene;
+pub use scene::{RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};
 pub use uuid::Uuid;
