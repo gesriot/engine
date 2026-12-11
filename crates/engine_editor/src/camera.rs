@@ -1,14 +1,18 @@
 use std::time::Duration;
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 
 const VERTICAL_FOV_RADIANS: f32 = 60.0_f32.to_radians();
 const NEAR_M: f32 = 0.1;
 const FAR_M: f32 = 1000.0;
 const FLIGHT_SPEED_M_PER_SECOND: f32 = 5.0;
 const PITCH_LIMIT: f32 = 89.0_f32.to_radians();
-const MOUSE_RADIANS_PER_COUNT: f32 = 0.003;
-const ZOOM_M_PER_SCROLL_POINT: f32 = 0.0125;
+const MOUSE_RADIANS_PER_COUNT: f32 = 0.0015;
+const ORBIT_RADIANS_PER_POINT: f32 = 0.3_f32.to_radians();
+const ZOOM_IN_SCALE: f32 = 0.85;
+const GRID_PIVOT_RANGE: f32 = 100.0;
+const DEFAULT_POSITION: Vec3 = Vec3::new(3.4, 2.6, 4.5);
+const DEFAULT_TARGET: Vec3 = Vec3::new(0.0, 0.45, 0.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorCamera {
@@ -19,8 +23,8 @@ pub struct EditorCamera {
 
 impl Default for EditorCamera {
     fn default() -> Self {
-        let position = Vec3::new(3.4, 2.6, 4.5);
-        let direction = (Vec3::new(0.0, 0.45, 0.0) - position).normalize();
+        let position = DEFAULT_POSITION;
+        let direction = (DEFAULT_TARGET - position).normalize();
         Self {
             position,
             yaw: direction.x.atan2(-direction.z),
@@ -53,32 +57,128 @@ impl EditorCamera {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
+pub(crate) enum CameraDrag {
+    Orbit {
+        pivot: Vec3,
+        points: Vec2,
+    },
+    Pan {
+        pivot: Vec3,
+        points: Vec2,
+        viewport_points: Vec2,
+        aspect: f32,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CameraZoom {
+    pub(crate) pivot: Vec3,
+    pub(crate) steps: f32,
+}
+
+#[derive(Clone, Copy)]
 pub struct CameraInput {
     pub flying: bool,
     /// x: right, y: world up, z: forward; each component is in [-1, 1].
     pub movement: Vec3,
     pub mouse_motion: Vec2,
-    /// egui delivers normalized scroll points; zero when not hovering the image.
-    pub scroll_points: f32,
+    pub look_scale: f32,
+    pub drag: Option<CameraDrag>,
+    pub zoom: Option<CameraZoom>,
+}
+
+impl Default for CameraInput {
+    fn default() -> Self {
+        Self {
+            flying: false,
+            movement: Vec3::ZERO,
+            mouse_motion: Vec2::ZERO,
+            look_scale: 1.0,
+            drag: None,
+            zoom: None,
+        }
+    }
+}
+
+pub(crate) fn default_pivot_distance() -> f32 {
+    DEFAULT_POSITION.distance(DEFAULT_TARGET)
+}
+
+/// The ray originates at the eye here (the renderer reports mesh hits in world
+/// space after accounting for the picking ray's near-plane origin).
+pub(crate) fn choose_pivot(
+    eye: Vec3,
+    direction: Vec3,
+    mesh: Option<Vec3>,
+    last_distance: f32,
+) -> Vec3 {
+    if let Some(hit) = mesh {
+        return hit;
+    }
+    let distance = -eye.y / direction.y;
+    if distance > 0.0 && distance <= GRID_PIVOT_RANGE {
+        eye + direction * distance
+    } else {
+        eye + direction * last_distance
+    }
 }
 
 /// Advance camera state without a window, an event loop, or a GPU.
 pub fn advance(mut camera: EditorCamera, input: CameraInput, delta: Duration) -> EditorCamera {
     if input.flying {
-        if input.mouse_motion.is_finite() {
-            camera.yaw = (camera.yaw + input.mouse_motion.x * MOUSE_RADIANS_PER_COUNT)
-                .rem_euclid(std::f32::consts::TAU);
-            camera.pitch = (camera.pitch - input.mouse_motion.y * MOUSE_RADIANS_PER_COUNT)
-                .clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        if input.mouse_motion.is_finite() && input.mouse_motion != Vec2::ZERO {
+            let angle = input.mouse_motion * (input.look_scale * MOUSE_RADIANS_PER_COUNT);
+            camera.yaw = (camera.yaw + angle.x).rem_euclid(std::f32::consts::TAU);
+            camera.pitch = (camera.pitch - angle.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
         }
         let movement = camera.right() * input.movement.x
             + Vec3::Y * input.movement.y
             + camera.forward() * input.movement.z;
         camera.position +=
             movement.clamp_length_max(1.0) * FLIGHT_SPEED_M_PER_SECOND * delta.as_secs_f32();
-    } else if input.scroll_points.is_finite() {
-        camera.position += camera.forward() * (input.scroll_points * ZOOM_M_PER_SCROLL_POINT);
+    } else if let Some(drag) = input.drag {
+        match drag {
+            CameraDrag::Orbit { pivot, points } if points.is_finite() && points != Vec2::ZERO => {
+                let angle = points * (input.look_scale * ORBIT_RADIANS_PER_POINT);
+                let pitch = (camera.pitch - angle.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+                camera.yaw = (camera.yaw + angle.x).rem_euclid(std::f32::consts::TAU);
+                // The yaw convention is positive towards +X. Apply that
+                // world-Y rotation first, then pitch about the new camera right.
+                let rotation = Quat::from_axis_angle(camera.right(), pitch - camera.pitch)
+                    * Quat::from_rotation_y(-angle.x);
+                camera.position = pivot + rotation * (camera.position - pivot);
+                camera.pitch = pitch;
+            }
+            CameraDrag::Pan {
+                pivot,
+                points,
+                viewport_points,
+                aspect,
+            } if points.is_finite() && viewport_points.cmpgt(Vec2::ZERO).all() => {
+                let depth = (pivot - camera.position).dot(camera.forward());
+                let height = 2.0 * depth * (VERTICAL_FOV_RADIANS * 0.5).tan();
+                let world_delta = points * height * Vec2::new(aspect, 1.0) / viewport_points;
+                camera.position += camera.up() * world_delta.y - camera.right() * world_delta.x;
+            }
+            _ => {}
+        }
+    } else if let Some(CameraZoom { pivot, steps }) = input.zoom
+        && steps.is_finite()
+        && steps != 0.0
+    {
+        let offset = camera.position - pivot;
+        let depth = -offset.dot(camera.forward());
+        if depth > 0.0 {
+            // Clamp using view depth to keep this point in front of the near
+            // plane even when the pointer is at the edge of the viewport.
+            let min_factor = ((NEAR_M * 1.05) / depth).min(1.0);
+            let factor = ZOOM_IN_SCALE.powf(steps).max(min_factor);
+            let position = pivot + offset * factor;
+            if position.is_finite() && (position - pivot).dot(offset) > 0.0 {
+                camera.position = position;
+            }
+        }
     }
     camera
 }
@@ -205,23 +305,170 @@ mod tests {
         assert_eq!(idle, camera);
     }
 
+    const SCREEN: Vec2 = Vec2::new(1536.0, 864.0);
+
+    fn pixel(camera: EditorCamera, pivot: Vec3) -> Vec2 {
+        let ndc =
+            (EditorCamera::projection(SCREEN.x / SCREEN.y) * camera.view()).project_point3(pivot);
+        (Vec2::new(ndc.x, -ndc.y) * 0.5 + Vec2::splat(0.5)) * SCREEN
+    }
+
     #[test]
-    fn wheel_moves_along_forward_only_outside_flight() {
+    fn orbit_preserves_off_center_projection_radius_and_clamps_pitch() {
+        let mut camera = EditorCamera::default();
+        let pivot =
+            camera.position + camera.forward() * 5.0 + camera.right() * 1.2 - camera.up() * 0.7;
+        let before = pixel(camera, pivot);
+        let radius = camera.position.distance(pivot);
+        let mut max_pixel_error = 0.0_f32;
+        let mut max_radius_error = 0.0_f32;
+        for points in [
+            Vec2::new(70.0, 30.0),
+            Vec2::new(-45.0, 72.0),
+            Vec2::new(25.0, -20.0),
+            Vec2::new(120.0, -1000.0),
+            Vec2::new(10.0, 1000.0),
+        ] {
+            camera = advance(
+                camera,
+                CameraInput {
+                    drag: Some(CameraDrag::Orbit { pivot, points }),
+                    ..Default::default()
+                },
+                Duration::ZERO,
+            );
+            max_pixel_error = max_pixel_error.max((pixel(camera, pivot) - before).length());
+            max_radius_error =
+                max_radius_error.max((camera.position.distance(pivot) - radius).abs());
+            if points.y.abs() > 500.0 {
+                near(camera.pitch, -points.y.signum() * PITCH_LIMIT);
+            }
+        }
+        eprintln!("orbit max error: {max_pixel_error} px, {max_radius_error} m in radius");
+        assert!(max_pixel_error <= 1e-3);
+        assert!(max_radius_error <= 1e-5);
+    }
+
+    #[test]
+    fn pan_tracks_the_pointer_at_pivot_depth() {
+        let mut camera = EditorCamera::default();
+        let pivot =
+            camera.position + camera.forward() * 12.0 + camera.right() * 1.05 + camera.up() * 0.65;
+        let mut pointer = pixel(camera, pivot);
+        for points in [
+            Vec2::new(30.0, -19.5),
+            Vec2::new(-58.0, 250.0),
+            Vec2::new(45.0, -28.0),
+        ] {
+            camera = advance(
+                camera,
+                CameraInput {
+                    drag: Some(CameraDrag::Pan {
+                        pivot,
+                        points,
+                        viewport_points: SCREEN,
+                        aspect: SCREEN.x / SCREEN.y,
+                    }),
+                    ..Default::default()
+                },
+                Duration::ZERO,
+            );
+            pointer += points;
+            assert!((pixel(camera, pivot) - pointer).length() <= 1e-3);
+        }
+    }
+
+    #[test]
+    fn zoom_uses_cursor_ray_and_never_crosses_its_pivot() {
         let camera = EditorCamera::default();
-        let input = CameraInput {
-            scroll_points: 80.0,
-            ..Default::default()
+        let pivot = camera.position + camera.forward() * 10.0 - camera.right() * 2.5;
+        let pointer = pixel(camera, pivot);
+        let zoom = |camera, steps| {
+            advance(
+                camera,
+                CameraInput {
+                    zoom: Some(CameraZoom { pivot, steps }),
+                    ..Default::default()
+                },
+                Duration::ZERO,
+            )
         };
-        let next = advance(camera, input, Duration::ZERO);
-        vector_near(next.position - camera.position, camera.forward());
-        let flying = advance(
-            camera,
+        let initial_distance = camera.position.distance(pivot);
+        let one = zoom(camera, 1.0);
+        near(one.position.distance(pivot), 0.85 * initial_distance);
+        assert!((pixel(one, pivot) - pointer).length() <= 1e-3);
+        let smooth = (0..4).fold(camera, |pose, _| zoom(pose, 0.25));
+        vector_near(smooth.position, one.position);
+        let close = (0..100).fold(camera, |pose, _| zoom(pose, 1.0));
+        assert!((close.position - pivot).dot(camera.position - pivot) > 0.0);
+        assert!((pivot - close.position).dot(camera.forward()) > NEAR_M);
+        // The eye and view matrix use f32 world coordinates; at near-plane
+        // distance, rounding of a few ulps is amplified by perspective.
+        let close_error = (pixel(close, pivot) - pointer).length();
+        eprintln!("zoom after 100 steps: {close_error} px at the near limit");
+        assert!(close_error <= 0.02);
+        assert_eq!(
+            advance(
+                camera,
+                CameraInput {
+                    flying: true,
+                    zoom: Some(CameraZoom { pivot, steps: 1.0 }),
+                    ..Default::default()
+                },
+                Duration::ZERO
+            ),
+            camera
+        );
+    }
+
+    #[test]
+    fn pivot_prefers_mesh_then_near_grid_then_last_distance() {
+        let eye = Vec3::new(1.0, 5.0, 3.0);
+        let down = Vec3::new(0.0, -1.0, -1.0).normalize();
+        let hit = eye + down * 2.25;
+        let fallback = 8.0;
+        assert_eq!(choose_pivot(eye, down, Some(hit), fallback), hit);
+        vector_near(
+            choose_pivot(eye, down, None, fallback),
+            Vec3::new(1.0, 0.0, -2.0),
+        );
+        for ray in [Vec3::Y, Vec3::X, Vec3::new(1.0, -0.02, 0.0).normalize()] {
+            vector_near(choose_pivot(eye, ray, None, fallback), eye + ray * fallback);
+        }
+        vector_near(
+            DEFAULT_POSITION + EditorCamera::default().forward() * default_pivot_distance(),
+            DEFAULT_TARGET,
+        );
+    }
+
+    #[test]
+    fn look_scale_applies_to_flight_counts_and_orbit_points() {
+        let mouse_motion = Vec2::new(100.0, -200.0);
+        let scaled = advance(
+            neutral(),
             CameraInput {
                 flying: true,
-                ..input
+                mouse_motion,
+                look_scale: 0.5,
+                ..Default::default()
             },
             Duration::ZERO,
         );
-        assert_eq!(flying.position, camera.position);
+        near(scaled.yaw, 0.075);
+        near(scaled.pitch, 0.15);
+        let orbit = advance(
+            neutral(),
+            CameraInput {
+                look_scale: 2.0,
+                drag: Some(CameraDrag::Orbit {
+                    pivot: -Vec3::Z,
+                    points: Vec2::new(50.0, 10.0),
+                }),
+                ..Default::default()
+            },
+            Duration::ZERO,
+        );
+        near(orbit.yaw, 30.0_f32.to_radians());
+        near(orbit.pitch, -6.0_f32.to_radians());
     }
 }

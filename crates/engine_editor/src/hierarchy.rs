@@ -17,15 +17,15 @@ pub(crate) enum HierarchyDrag {
 }
 
 impl HierarchyDrag {
-    fn drop_action(&self, parent: Option<Uuid>) -> Action {
+    fn drop_action(&self, parent: Option<Uuid>) -> HierarchyAction {
         match self {
-            Self::Entity(entity) => Action::Move(*entity, parent),
-            Self::Gltf(path) => Action::Import(path.clone(), parent),
+            Self::Entity(entity) => HierarchyAction::Move(*entity, parent),
+            Self::Gltf(path) => HierarchyAction::Import(path.clone(), parent),
         }
     }
 }
 
-enum Action {
+pub(crate) enum HierarchyAction {
     Select(Uuid),
     Create(Option<Uuid>, Option<Primitive>),
     Delete(Uuid),
@@ -34,7 +34,7 @@ enum Action {
 }
 
 impl Hierarchy {
-    pub(crate) fn show(&mut self, ui: &mut Ui, state: &mut EditorState) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, state: &EditorState) -> Vec<HierarchyAction> {
         if state.scene().roots().is_empty() {
             ui.weak("Right-click to create an entity.");
         }
@@ -78,7 +78,7 @@ impl Hierarchy {
                     );
                     response.dnd_set_drag_payload(HierarchyDrag::Entity(uuid));
                     if response.clicked() {
-                        actions.push(Action::Select(uuid));
+                        actions.push(HierarchyAction::Select(uuid));
                     }
                     if let Some(child) = response.dnd_release_payload::<HierarchyDrag>() {
                         actions.push(child.drop_action(Some(uuid)));
@@ -96,7 +96,7 @@ impl Hierarchy {
                         create_menu(ui, &mut actions);
                         ui.separator();
                         if ui.button("Create Child").clicked() {
-                            actions.push(Action::Create(Some(uuid), None));
+                            actions.push(HierarchyAction::Create(Some(uuid), None));
                             ui.close();
                         }
                         if ui
@@ -106,11 +106,11 @@ impl Hierarchy {
                             )
                             .clicked()
                         {
-                            actions.push(Action::Move(uuid, None));
+                            actions.push(HierarchyAction::Move(uuid, None));
                             ui.close();
                         }
                         if ui.button("Delete").clicked() {
-                            actions.push(Action::Delete(uuid));
+                            actions.push(HierarchyAction::Delete(uuid));
                             ui.close();
                         }
                     });
@@ -131,19 +131,22 @@ impl Hierarchy {
         if let Some(child) = empty.dnd_release_payload::<HierarchyDrag>() {
             actions.push(child.drop_action(None));
         }
+        actions
+    }
 
+    pub(crate) fn apply(&mut self, state: &mut EditorState, actions: Vec<HierarchyAction>) {
         for action in actions {
             let result = match action {
-                Action::Select(uuid) => state.select(uuid),
-                Action::Create(parent, primitive) => {
+                HierarchyAction::Select(uuid) => state.select(uuid),
+                HierarchyAction::Create(parent, primitive) => {
                     if let Some(parent) = parent {
                         self.collapsed.remove(&parent);
                     }
                     state.create_entity(parent, primitive)
                 }
-                Action::Delete(uuid) => state.delete_entity(uuid),
-                Action::Import(path, parent) => state.import_gltf(&path, parent),
-                Action::Move(uuid, parent) => {
+                HierarchyAction::Delete(uuid) => state.delete_entity(uuid),
+                HierarchyAction::Import(path, parent) => state.import_gltf(&path, parent),
+                HierarchyAction::Move(uuid, parent) => {
                     if let Err(error) = state.reparent(uuid, parent) {
                         tracing::warn!(%error, "Hierarchy move rejected");
                     }
@@ -157,7 +160,7 @@ impl Hierarchy {
     }
 }
 
-fn create_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+fn create_menu(ui: &mut Ui, actions: &mut Vec<HierarchyAction>) {
     for (label, primitive) in [
         ("Create Empty", None),
         ("Create Cube", Some(Primitive::Cube)),
@@ -165,7 +168,7 @@ fn create_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
         ("Create Plane", Some(Primitive::Plane)),
     ] {
         if ui.button(label).clicked() {
-            actions.push(Action::Create(None, primitive));
+            actions.push(HierarchyAction::Create(None, primitive));
             ui.close();
         }
     }

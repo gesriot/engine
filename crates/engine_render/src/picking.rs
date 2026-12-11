@@ -43,6 +43,11 @@ impl PickingRay {
     pub fn direction(self) -> Vec3 {
         self.direction
     }
+
+    /// Sample a world-space distance from the near-plane origin of the ray.
+    pub fn point_at(self, distance: f32) -> Vec3 {
+        self.origin + self.direction * distance
+    }
 }
 
 fn ray_intersects_aabb(ray: PickingRay, bounds: Aabb) -> Option<f32> {

@@ -993,6 +993,17 @@ impl PbrRenderer {
 
     /// Pick against the world bounds and transforms of the last encoded camera-visible meshes.
     pub fn pick_last_frame(&self, ray: PickingRay, assets: &AssetServer) -> Option<Entity> {
+        self.pick_last_frame_hit(ray, assets)
+            .map(|(entity, _)| entity)
+    }
+
+    /// As with selection, return the closest hit, plus its world distance from the
+    /// ray's near-plane origin (usable with `PickingRay::point_at`).
+    pub fn pick_last_frame_hit(
+        &self,
+        ray: PickingRay,
+        assets: &AssetServer,
+    ) -> Option<(Entity, f32)> {
         if !self.has_encoded_frame {
             return None;
         }
@@ -1013,7 +1024,7 @@ impl PbrRenderer {
                 entity = Some(candidate_entity);
             }
         }
-        entity
+        entity.map(|entity| (entity, best))
     }
 
     /// Per-frame unique preparations, shared object bytes, and pass ID bytes.

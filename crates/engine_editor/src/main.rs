@@ -18,8 +18,8 @@ mod undo;
 use std::{process::ExitCode, sync::Arc, time::Instant};
 
 use anyhow::{Context, Result};
-use camera::{CameraInput, EditorCamera};
-use dock::{EditorDock, ViewportInput};
+use camera::{CameraDrag, CameraInput, CameraZoom, EditorCamera};
+use dock::{DragMode, EditorDock, ViewportInput};
 use engine_core::{InputState, Key, Time, logging};
 use engine_render::{
     GpuContext, PbrFrame, PbrRenderer, PickingRay, RenderError, RenderStats, RenderTimings,
@@ -55,6 +55,8 @@ struct EditorWindow {
     viewport_texture: egui::TextureId,
     dock: EditorDock,
     camera: EditorCamera,
+    navigation_pivot: Option<Vec3>,
+    last_pivot_distance: f32,
     last_pick_frame: Option<PickFrame>,
     time: Time,
     keys: InputState<KeyCode>,
@@ -66,11 +68,11 @@ struct EditorWindow {
     flying: bool,
     cursor_grabbed: bool,
     warned_grab: bool,
-    zoom_scroll_active: bool,
 }
 
 #[derive(Clone, Copy)]
 struct PickFrame {
+    camera: EditorCamera,
     view_projection: Mat4,
     mode: EditorMode,
     asset_revision: u64,
@@ -145,6 +147,8 @@ impl EditorWindow {
             viewport_texture,
             dock: EditorDock::default(),
             camera: EditorCamera::default(),
+            navigation_pivot: None,
+            last_pivot_distance: camera::default_pivot_distance(),
             last_pick_frame: None,
             time: Time::default(),
             keys: InputState::default(),
@@ -156,7 +160,6 @@ impl EditorWindow {
             flying: false,
             cursor_grabbed: false,
             warned_grab: false,
-            zoom_scroll_active: false,
         })
     }
 
@@ -209,6 +212,109 @@ impl EditorWindow {
         self.window.set_cursor_visible(true);
     }
 
+    fn cancel_navigation(&mut self) {
+        self.stop_flight();
+        self.dock.cancel_navigation();
+        self.navigation_pivot = None;
+    }
+
+    fn pick_navigation_pivot(&self, state: &EditorState, aspect: f32, uv: Vec2) -> Option<Vec3> {
+        let frame = self.last_pick_frame.filter(|frame| {
+            frame.mode == state.mode() && frame.asset_revision == state.asset_cache_revision()
+        });
+        // Start from the displayed image. If an earlier wheel event in this
+        // redraw already moved the eye, cast from the new pose instead.
+        let view_projection = frame
+            .filter(|frame| frame.camera == self.camera)
+            .map_or_else(
+                || EditorCamera::projection(aspect) * self.camera.view(),
+                |frame| frame.view_projection,
+            );
+        let ray = PickingRay::from_viewport(view_projection, uv)?;
+        let mesh = frame.and_then(|_| {
+            self.renderer
+                .pick_last_frame_hit(ray, &state.assets)
+                .map(|(_, distance)| ray.point_at(distance))
+        });
+        Some(camera::choose_pivot(
+            self.camera.position,
+            ray.direction(),
+            mesh,
+            self.last_pivot_distance,
+        ))
+    }
+
+    fn advance_camera(
+        &mut self,
+        interaction: ViewportInput,
+        state: &EditorState,
+        max_dimension: u32,
+    ) {
+        if interaction.pixels.contains(&0) || !self.focused {
+            self.cancel_navigation();
+            return;
+        }
+        let aspect = gizmo::target_aspect(interaction.pixels, max_dimension);
+        let drag = interaction.navigation.drag.and_then(|drag| {
+            if let Some(uv) = drag.start_uv {
+                self.navigation_pivot = self.pick_navigation_pivot(state, aspect, uv);
+            }
+            let pivot = self.navigation_pivot?;
+            Some(match drag.mode {
+                DragMode::Orbit => CameraDrag::Orbit {
+                    pivot,
+                    points: drag.points,
+                },
+                DragMode::Pan => CameraDrag::Pan {
+                    pivot,
+                    points: drag.points,
+                    viewport_points: drag.viewport_points,
+                    aspect,
+                },
+            })
+        });
+        let held = |key| if self.keys.is_down(key) { 1.0 } else { 0.0 };
+        self.camera = camera::advance(
+            self.camera,
+            CameraInput {
+                flying: self.flying,
+                movement: Vec3::new(
+                    held(KeyCode::KeyD) - held(KeyCode::KeyA),
+                    held(KeyCode::KeyE) - held(KeyCode::KeyQ),
+                    held(KeyCode::KeyW) - held(KeyCode::KeyS),
+                ),
+                mouse_motion: std::mem::take(&mut self.motion),
+                look_scale: self.dock.look_scale(),
+                drag,
+                zoom: None,
+            },
+            self.time.delta(),
+        );
+        if let Some(pivot) = self.navigation_pivot {
+            self.last_pivot_distance = self.camera.position.distance(pivot);
+        }
+        if !interaction.navigation.dragging {
+            self.navigation_pivot = None;
+        }
+        let scroll = self.dock.take_scroll();
+        if !self.flying && !interaction.navigation.blocked {
+            for &dock::ViewportScroll { uv, steps } in &scroll {
+                if let Some(pivot) = self.pick_navigation_pivot(state, aspect, uv) {
+                    self.camera = camera::advance(
+                        self.camera,
+                        CameraInput {
+                            zoom: Some(CameraZoom { pivot, steps }),
+                            ..Default::default()
+                        },
+                        self.time.delta(),
+                    );
+                    self.last_pivot_distance = self.camera.position.distance(pivot);
+                }
+            }
+        }
+        self.dock.reuse_scroll(scroll);
+    }
+
     fn reset_gameplay_focus(&mut self) {
         self.gameplay_focused = false;
         self.gameplay_input.release_all();
@@ -233,10 +339,6 @@ impl EditorWindow {
 
         self.time.update(Instant::now());
         let raw = self.egui_winit.take_egui_input(&self.window);
-        let wheel_event = raw
-            .events
-            .iter()
-            .any(|event| matches!(event, egui::Event::MouseWheel { .. }));
         let mut interaction = ViewportInput::default();
         let mut first_pass = true;
         let max_dimension = self.gpu.device.limits().max_texture_dimension_2d;
@@ -250,23 +352,22 @@ impl EditorWindow {
                 max_dimension,
             );
             interaction.pixels = this_pass.pixels;
-            interaction.hovered = this_pass.hovered;
             interaction.game_focus = this_pass.game_focus;
             if first_pass {
-                interaction.start_flight = this_pass.start_flight;
-                interaction.scroll_points = this_pass.scroll_points;
+                interaction.navigation = this_pass.navigation;
                 interaction.pick_uv = this_pass.pick_uv;
                 first_pass = false;
             }
         });
         let viewport_visible = !interaction.pixels.contains(&0);
-        if viewport_visible && interaction.start_flight {
+        if viewport_visible && interaction.navigation.start_flight {
             self.start_flight();
         }
         if viewport_visible
             && interaction.game_focus
             && self.focused
             && !self.flying
+            && !interaction.navigation.blocked
             && state.mode() == EditorMode::Play
         {
             self.gameplay_focused = true;
@@ -276,6 +377,7 @@ impl EditorWindow {
         // The egui image the user clicked is the last completed viewport frame.
         // Ignore a result belonging to another loaded scene or simulation world.
         if !self.flying
+            && !interaction.navigation.blocked
             && self.focused
             && let (Some(uv), Some(frame)) = (interaction.pick_uv, self.last_pick_frame)
             && frame.mode == state.mode()
@@ -290,6 +392,7 @@ impl EditorWindow {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
             }
         }
+        self.advance_camera(interaction, state, max_dimension);
         let simulation_timings = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input)
             .unwrap_or_else(|error| {
                 tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
@@ -304,13 +407,6 @@ impl EditorWindow {
         if self.flying {
             // The integration must not re-show the cursor while it is grabbed.
             output.platform_output.cursor_icon = egui::CursorIcon::None;
-        }
-        // Keep egui's normalized smoothing within the viewport that received the
-        // wheel event; moving in from a different panel cannot inherit its scroll.
-        if !interaction.hovered || !self.focused || self.flying {
-            self.zoom_scroll_active = false;
-        } else if wheel_event {
-            self.zoom_scroll_active = true;
         }
         self.egui_winit.handle_platform_output_with_event_loop(
             &self.window,
@@ -327,30 +423,6 @@ impl EditorWindow {
             );
         }
 
-        let motion = std::mem::take(&mut self.motion);
-        if viewport_visible {
-            let held = |key| if self.keys.is_down(key) { 1.0 } else { 0.0 };
-            self.camera = camera::advance(
-                self.camera,
-                CameraInput {
-                    flying: self.flying,
-                    movement: Vec3::new(
-                        held(KeyCode::KeyD) - held(KeyCode::KeyA),
-                        held(KeyCode::KeyE) - held(KeyCode::KeyQ),
-                        held(KeyCode::KeyW) - held(KeyCode::KeyS),
-                    ),
-                    mouse_motion: motion,
-                    scroll_points: if self.zoom_scroll_active {
-                        interaction.scroll_points
-                    } else {
-                        0.0
-                    },
-                },
-                self.time.delta(),
-            );
-        } else {
-            self.stop_flight();
-        }
         if state.asset_cache_revision() != self.asset_cache_revision {
             self.renderer.clear_non_builtin();
             self.asset_cache_revision = state.asset_cache_revision();
@@ -408,6 +480,7 @@ impl EditorWindow {
                 );
             }
             self.last_pick_frame = Some(PickFrame {
+                camera: self.camera,
                 view_projection,
                 mode: state.mode(),
                 asset_revision: state.asset_cache_revision(),
@@ -499,7 +572,7 @@ impl EditorApp {
             }
         };
         if let Some(window) = &mut self.window {
-            window.stop_flight();
+            window.cancel_navigation();
         }
         tracing::error!(error = %format_args!("{error:#}"), "Editor stopped");
         self.error = Some(error);
@@ -525,7 +598,7 @@ impl ApplicationHandler for EditorApp {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(mut window) = self.window.take() {
-            window.stop_flight();
+            window.cancel_navigation();
         }
     }
 
@@ -545,7 +618,7 @@ impl ApplicationHandler for EditorApp {
         let _ = window.egui_winit.on_window_event(&window.window, &event);
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
-                window.stop_flight();
+                window.cancel_navigation();
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
@@ -563,15 +636,14 @@ impl ApplicationHandler for EditorApp {
                 } else if window.drawable() {
                     window.window.request_redraw();
                 } else {
-                    window.stop_flight();
+                    window.cancel_navigation();
                 }
             }
             WindowEvent::Occluded(occluded) => {
                 window.occluded = occluded;
                 if occluded {
                     window.reset_gameplay_focus();
-                    window.zoom_scroll_active = false;
-                    window.stop_flight();
+                    window.cancel_navigation();
                 } else if window.drawable() {
                     window.window.request_redraw();
                 }
@@ -581,8 +653,7 @@ impl ApplicationHandler for EditorApp {
                 if !focused {
                     window.keys.release_all();
                     window.reset_gameplay_focus();
-                    window.zoom_scroll_active = false;
-                    window.stop_flight();
+                    window.cancel_navigation();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {

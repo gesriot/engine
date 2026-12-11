@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use egui::{Id, PointerButton, Rect, Sense, TextureId, Ui, WidgetText};
+use egui::{
+    Event, Id, MouseWheelUnit, PointerButton, Pos2, Rect, Sense, TextureId, Ui, WidgetText,
+};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use engine_game::SimulationTimings;
 use engine_render::{RenderStats, RenderTimings, ViewportSettings};
@@ -11,7 +13,7 @@ use crate::{
     blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
-    hierarchy::Hierarchy,
+    hierarchy::{Hierarchy, HierarchyAction},
     inspector,
     state::{EditorMode, EditorState},
     stats::StatsPanel,
@@ -49,6 +51,8 @@ pub struct EditorDock {
     toolbar: Toolbar,
     gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
+    navigation: PointerNavigation,
+    look_scale: f32,
     render_stats: RenderStats,
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
@@ -57,11 +61,193 @@ pub struct EditorDock {
 #[derive(Default, Clone, Copy)]
 pub struct ViewportInput {
     pub pixels: [u32; 2],
-    pub hovered: bool,
     pub game_focus: bool,
-    pub start_flight: bool,
-    pub scroll_points: f32,
+    pub navigation: NavigationFrame,
     pub pick_uv: Option<Vec2>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DragMode {
+    Orbit,
+    Pan,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ViewportDrag {
+    pub(crate) mode: DragMode,
+    pub(crate) start_uv: Option<Vec2>,
+    pub(crate) points: Vec2,
+    pub(crate) viewport_points: Vec2,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ViewportScroll {
+    pub(crate) uv: Vec2,
+    pub(crate) steps: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NavigationFrame {
+    pub(crate) start_flight: bool,
+    pub(crate) drag: Option<ViewportDrag>,
+    pub(crate) dragging: bool,
+    // Includes the press and release frames, not just the held interval.
+    pub(crate) blocked: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PointerDrag {
+    mode: DragMode,
+    button: PointerButton,
+    last_pos: Pos2,
+}
+
+#[derive(Default)]
+struct PointerNavigation {
+    drag: Option<PointerDrag>,
+    pointer: Option<Pos2>,
+    alt_primary: bool,
+    was_flying: bool,
+    frame: NavigationFrame,
+    scroll: Vec<ViewportScroll>,
+}
+
+impl PointerNavigation {
+    fn cancel(&mut self) {
+        self.drag = None;
+        self.was_flying = false;
+        self.alt_primary = false;
+        self.pointer = None;
+        self.frame = NavigationFrame::default();
+        self.scroll.clear();
+    }
+
+    fn advance(&mut self, input: &egui::InputState, rect: Rect, flying: bool, can_start: bool) {
+        self.scroll.clear();
+        let mut frame = NavigationFrame {
+            blocked: flying || self.was_flying || self.drag.is_some(),
+            ..Default::default()
+        };
+        let viewport_points = Vec2::new(rect.width(), rect.height());
+        if let Some(drag) = self.drag {
+            frame.drag = Some(ViewportDrag {
+                mode: drag.mode,
+                start_uv: None,
+                points: Vec2::ZERO,
+                viewport_points,
+            });
+        }
+        self.pointer = self.pointer.or_else(|| input.pointer.latest_pos());
+        for event in &input.events {
+            match *event {
+                Event::PointerMoved(pos) => self.move_pointer(pos, &mut frame),
+                Event::PointerGone => self.pointer = None,
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                } => {
+                    self.move_pointer(pos, &mut frame);
+                    if button == PointerButton::Primary {
+                        self.alt_primary =
+                            pressed && modifiers.alt && rect.contains(pos) || self.alt_primary;
+                        frame.blocked |= self.alt_primary;
+                        if !pressed {
+                            self.alt_primary = false;
+                        }
+                    }
+                    if !pressed {
+                        if self.drag.is_some_and(|drag| drag.button == button) {
+                            self.drag = None;
+                        }
+                        continue;
+                    }
+                    if !can_start
+                        || flying
+                        || self.drag.is_some()
+                        || frame.drag.is_some()
+                        || frame.start_flight
+                        || !rect.contains(pos)
+                    {
+                        continue;
+                    }
+                    let mode = match button {
+                        PointerButton::Middle if modifiers.ctrl => DragMode::Pan,
+                        PointerButton::Middle => DragMode::Orbit,
+                        PointerButton::Primary if modifiers.alt => DragMode::Orbit,
+                        PointerButton::Secondary => {
+                            frame.start_flight = input.pointer.button_down(button);
+                            frame.blocked = true;
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    self.drag = Some(PointerDrag {
+                        mode,
+                        button,
+                        last_pos: pos,
+                    });
+                    frame.drag = Some(ViewportDrag {
+                        mode,
+                        start_uv: Some(pointer_uv(rect, pos)),
+                        points: Vec2::ZERO,
+                        viewport_points,
+                    });
+                    frame.blocked = true;
+                }
+                Event::MouseWheel {
+                    unit, delta, phase, ..
+                } if can_start
+                    && !frame.blocked
+                    && matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move)
+                    && let Some(pos) = self.pointer.filter(|&pos| rect.contains(pos)) =>
+                {
+                    // Winit reports wheel notches in lines; egui-winit turns
+                    // precision deltas into logical points. Forty points equal
+                    // one line (egui's native line-to-point default).
+                    let steps = match unit {
+                        MouseWheelUnit::Line => delta.y,
+                        MouseWheelUnit::Point => delta.y / 40.0,
+                        MouseWheelUnit::Page => delta.y * rect.height() / 40.0,
+                    };
+                    if steps != 0.0 && steps.is_finite() {
+                        self.scroll.push(ViewportScroll {
+                            uv: pointer_uv(rect, pos),
+                            steps,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self
+            .drag
+            .is_some_and(|drag| !input.pointer.button_down(drag.button))
+        {
+            self.drag = None;
+        }
+        if frame.blocked {
+            self.scroll.clear();
+        }
+        frame.dragging = self.drag.is_some();
+        self.was_flying = flying || frame.start_flight;
+        self.frame = frame;
+    }
+
+    fn move_pointer(&mut self, pos: Pos2, frame: &mut NavigationFrame) {
+        self.pointer = Some(pos);
+        if let (Some(drag), Some(movement)) = (self.drag.as_mut(), frame.drag.as_mut()) {
+            let points = pos - drag.last_pos;
+            movement.points += Vec2::new(points.x, points.y);
+            drag.last_pos = pos;
+        }
+    }
+}
+
+fn pointer_uv(rect: Rect, pointer: Pos2) -> Vec2 {
+    let uv = (pointer - rect.min) / rect.size();
+    Vec2::new(uv.x, uv.y)
 }
 
 impl Default for EditorDock {
@@ -81,6 +267,8 @@ impl Default for EditorDock {
             toolbar: Toolbar::default(),
             gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
+            navigation: PointerNavigation::default(),
+            look_scale: 1.0,
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
@@ -91,6 +279,23 @@ impl Default for EditorDock {
 impl EditorDock {
     pub(crate) fn viewport_settings(&self) -> ViewportSettings {
         self.viewport_settings
+    }
+
+    pub(crate) fn look_scale(&self) -> f32 {
+        self.look_scale
+    }
+
+    pub(crate) fn cancel_navigation(&mut self) {
+        self.navigation.cancel();
+    }
+
+    pub(crate) fn take_scroll(&mut self) -> Vec<ViewportScroll> {
+        std::mem::take(&mut self.navigation.scroll)
+    }
+
+    pub(crate) fn reuse_scroll(&mut self, mut scroll: Vec<ViewportScroll>) {
+        scroll.clear();
+        self.navigation.scroll = scroll;
     }
 
     pub(crate) fn start_with_serial_culling(&mut self) {
@@ -120,13 +325,6 @@ impl EditorDock {
         max_target_dimension: u32,
     ) -> ViewportInput {
         editor.reconcile_selection();
-        if editor.mode() == EditorMode::Edit
-            && !self.toolbar.modal_open()
-            && !self.gizmo.dragging()
-            && let Some(redo) = history_shortcut(ui.ctx(), flying)
-        {
-            let _ = editor.undo_or_redo(redo);
-        }
         let action = egui::Panel::top(Id::new("toolbar"))
             .show(ui, |ui| {
                 self.toolbar
@@ -138,12 +336,15 @@ impl EditorDock {
             input: ViewportInput::default(),
             editor,
             hierarchy: &mut self.hierarchy,
+            hierarchy_actions: Vec::new(),
             gizmo: &mut self.gizmo,
             inspector_visible: false,
             camera,
             max_target_dimension,
             flying,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
+            navigation: &mut self.navigation,
+            look_scale: &mut self.look_scale,
             settings: &mut self.viewport_settings,
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
@@ -158,6 +359,14 @@ impl EditorDock {
                     .show_leaf_close_all_buttons(false)
                     .show_inside(ui, &mut viewer);
             });
+        // The dock may visit Hierarchy before Viewport. Apply the tree's
+        // pointer actions only after the viewport has claimed this frame's
+        // navigation gesture, so a second button can't change selection.
+        if !flying && !viewer.input.navigation.blocked {
+            viewer
+                .hierarchy
+                .apply(viewer.editor, std::mem::take(&mut viewer.hierarchy_actions));
+        }
         if viewer.focus_blueprint
             && let Some(tab) = self.state.find_tab(&Tab::Blueprint)
             && let Err(error) = self.state.set_active_tab(tab)
@@ -169,21 +378,28 @@ impl EditorDock {
         {
             tracing::error!(%error, "Could not finish inspector edit");
         }
-        if viewer.input.pixels.contains(&0)
-            && let Err(error) = viewer.gizmo.suspend(viewer.editor)
-        {
-            tracing::error!(%error, "Could not finish hidden gizmo edit");
+        if viewer.input.pixels.contains(&0) {
+            viewer.navigation.cancel();
+            if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
+                tracing::error!(%error, "Could not finish hidden gizmo edit");
+            }
         }
         self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
         if self.toolbar.modal_open() {
-            viewer.input.start_flight = false;
-            viewer.input.scroll_points = 0.0;
-            viewer.input.hovered = false;
+            viewer.navigation.cancel();
+            viewer.input.navigation = NavigationFrame::default();
             viewer.input.game_focus = false;
             viewer.input.pick_uv = None;
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
                 tracing::error!(%error, "Could not finish gizmo edit before dialog");
             }
+        } else if ui.ctx().current_pass_index() == 0
+            && viewer.editor.mode() == EditorMode::Edit
+            && !viewer.gizmo.dragging()
+            && let Some(redo) =
+                history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
+        {
+            let _ = viewer.editor.undo_or_redo(redo);
         }
         viewer.input
     }
@@ -192,12 +408,15 @@ impl EditorDock {
 struct Viewer<'a> {
     editor: &'a mut EditorState,
     hierarchy: &'a mut Hierarchy,
+    hierarchy_actions: Vec<HierarchyAction>,
     gizmo: &'a mut ViewportGizmo,
     inspector_visible: bool,
     camera: EditorCamera,
     max_target_dimension: u32,
     flying: bool,
     input_allowed: bool,
+    navigation: &'a mut PointerNavigation,
+    look_scale: &'a mut f32,
     settings: &'a mut ViewportSettings,
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
@@ -233,7 +452,10 @@ impl TabViewer for Viewer<'_> {
     fn ui(&mut self, ui: &mut Ui, tab: &mut Tab) {
         match tab {
             Tab::Viewport => {}
-            Tab::Hierarchy => return self.hierarchy.show(ui, self.editor),
+            Tab::Hierarchy => {
+                self.hierarchy_actions = self.hierarchy.show(ui, self.editor);
+                return;
+            }
             Tab::Inspector => {
                 self.inspector_visible = true;
                 return inspector::show(ui, self.editor);
@@ -267,7 +489,7 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        viewport_header(ui, self.settings, self.stats, self.gizmo);
+        viewport_header(ui, self.settings, self.stats, self.gizmo, self.look_scale);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
@@ -282,17 +504,41 @@ impl TabViewer for Viewer<'_> {
             egui::Color32::WHITE,
         );
         let clicked = response.clicked_by(PointerButton::Primary);
-        if clicked && self.input_allowed && !self.flying {
+        let hovered = response.contains_pointer();
+        if ui.ctx().current_pass_index() == 0 {
+            if self.input_allowed {
+                ui.input(|input| {
+                    // A gesture can begin in the viewport and leave it within
+                    // the same frame. If the pointer is still inside, honor
+                    // egui's occlusion test rather than starting under a popup.
+                    let unobscured = hovered
+                        || !input
+                            .pointer
+                            .latest_pos()
+                            .is_some_and(|pos| rect.contains(pos));
+                    self.navigation.advance(
+                        input,
+                        rect,
+                        self.flying,
+                        unobscured && !self.gizmo.dragging(),
+                    );
+                });
+            } else {
+                self.navigation.cancel();
+            }
+        }
+        self.input.navigation = self.navigation.frame;
+        let reserved = self.input.navigation.blocked || ui.input(|input| input.modifiers.alt);
+        if clicked && self.input_allowed && !reserved {
             response.request_focus();
         }
-        self.input.hovered = response.contains_pointer();
         let secondary_down = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
         let blocked =
-            if self.input_allowed && !self.flying && (!secondary_down || self.gizmo.dragging()) {
+            if self.input_allowed && !reserved && (!secondary_down || self.gizmo.dragging()) {
                 let viewport = HandleViewport {
                     rect,
                     aspect: target_aspect(self.input.pixels, self.max_target_dimension),
-                    hovered: self.input.hovered,
+                    hovered,
                     focused: response.has_focus(),
                 };
                 self.gizmo
@@ -307,33 +553,17 @@ impl TabViewer for Viewer<'_> {
                 }
                 false
             };
-        self.input.game_focus = response.has_focus() && !self.gizmo.dragging();
+        self.input.game_focus =
+            response.has_focus() && !self.gizmo.dragging() && !self.input.navigation.blocked;
         if clicked
             && self.input_allowed
             && !blocked
-            && !self.flying
+            && !reserved
             && !secondary_down
             && let Some(position) = response.interact_pointer_pos()
             && rect.contains(position)
         {
-            let uv = (position - rect.min) / rect.size();
-            self.input.pick_uv = Some(Vec2::new(uv.x, uv.y));
-        }
-        if self.input.hovered {
-            let (start_flight, scroll_points) = ui.input(|input| {
-                let secondary = PointerButton::Secondary;
-                let pressed_here = input.pointer.button_pressed(secondary)
-                    && input.pointer.button_down(secondary)
-                    && input
-                        .pointer
-                        .press_origin()
-                        .is_some_and(|pos| rect.contains(pos));
-                (pressed_here, input.smooth_scroll_delta().y)
-            });
-            if self.input_allowed && !self.gizmo.dragging() {
-                self.input.start_flight = start_flight;
-                self.input.scroll_points = if blocked { 0.0 } else { scroll_points };
-            }
+            self.input.pick_uv = Some(pointer_uv(rect, position));
         }
     }
 }
@@ -343,9 +573,23 @@ fn viewport_header(
     settings: &mut ViewportSettings,
     stats: RenderStats,
     gizmo: &mut ViewportGizmo,
+    look_scale: &mut f32,
 ) {
     ui.horizontal_wrapped(|ui| {
         gizmo.controls(ui);
+        ui.separator();
+        ui.scope(|ui| {
+            ui.spacing_mut().slider_width = 64.0;
+            ui.add(
+                egui::Slider::new(look_scale, 0.25..=2.0)
+                    .text("Look")
+                    .suffix("×"),
+            )
+            .on_hover_text("Flight and orbit look sensitivity.");
+        });
+        ui.label("?").on_hover_text(
+            "Right mouse + mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor",
+        );
         ui.separator();
         ui.label("MSAA");
         ui.selectable_value(&mut settings.msaa, false, "1×");
@@ -386,8 +630,8 @@ fn viewport_header(
     });
 }
 
-fn history_shortcut(ctx: &egui::Context, flying: bool) -> Option<bool> {
-    if flying || ctx.text_edit_focused() {
+fn history_shortcut(ctx: &egui::Context, navigating: bool) -> Option<bool> {
+    if navigating || ctx.text_edit_focused() {
         return None;
     }
     use egui::{Key, Modifiers};
@@ -430,6 +674,7 @@ mod tests {
             ..Default::default()
         };
         let mut gizmo = ViewportGizmo::default();
+        let mut look_scale = 1.0;
         let mut draw_header = |events| {
             let full = ctx.run_ui(
                 egui::RawInput {
@@ -440,7 +685,15 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| viewport_header(ui, &mut settings, RenderStats::default(), &mut gizmo),
+                |ui| {
+                    viewport_header(
+                        ui,
+                        &mut settings,
+                        RenderStats::default(),
+                        &mut gizmo,
+                        &mut look_scale,
+                    )
+                },
             );
             let position = full.shapes.iter().find_map(|paint| match &paint.shape {
                 Shape::Text(text) if text.galley.text() == "Cascade colors" => {
@@ -550,8 +803,8 @@ mod tests {
             },
         );
         full.textures_delta.clear();
-        assert!((200..750).contains(&input.pixels[0]));
-        assert!((100..480).contains(&input.pixels[1]));
+        assert!((200..750).contains(&input.pixels[0]), "{:?}", input.pixels);
+        assert!((100..480).contains(&input.pixels[1]), "{:?}", input.pixels);
         let texture_meshes = ctx
             .tessellate(full.shapes, full.pixels_per_point)
             .iter()
@@ -588,7 +841,7 @@ mod tests {
                 },
             );
             output.drop_without_applying_deltas();
-            captured
+            (captured, dock.take_scroll())
         };
         let outside = pos2(60.0, 150.0);
         let inside = pos2(480.0, 230.0);
@@ -606,16 +859,259 @@ mod tests {
         };
         step(Vec::new());
         step(vec![Event::PointerMoved(outside)]);
-        let other_panel = step(vec![wheel(MouseWheelUnit::Line), secondary(outside, true)]);
-        assert!(!other_panel.start_flight);
-        assert_eq!(other_panel.scroll_points, 0.0);
+        let (other_panel, scroll) =
+            step(vec![wheel(MouseWheelUnit::Line), secondary(outside, true)]);
+        assert!(!other_panel.navigation.start_flight);
+        assert!(scroll.is_empty());
         step(vec![secondary(outside, false), Event::PointerMoved(inside)]);
-        let over_viewport = step(vec![wheel(MouseWheelUnit::Point), secondary(inside, true)]);
-        assert!(over_viewport.start_flight);
-        assert!(over_viewport.scroll_points > 0.0);
-        assert!(!step(vec![secondary(inside, false)]).start_flight);
+        assert_eq!(step(vec![wheel(MouseWheelUnit::Line)]).1[0].steps, 1.0);
+        assert_eq!(
+            step(vec![wheel(MouseWheelUnit::Point)]).1[0].steps,
+            1.0 / 40.0
+        );
+        let (over_viewport, scroll) =
+            step(vec![wheel(MouseWheelUnit::Point), secondary(inside, true)]);
+        assert!(over_viewport.navigation.start_flight);
+        assert!(scroll.is_empty());
+        assert!(
+            !step(vec![secondary(inside, false)])
+                .0
+                .navigation
+                .start_flight
+        );
         Ok(())
     }
+
+    #[test]
+    fn navigation_claims_pointer_and_undo_from_press_through_release() -> anyhow::Result<()> {
+        use egui::{Key, Modifiers, pos2, vec2};
+
+        let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+        let selection = state.selected;
+        let ctx = egui::Context::default();
+        let mut step = |events: Vec<Event>, modifiers| {
+            let mut captured = ViewportInput::default();
+            let events = std::iter::once(Event::ModifiersChanged(modifiers))
+                .chain(events)
+                .collect();
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    captured = dock.show(
+                        ui,
+                        TextureId::User(3),
+                        &mut state,
+                        false,
+                        EditorCamera::default(),
+                        8192,
+                    )
+                },
+            )
+            .drop_without_applying_deltas();
+            (
+                captured,
+                state.selected,
+                state.scene().entity_count(),
+                dock.gizmo.dragging(),
+            )
+        };
+        let viewport = pos2(475.0, 235.0);
+        let hierarchy = pos2(55.0, 150.0);
+        let button = |pos, button, pressed, modifiers| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let undo = || Event::Key {
+            key: Key::Z,
+            physical_key: Some(Key::Z),
+            pressed: true,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let middle = PointerButton::Middle;
+        let left = PointerButton::Primary;
+        step(vec![], Modifiers::NONE);
+        step(vec![Event::PointerMoved(hierarchy)], Modifiers::NONE);
+        assert!(
+            step(
+                vec![button(hierarchy, middle, true, Modifiers::NONE)],
+                Modifiers::NONE
+            )
+            .0
+            .navigation
+            .drag
+            .is_none()
+        );
+        step(
+            vec![
+                button(hierarchy, middle, false, Modifiers::NONE),
+                Event::PointerMoved(viewport),
+            ],
+            Modifiers::NONE,
+        );
+
+        // The route is decided before history/gizmo/game handlers, even if the
+        // Undo key and the first button-down are delivered in the same frame.
+        let (start, _, count, gizmo_drag) = step(
+            vec![button(viewport, middle, true, Modifiers::NONE), undo()],
+            ctrl,
+        );
+        assert_eq!(
+            start
+                .navigation
+                .drag
+                .expect("middle click starts orbit")
+                .mode,
+            DragMode::Orbit
+        );
+        assert!(!start.game_focus && !gizmo_drag);
+        assert_eq!(count, 1);
+        let (drag, _, count, gizmo_drag) = step(vec![Event::PointerMoved(hierarchy), undo()], ctrl);
+        let drag = drag
+            .navigation
+            .drag
+            .expect("drag continues outside the viewport");
+        assert_eq!(drag.mode, DragMode::Orbit);
+        assert_eq!(
+            drag.points,
+            Vec2::new(hierarchy.x - viewport.x, hierarchy.y - viewport.y)
+        );
+        assert_eq!(count, 1);
+        assert!(!gizmo_drag);
+        assert!(
+            !step(vec![button(hierarchy, middle, false, ctrl)], ctrl)
+                .0
+                .navigation
+                .dragging
+        );
+        step(vec![Event::PointerMoved(viewport)], ctrl);
+        assert_eq!(
+            step(vec![button(viewport, middle, true, ctrl)], ctrl)
+                .0
+                .navigation
+                .drag
+                .expect("Ctrl+middle starts pan")
+                .mode,
+            DragMode::Pan,
+        );
+        step(vec![button(viewport, middle, false, ctrl)], ctrl);
+
+        let (start, selected, _, gizmo_drag) = step(
+            vec![button(viewport, left, true, Modifiers::ALT)],
+            Modifiers::ALT,
+        );
+        assert_eq!(
+            start.navigation.drag.expect("Alt+left starts orbit").mode,
+            DragMode::Orbit
+        );
+        assert!(!gizmo_drag);
+        assert_eq!(selected, selection);
+        let (release, selected, count, gizmo_drag) = step(
+            vec![button(viewport, left, false, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        assert!(release.pick_uv.is_none());
+        assert!(release.navigation.blocked && !release.game_focus && !gizmo_drag);
+        assert_eq!(selected, selection);
+        assert_eq!(count, 1);
+        // Undo has not been consumed by a UI mutation; it is available again
+        // after navigation is released.
+        assert_eq!(step(vec![undo()], ctrl).2, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn hierarchy_click_cannot_change_selection_during_an_orbit() -> anyhow::Result<()> {
+        use anyhow::Context;
+        use egui::{Modifiers, Shape, pos2, vec2};
+
+        fn label_center(shape: &Shape, label: &str) -> Option<Pos2> {
+            match shape {
+                Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                Shape::Vec(shapes) => shapes.iter().find_map(|shape| label_center(shape, label)),
+                _ => None,
+            }
+        }
+
+        let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+        let cube = state
+            .selected
+            .context("the cube was selected on creation")?;
+        state.create_entity(None, Some(crate::state::Primitive::Sphere))?;
+        let sphere = state
+            .selected
+            .context("the sphere was selected on creation")?;
+        let ctx = egui::Context::default();
+        let mut step = |events| {
+            let mut input = ViewportInput::default();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    input = dock.show(
+                        ui,
+                        TextureId::User(3),
+                        &mut state,
+                        false,
+                        EditorCamera::default(),
+                        8192,
+                    )
+                },
+            );
+            let centers = ["Cube", "Sphere"].map(|label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| label_center(&shape.shape, label))
+            });
+            output.drop_without_applying_deltas();
+            (input, state.selected, centers)
+        };
+        let [cube_row, sphere_row] = step(vec![]).2;
+        let cube_row = cube_row.context("the Hierarchy draws the cube row")?;
+        let sphere_row = sphere_row.context("the Hierarchy draws the sphere row")?;
+        let button = |pos, button, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let press = |pos, which| vec![Event::PointerMoved(pos), button(pos, which, true)];
+        let release = |pos, which| vec![button(pos, which, false)];
+        let left = PointerButton::Primary;
+        let middle = PointerButton::Middle;
+        let viewport = pos2(475.0, 235.0);
+        step(press(cube_row, left));
+        assert_eq!(step(release(cube_row, left)).1, Some(cube));
+
+        assert!(step(press(viewport, middle)).0.navigation.dragging);
+        step(press(sphere_row, left));
+        let (input, selected, _) = step(release(sphere_row, left));
+        assert!(input.navigation.dragging);
+        assert_eq!(selected, Some(cube));
+
+        step(release(sphere_row, middle));
+        step(press(sphere_row, left));
+        assert_eq!(step(release(sphere_row, left)).1, Some(sphere));
+        Ok(())
+    }
+
     #[test]
     fn viewport_pick_requires_a_short_primary_click_and_no_flight() -> anyhow::Result<()> {
         use egui::{Event, Modifiers, pos2, vec2};
