@@ -15,7 +15,13 @@ mod stats;
 mod toolbar;
 mod undo;
 
-use std::{process::ExitCode, sync::Arc, time::Instant};
+use std::{
+    env,
+    num::NonZeroU64,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use camera::{CameraDrag, CameraInput, CameraZoom, EditorCamera};
@@ -81,6 +87,35 @@ struct PickFrame {
 enum WindowFailure {
     Gpu(anyhow::Error),
     Other(anyhow::Error),
+}
+
+const GPU_LOSS_ENV: &str = "ENGINE_EDITOR_SIMULATE_GPU_LOSS_SECS";
+
+struct GpuLossSimulation {
+    started: Instant,
+    delay: Duration,
+}
+
+impl GpuLossSimulation {
+    fn from_env() -> Option<Self> {
+        let value = env::var_os(GPU_LOSS_ENV)?;
+        let Some(delay) = value.to_str().and_then(parse_gpu_loss_delay) else {
+            tracing::warn!("{GPU_LOSS_ENV} must be a positive integer in seconds; ignoring it");
+            return None;
+        };
+        tracing::warn!("GPU loss will be simulated in {} s", delay.as_secs());
+        Some(Self {
+            started: Instant::now(),
+            delay,
+        })
+    }
+}
+
+fn parse_gpu_loss_delay(seconds: &str) -> Option<Duration> {
+    seconds
+        .parse::<NonZeroU64>()
+        .ok()
+        .map(|value| Duration::from_secs(value.get()))
 }
 
 impl EditorWindow {
@@ -325,6 +360,7 @@ impl EditorWindow {
         &mut self,
         event_loop: &ActiveEventLoop,
         state: &mut EditorState,
+        gpu_loss: Option<&GpuLossSimulation>,
     ) -> Result<(), WindowFailure> {
         if !self.drawable() {
             return Ok(());
@@ -534,6 +570,12 @@ impl EditorWindow {
         for id in &free_after_present {
             self.egui_renderer.free_texture(id);
         }
+        if gpu_loss.is_some_and(|simulation| simulation.started.elapsed() >= simulation.delay) {
+            // Present and egui cleanup are complete. Take the normal error path
+            // before any queued event can touch the destroyed device.
+            self.gpu.simulate_device_loss();
+            self.gpu.check_device().map_err(WindowFailure::Gpu)?;
+        }
         Ok(())
     }
 }
@@ -543,6 +585,7 @@ struct EditorApp {
     window: Option<EditorWindow>,
     error: Option<anyhow::Error>,
     parallel_culling_ready: bool,
+    gpu_loss: Option<GpuLossSimulation>,
 }
 
 impl EditorApp {
@@ -562,7 +605,7 @@ impl EditorApp {
                             path.display()
                         );
                     }
-                    Ok(None) => {}
+                    Ok(None) => tracing::info!("No unsaved scene changes; no recovery copy needed"),
                     Err(error) => {
                         tracing::error!(error = %format_args!("{error:#}"), "Could not save scene recovery copy");
                         eprintln!("engine_editor: could not save scene recovery copy: {error:#}");
@@ -687,7 +730,9 @@ impl ApplicationHandler for EditorApp {
                 window.stop_flight();
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = window.redraw(event_loop, &mut self.state) {
+                if let Err(error) =
+                    window.redraw(event_loop, &mut self.state, self.gpu_loss.as_ref())
+                {
                     self.fail(event_loop, error);
                 }
             }
@@ -727,6 +772,7 @@ impl ApplicationHandler for EditorApp {
 
 fn run() -> Result<()> {
     let log_buffer = logging::install(512).context("installing tracing")?;
+    let gpu_loss = GpuLossSimulation::from_env();
     let parallel_culling_ready = match engine_render::initialize_culling_workers() {
         Ok(()) => true,
         Err(error) => {
@@ -740,6 +786,7 @@ fn run() -> Result<()> {
         window: None,
         error: None,
         parallel_culling_ready,
+        gpu_loss,
     };
     event_loop
         .run_app(&mut app)
@@ -764,6 +811,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_loss_delay_requires_positive_integer_seconds() {
+        assert_eq!(parse_gpu_loss_delay("5"), Some(Duration::from_secs(5)));
+        assert_eq!(
+            parse_gpu_loss_delay("18446744073709551615"),
+            Some(Duration::from_secs(u64::MAX))
+        );
+        for invalid in ["0", "nonsense", "", "-5", "1.5", "18446744073709551616"] {
+            assert_eq!(parse_gpu_loss_delay(invalid), None, "{invalid:?}");
+        }
+    }
 
     #[test]
     fn prefers_gamma_8_bit_targets_and_otherwise_preserves_surface_order() -> Result<()> {

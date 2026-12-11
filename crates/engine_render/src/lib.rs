@@ -239,6 +239,14 @@ impl GpuContext {
         Ok((gpu, window_surface))
     }
 
+    /// Debug aid: destroy the device and set the same flag as an unexpected loss.
+    /// Call only once rendering for the current frame has finished.
+    pub fn simulate_device_loss(&self) {
+        tracing::error!("GPU device lost (simulated)");
+        self.device.destroy();
+        self.failed.store(true, Ordering::Release);
+    }
+
     /// Check the device callbacks' failure flag without calling into wgpu.
     pub fn check_device(&self) -> Result<()> {
         ensure!(
