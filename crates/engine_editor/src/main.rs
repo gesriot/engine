@@ -319,7 +319,6 @@ impl EditorWindow {
                     held(KeyCode::KeyW) - held(KeyCode::KeyS),
                 ),
                 mouse_motion: std::mem::take(&mut self.motion),
-                look_scale: self.dock.look_scale(),
                 drag,
                 zoom: None,
             },

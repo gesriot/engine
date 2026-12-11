@@ -52,7 +52,6 @@ pub struct EditorDock {
     gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
     navigation: PointerNavigation,
-    look_scale: f32,
     render_stats: RenderStats,
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
@@ -268,7 +267,6 @@ impl Default for EditorDock {
             gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
             navigation: PointerNavigation::default(),
-            look_scale: 1.0,
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
@@ -279,10 +277,6 @@ impl Default for EditorDock {
 impl EditorDock {
     pub(crate) fn viewport_settings(&self) -> ViewportSettings {
         self.viewport_settings
-    }
-
-    pub(crate) fn look_scale(&self) -> f32 {
-        self.look_scale
     }
 
     pub(crate) fn cancel_navigation(&mut self) {
@@ -344,7 +338,6 @@ impl EditorDock {
             flying,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             navigation: &mut self.navigation,
-            look_scale: &mut self.look_scale,
             settings: &mut self.viewport_settings,
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
@@ -416,7 +409,6 @@ struct Viewer<'a> {
     flying: bool,
     input_allowed: bool,
     navigation: &'a mut PointerNavigation,
-    look_scale: &'a mut f32,
     settings: &'a mut ViewportSettings,
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
@@ -489,7 +481,7 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        viewport_header(ui, self.settings, self.stats, self.gizmo, self.look_scale);
+        viewport_header(ui, self.settings, self.stats, self.gizmo);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
@@ -573,20 +565,10 @@ fn viewport_header(
     settings: &mut ViewportSettings,
     stats: RenderStats,
     gizmo: &mut ViewportGizmo,
-    look_scale: &mut f32,
 ) {
     ui.horizontal_wrapped(|ui| {
         gizmo.controls(ui);
         ui.separator();
-        ui.scope(|ui| {
-            ui.spacing_mut().slider_width = 64.0;
-            ui.add(
-                egui::Slider::new(look_scale, 0.25..=2.0)
-                    .text("Look")
-                    .suffix("×"),
-            )
-            .on_hover_text("Flight and orbit look sensitivity.");
-        });
         ui.label("?").on_hover_text(
             "Right mouse + mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor",
         );
@@ -674,7 +656,6 @@ mod tests {
             ..Default::default()
         };
         let mut gizmo = ViewportGizmo::default();
-        let mut look_scale = 1.0;
         let mut draw_header = |events| {
             let full = ctx.run_ui(
                 egui::RawInput {
@@ -685,15 +666,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| {
-                    viewport_header(
-                        ui,
-                        &mut settings,
-                        RenderStats::default(),
-                        &mut gizmo,
-                        &mut look_scale,
-                    )
-                },
+                |ui| viewport_header(ui, &mut settings, RenderStats::default(), &mut gizmo),
             );
             let position = full.shapes.iter().find_map(|paint| match &paint.shape {
                 Shape::Text(text) if text.galley.text() == "Cascade colors" => {

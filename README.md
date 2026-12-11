@@ -33,6 +33,14 @@ From the repository root, run `cargo run -p engine_runtime` to open the mini-gam
 
 To regenerate the demo assets from source, run `cargo run --locked -p engine_assets --example write_demo_level`, then `cargo run --locked -p engine_game --example write_main_demo`.
 
+Open `scenes/hdr_test.ron` in Asset Browser, or run `cargo run --locked -p engine_runtime -- assets/scenes/hdr_test.ron`, to compare the synthetic HDR sky with four spheres. No external download is needed. To regenerate this set, run:
+
+```sh
+cargo run --locked -p engine_assets --example write_orientation_hdr
+cargo run --locked -p engine_assets --example write_material_spheres
+cargo run --locked -p engine_game --example write_hdr_test
+```
+
 For the V1 rendering stress workload, run `cargo run --release -p engine_runtime -- --stress 50000 --frames 600`. See [BENCHMARKS.md](BENCHMARKS.md) for the CPU workload, measurement details, and results.
 
 ### Checks

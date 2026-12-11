@@ -610,3 +610,97 @@ fn procedural_sky_lights_metallic_roughness_sphere_matrix() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn hdr_panorama_agrees_with_mirror_sphere() -> Result<()> {
+    const NAME: &str = "hdr_panorama_agrees_with_mirror_sphere";
+    const WIDTH: u32 = 801;
+    const HEIGHT: u32 = 501;
+    const RADIUS: f32 = 0.5;
+    const EYE_Z: f32 = 8.0;
+
+    let gpu = test_gpu(NAME)?;
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let mut assets = AssetServer::with_root(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+    )?;
+    let panorama = assets.load_environment_map(&"hdr/orientation_test.hdr".parse()?)?;
+    let mesh = assets.load_mesh(&"models/material_spheres.glb#mesh0.0".parse()?)?;
+    let material = assets.load_material(&"models/material_spheres.glb#mat0".parse()?)?;
+
+    let mut scene = Scene::new();
+    let environment = scene.spawn()?;
+    scene.set_environment(environment, EnvironmentComponent::new(panorama, 550.0))?;
+    let sphere = scene.spawn()?;
+    scene.set_mesh(sphere, MeshComponent::new(mesh, material))?;
+    scene.propagate_transforms();
+
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [WIDTH, HEIGHT]);
+    let eye = Vec3::Z * EYE_Z;
+    let projection = Mat4::perspective_rh(
+        14.0_f32.to_radians(),
+        WIDTH as f32 / HEIGHT as f32,
+        0.1,
+        100.0,
+    );
+    let camera = ViewportCamera {
+        view_projection: projection * Mat4::look_to_rh(eye, Vec3::NEG_Z, Vec3::Y),
+        position: eye,
+    };
+    let frame = PbrFrame {
+        target: (&viewport).into(),
+        scene: &scene,
+        assets: &assets,
+        camera,
+        settings: ViewportSettings {
+            grid: false,
+            ..Default::default()
+        },
+    };
+    let png = render_viewport(&gpu, &mut renderer, frame, &viewport)?;
+    save_png(NAME, &png)?;
+
+    // For a sphere normal (sin(theta), 0, cos(theta)), the perspective
+    // reflection points along +X when its Z component is zero:
+    // EYE_Z * cos(2 * theta) = RADIUS * cos(theta). Solve for cos(theta);
+    // using 45 degrees would assume the view ray is orthographic.
+    let cos_theta = (RADIUS + (RADIUS * RADIUS + 8.0 * EYE_Z * EYE_Z).sqrt()) / (4.0 * EYE_Z);
+    let point = RADIUS * Vec3::new((1.0 - cos_theta * cos_theta).sqrt(), 0.0, cos_theta);
+    let clip = camera.view_projection * point.extend(1.0);
+    let right_x = ((0.5 + 0.5 * clip.x / clip.w) * WIDTH as f32).floor() as u32;
+    let left_x = WIDTH - 1 - right_x;
+    let sample = |x| rgb_patch(&png, [x, HEIGHT / 2]);
+
+    // Use hue margins, not exact RGB bytes, so legitimate differences in
+    // cubemap filtering and tone mapping across backends are tolerated.
+    let backgrounds = [sample(WIDTH / 8), sample(7 * WIDTH / 8)];
+    let center = sample(WIDTH / 2);
+    let (right, left) = (sample(right_x), sample(left_x));
+    eprintln!(
+        "{NAME}: backdrop (-Z) {backgrounds:?}; center (+Z) {center:?}; right (+X) x={right_x} {right:?}; left (-X) x={left_x} {left:?}"
+    );
+    for gold in backgrounds {
+        assert!(
+            gold.x > gold.y + 15.0 && gold.y > gold.z + 60.0,
+            "-Z background must be gold, got {gold:?}"
+        );
+    }
+    assert!(
+        center.z > center.x + 65.0 && center.z > center.y + 55.0,
+        "mirror center must reflect the blue +Z panel, got {center:?}"
+    );
+    assert!(
+        right.x > right.y + 65.0 && right.x > right.z + 65.0,
+        "mirror right must reflect the red +X panel, got {right:?}"
+    );
+    assert!(
+        left.y > left.x + 65.0 && left.y > left.z + 65.0,
+        "mirror left must reflect the green -X panel, got {left:?}"
+    );
+    for rgb in [backgrounds[0], backgrounds[1], center, right, left] {
+        assert!(rgb.max_element() < 249.0, "panel must not clip: {rgb:?}");
+    }
+    Ok(())
+}

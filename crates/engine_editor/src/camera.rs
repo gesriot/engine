@@ -77,28 +77,14 @@ pub(crate) struct CameraZoom {
     pub(crate) steps: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct CameraInput {
     pub flying: bool,
     /// x: right, y: world up, z: forward; each component is in [-1, 1].
     pub movement: Vec3,
     pub mouse_motion: Vec2,
-    pub look_scale: f32,
     pub drag: Option<CameraDrag>,
     pub zoom: Option<CameraZoom>,
-}
-
-impl Default for CameraInput {
-    fn default() -> Self {
-        Self {
-            flying: false,
-            movement: Vec3::ZERO,
-            mouse_motion: Vec2::ZERO,
-            look_scale: 1.0,
-            drag: None,
-            zoom: None,
-        }
-    }
 }
 
 pub(crate) fn default_pivot_distance() -> f32 {
@@ -128,7 +114,7 @@ pub(crate) fn choose_pivot(
 pub fn advance(mut camera: EditorCamera, input: CameraInput, delta: Duration) -> EditorCamera {
     if input.flying {
         if input.mouse_motion.is_finite() && input.mouse_motion != Vec2::ZERO {
-            let angle = input.mouse_motion * (input.look_scale * MOUSE_RADIANS_PER_COUNT);
+            let angle = input.mouse_motion * MOUSE_RADIANS_PER_COUNT;
             camera.yaw = (camera.yaw + angle.x).rem_euclid(std::f32::consts::TAU);
             camera.pitch = (camera.pitch - angle.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
         }
@@ -140,7 +126,7 @@ pub fn advance(mut camera: EditorCamera, input: CameraInput, delta: Duration) ->
     } else if let Some(drag) = input.drag {
         match drag {
             CameraDrag::Orbit { pivot, points } if points.is_finite() && points != Vec2::ZERO => {
-                let angle = points * (input.look_scale * ORBIT_RADIANS_PER_POINT);
+                let angle = points * ORBIT_RADIANS_PER_POINT;
                 let pitch = (camera.pitch - angle.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
                 camera.yaw = (camera.yaw + angle.x).rem_euclid(std::f32::consts::TAU);
                 // The yaw convention is positive towards +X. Apply that
@@ -439,36 +425,5 @@ mod tests {
             DEFAULT_POSITION + EditorCamera::default().forward() * default_pivot_distance(),
             DEFAULT_TARGET,
         );
-    }
-
-    #[test]
-    fn look_scale_applies_to_flight_counts_and_orbit_points() {
-        let mouse_motion = Vec2::new(100.0, -200.0);
-        let scaled = advance(
-            neutral(),
-            CameraInput {
-                flying: true,
-                mouse_motion,
-                look_scale: 0.5,
-                ..Default::default()
-            },
-            Duration::ZERO,
-        );
-        near(scaled.yaw, 0.075);
-        near(scaled.pitch, 0.15);
-        let orbit = advance(
-            neutral(),
-            CameraInput {
-                look_scale: 2.0,
-                drag: Some(CameraDrag::Orbit {
-                    pivot: -Vec3::Z,
-                    points: Vec2::new(50.0, 10.0),
-                }),
-                ..Default::default()
-            },
-            Duration::ZERO,
-        );
-        near(orbit.yaw, 30.0_f32.to_radians());
-        near(orbit.pitch, -6.0_f32.to_radians());
     }
 }
