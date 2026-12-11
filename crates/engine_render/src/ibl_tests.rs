@@ -29,7 +29,7 @@ struct PendingReadback {
     row_pitch: u32,
 }
 
-struct HdrImage {
+pub(crate) struct HdrImage {
     width: u32,
     height: u32,
     layers: u32,
@@ -37,7 +37,7 @@ struct HdrImage {
 }
 
 impl HdrImage {
-    fn pixel(&self, layer: u32, x: u32, y: u32) -> [f32; 4] {
+    pub(crate) fn pixel(&self, layer: u32, x: u32, y: u32) -> [f32; 4] {
         self.pixels[((layer * self.height + y) * self.width + x) as usize]
     }
 }
@@ -62,7 +62,7 @@ impl PendingReadback {
         let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let row_pitch = (extent.width * channels as u32 * 2).div_ceil(alignment) * alignment;
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("linear IBL texture readback"),
+            label: Some("linear HDR texture readback"),
             size: u64::from(row_pitch)
                 * u64::from(extent.height)
                 * u64::from(extent.depth_or_array_layers),
@@ -135,6 +135,13 @@ impl PendingReadback {
 
 fn encoder(gpu: &GpuContext) -> wgpu::CommandEncoder {
     gpu.device.create_command_encoder(&Default::default())
+}
+
+pub(crate) fn read_linear_hdr(gpu: &GpuContext, texture: &wgpu::Texture) -> Result<HdrImage> {
+    let mut command = encoder(gpu);
+    let pending = PendingReadback::copy(gpu, &mut command, texture, 0)?;
+    gpu.queue.submit([command.finish()]);
+    pending.resolve(gpu)
 }
 
 // WGPU cube-array order, independent of the equirectangular shader's mapping.

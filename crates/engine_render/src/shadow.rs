@@ -79,10 +79,10 @@ impl ShadowMap {
         let comparison = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("directional shadow depth comparison"),
             compare: Some(wgpu::CompareFunction::LessEqual),
-            // The shader takes nine discrete taps. Hardware point comparison
-            // keeps that footprint the same across backends.
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
+            // Filter comparison results, not the stored depth. The shader
+            // offsets nine bilinear taps around the fractional receiver.
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()

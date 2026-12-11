@@ -79,7 +79,7 @@ impl Default for ViewportSettings {
             grid: true,
             ev100: 9.7,
             parallel_culling: true,
-            shadow_distance: 320.0,
+            shadow_distance: 100.0,
             shadow_split_lambda: DEFAULT_CASCADE_SPLIT_LAMBDA,
             shadow_debug_cascades: false,
             collider_wireframe: false,
@@ -350,12 +350,10 @@ impl HdrTarget {
                 .create_view(&Default::default())
         };
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let resolved = view(
-            "linear HDR resolve",
-            HDR,
-            1,
-            attachment | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let resolved_usage = attachment | wgpu::TextureUsages::TEXTURE_BINDING;
+        #[cfg(test)]
+        let resolved_usage = resolved_usage | wgpu::TextureUsages::COPY_SRC;
+        let resolved = view("linear HDR resolve", HDR, 1, resolved_usage);
         let multisampled =
             (samples != 1).then(|| view("multisampled HDR", HDR, samples, attachment));
         let depth = view("viewport depth", DEPTH, samples, attachment);
@@ -1040,6 +1038,12 @@ impl PbrRenderer {
     #[cfg(test)]
     pub(crate) fn set_single_cascade_reference_for_test(&mut self, enabled: bool) {
         self.single_cascade_reference = enabled;
+    }
+
+    /// Read linear lighting before the tone map when measuring shadow visibility.
+    #[cfg(test)]
+    pub(crate) fn resolved_hdr_for_test(&self) -> Option<&wgpu::Texture> {
+        self.hdr.as_ref().map(|target| target.resolved.texture())
     }
 
     pub fn encode(

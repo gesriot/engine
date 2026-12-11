@@ -434,6 +434,9 @@ fn csm_debug_colors_cover_200m_scene() -> Result<()> {
         grid: false,
         msaa: false,
         shadow_debug_cascades: true,
+        // The four fixture probes span 150 m; don't depend on the
+        // user's default shadow-distance setting.
+        shadow_distance: 320.0,
         ..Default::default()
     };
     let tinted = frame_with_settings(
@@ -733,7 +736,7 @@ fn csm_lit_vertical_faces_have_no_self_shadow_pattern() -> Result<()> {
                 "cascade {cascade}, angle {angle}°: spread {spread}/255, max delta {max_error}/255"
             );
             eprintln!("{name}: {sample}");
-            if spread > 1 || max_error > 1 || min.into_iter().min().unwrap_or(0) < 40 {
+            if spread != 0 || max_error > 1 || min.into_iter().min().unwrap_or(0) < 40 {
                 errors.push(sample);
             }
         }
@@ -743,6 +746,139 @@ fn csm_lit_vertical_faces_have_no_self_shadow_pattern() -> Result<()> {
     ensure!(
         errors.is_empty(),
         "self-shadow pattern on lit faces: {errors:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn default_editor_cascade_texel_uses_the_shorter_shadow_range() -> Result<()> {
+    // Match EditorCamera's default pose and lens; compare at 1920x1080.
+    let camera = camera(
+        Vec3::new(3.4, 2.6, 4.5),
+        Vec3::new(0.0, 0.45, 0.0),
+        Mat4::perspective_rh(60.0_f32.to_radians(), 16.0 / 9.0, 0.1, 1000.0),
+    );
+    let settings = ViewportSettings::default();
+    let fit = |distance| {
+        crate::shadow_math::fit_directional_cascades(
+            camera,
+            Vec3::new(0.4, -1.0, 0.5),
+            distance,
+            settings.shadow_split_lambda,
+            None,
+            crate::shadow::RESOLUTION,
+        )
+        .context("the default editor camera has a finite shadow fit")
+    };
+    let previous = fit(320.0)?;
+    let current = fit(settings.shadow_distance)?;
+    let old_texel = previous.cascades[0].texel_world_size;
+    let new_texel = current.cascades[0].texel_world_size;
+    eprintln!("default editor cascade (1920×1080): {old_texel:.6} -> {new_texel:.6} m/texel");
+    assert_eq!(settings.shadow_distance, 100.0);
+    assert!(new_texel < old_texel / 3.0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a native graphics adapter, but not a display server"]
+fn cube_shadow_edge_is_smooth_across_texels() -> Result<()> {
+    let name = "cube_shadow_edge_is_smooth_across_texels";
+    let gpu = test_gpu(name)?;
+    const SIDE: u32 = 769;
+    const HALF: f32 = 0.68;
+    const DISTANCE: f32 = 320.0;
+    let mut viewport = ViewportTarget::new(&gpu.device);
+    viewport.resize(&gpu.device, [SIDE; 2]);
+    let assets = AssetServer::new()?;
+    let sun = Vec3::new(-0.8, 1.2, 0.6).normalize();
+    let mut scene = lighting(&assets, sun)?;
+    floor(&mut scene, &assets)?;
+    instance(
+        &mut scene,
+        &assets,
+        "builtin://cube",
+        Transform {
+            position: Vec3::Y * 0.5,
+            ..Default::default()
+        },
+    )?;
+    scene.propagate_transforms();
+
+    // The +X edge of the cube's top casts an isolated straight edge along
+    // world Z, well beyond the real cube silhouette in this close-up.
+    let center = Vec3::new(0.5 - sun.x / sun.y, 0.0, -sun.z / sun.y);
+    let camera = camera(
+        center + Vec3::new(0.0, 5.0, 0.5),
+        center,
+        Mat4::orthographic_rh(-HALF, HALF, -HALF, HALF, 0.1, 350.0),
+    );
+    let fit = crate::shadow_math::fit_directional_cascades(
+        camera,
+        -sun,
+        DISTANCE,
+        ViewportSettings::default().shadow_split_lambda,
+        None,
+        crate::shadow::RESOLUTION,
+    )
+    .context("the close-up camera has a finite shadow fit")?;
+    assert!((fit.splits[0]..fit.blend_starts[0]).contains(&camera.position.distance(center)));
+    let light_view = Mat4::look_to_rh(Vec3::ZERO, -sun, Vec3::Y);
+    let edge = light_view.transform_vector3(Vec3::Z).truncate();
+    let angle = edge.y.abs().atan2(edge.x.abs()).to_degrees();
+    let scan = light_view.transform_vector3(Vec3::X).truncate();
+    let pixels_per_texel =
+        fit.cascades[0].texel_world_size / (scan.length() * (2.0 * HALF / SIDE as f32));
+    assert!((28.0..32.0).contains(&angle));
+    assert!(pixels_per_texel >= 4.0);
+
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let shadowed = frame(
+        &gpu,
+        &mut renderer,
+        &viewport,
+        &scene,
+        &assets,
+        camera,
+        DISTANCE,
+    )?;
+    save_png(name, &shadowed)?;
+    let linear = |renderer: &PbrRenderer| {
+        let hdr = renderer
+            .resolved_hdr_for_test()
+            .context("the rendered HDR color is available")?;
+        crate::ibl_tests::read_linear_hdr(&gpu, hdr)
+    };
+    let shadowed = linear(&renderer)?;
+    frame(&gpu, &mut renderer, &viewport, &scene, &assets, camera, 0.0)?;
+    let lit = linear(&renderer)?;
+    let point = |offset| projected_pixel(camera, center + Vec3::X * offset, [SIDE; 2]);
+    let [start, y] = point(-0.13)?;
+    let [end, end_y] = point(0.13)?;
+    assert_eq!(y, end_y, "the scan crosses the edge perpendicularly");
+    let profile = (start..=end)
+        .map(|x| {
+            // No IBL or emission: the ratio against the same unshadowed
+            // receiver is visibility in linear light, not an sRGB luma ratio.
+            let unshadowed = lit.pixel(0, x, y)[0];
+            ensure!(unshadowed > 0.1, "the scan must cover lit floor");
+            Ok(shadowed.pixel(0, x, y)[0] / unshadowed)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert!(profile[0] <= 0.01 && profile[profile.len() - 1] >= 0.99);
+    let min_step = profile.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::min);
+    let max_step = profile.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max);
+    eprintln!(
+        "{name}: {angle:.2}° edge, {pixels_per_texel:.2} px per texel, min/max visibility step {min_step:.5}/{max_step:.5}"
+    );
+    // Half-float radiance division can add less than 0.002 of roundoff.
+    assert!(
+        min_step >= -0.002,
+        "non-monotone visibility step {min_step}"
+    );
+    assert!(
+        max_step <= 0.15,
+        "visibility jump {max_step} is larger than 0.15"
     );
     Ok(())
 }

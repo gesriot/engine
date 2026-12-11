@@ -224,9 +224,8 @@ fn cascade_visibility(
         return 1.0;
     }
 
-    // Compare the receiver plane at the center of each sampled texel, rather
-    // than comparing all nine samples to the unadjusted fragment depth. The
-    // plane equation along the light ray gives dz/dxy = dot(N, XY) / cos(N,L).
+    // Evaluate the receiver plane at each actual, fractional tap position.
+    // The plane equation along the light ray gives dz/dxy = dot(N, XY) / cos(N,L).
     // Texture V increases in the opposite direction from light-space +Y.
     let light_x = vec3<f32>(light_projection[0].x, light_projection[1].x, light_projection[2].x);
     let light_v = -vec3<f32>(light_projection[0].y, light_projection[1].y, light_projection[2].y);
@@ -236,21 +235,26 @@ fn cascade_visibility(
     let bias_depth = max(depth_per_texel * SHADOW_CONSTANT_BIAS_TEXELS, SHADOW_DEPTH_BIAS_FLOOR);
     let dimensions = vec2<f32>(textureDimensions(shadow_map, 0));
     let surface_texel = uv * dimensions;
-    let nearest_center = floor(surface_texel) + vec2<f32>(0.5);
-    let center_depth = ndc.z + dot(slope, nearest_center - surface_texel) - bias_depth;
+    // The hardware compares all four texels of a linear tap to the same
+    // reference depth. The maximum upstream change across a linear footprint
+    // is one texel of slope along each axis. This conservative guard keeps
+    // steep lit surfaces from shadowing themselves and does not jump when a
+    // tap crosses a texel center.
+    let footprint_bias = abs(slope.x) + abs(slope.y);
+    let receiver_depth = ndc.z - footprint_bias - bias_depth;
     let reciprocal_dimensions = 1.0 / dimensions;
 
     var visibility = 0.0;
     for (var y = -1; y <= 1; y += 1) {
         for (var x = -1; x <= 1; x += 1) {
             let step = vec2<f32>(f32(x), f32(y));
-            let center = nearest_center + step;
-            if all(center >= vec2<f32>(0.0)) && all(center < dimensions) {
+            let tap = surface_texel + step;
+            if all(tap >= vec2<f32>(0.0)) && all(tap < dimensions) {
                 // Explicit level 0 does not need implicit derivatives, so
                 // neighboring fragments may legitimately choose different layers.
                 visibility += textureSampleCompareLevel(
-                    shadow_map, shadow_sampler, center * reciprocal_dimensions, i32(layer),
-                    clamp(center_depth + dot(slope, step), 0.0, 1.0),
+                    shadow_map, shadow_sampler, tap * reciprocal_dimensions, i32(layer),
+                    clamp(receiver_depth + dot(slope, step), 0.0, 1.0),
                 );
             } else {
                 visibility += 1.0;
