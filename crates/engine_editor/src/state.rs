@@ -9,15 +9,16 @@ use engine_core::{InputState, Key, logging::LogBuffer};
 use engine_game::{Simulation, SimulationTimings};
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
-    SerializeContext, Tag, Uuid,
+    SerializeContext, Tag, Transform, Uuid,
 };
+use glam::{DMat4, Vec3};
 
 use crate::{
     asset_browser::AssetBrowser,
     console::Console,
     inspector::{InspectorRegistry, InspectorSession},
     toolbar,
-    undo::{self, EditCoalescer, EditorCommand, Placement, SubtreeSnapshot, UndoStack},
+    undo::{self, EditCoalescer, EditorCommand, ReparentState, SubtreeSnapshot, UndoStack},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -483,10 +484,40 @@ impl EditorState {
         self.finish_edit()?;
         let child = self.resolve(uuid)?;
         let parent = parent.map(|parent| self.resolve(parent)).transpose()?;
-        let before = Placement::capture(self.scene(), uuid)?;
+        let before = ReparentState::capture(self.scene(), uuid)?;
+        let world_pose = if self.scene().parent(child) != parent {
+            let (world, _) = authored_world_matrix(self.scene(), child)?;
+            let (parent_world, parent_singular) = parent
+                .map(|entity| authored_world_matrix(self.scene(), entity))
+                .transpose()?
+                .unwrap_or((DMat4::IDENTITY, false));
+            let inverse = if parent_singular {
+                None
+            } else {
+                parent_world.try_inverse().filter(DMat4::is_finite)
+            };
+            Some((world, inverse))
+        } else {
+            // Reordering siblings must not round-trip their authored TRS.
+            None
+        };
         self.scene_mut().set_parent(child, parent)?;
-        let after = Placement::capture(self.scene(), uuid)?;
-        if before != after {
+        if let Some((world, inverse)) = world_pose {
+            if let Some(inverse) = inverse {
+                let local = reparent_local_pose(uuid, inverse * world, before.local);
+                self.scene_mut().set_transform(child, local)?;
+            } else {
+                tracing::warn!(
+                    %uuid,
+                    "Hierarchy move: new parent world matrix is not invertible; keeping the local transform"
+                );
+            }
+            if self.runtime.is_some() {
+                self.scene_mut().mark_physics_teleport(child)?;
+            }
+        }
+        let after = ReparentState::capture(self.scene(), uuid)?;
+        if before.placement != after.placement {
             self.push(EditorCommand::ReparentEntity {
                 entity: uuid,
                 before,
@@ -543,14 +574,385 @@ impl EditorState {
     }
 }
 
+/// Read current authoritative poses even if transforms changed earlier this
+/// frame. Do not flush dirty flags or disturb interpolated Play poses just to
+/// get the matrices needed by a hierarchy move.
+fn authored_world_matrix(scene: &Scene, mut entity: Entity) -> Result<(DMat4, bool)> {
+    let mut matrix = DMat4::IDENTITY;
+    let mut singular = false;
+    loop {
+        let local = scene
+            .component::<Transform>(entity)
+            .context("a live entity has a local transform")?;
+        // A zero scale at any ancestor makes the world matrix singular, even
+        // if a later rotation and rounding give the product a tiny determinant.
+        singular |= local.scale.cmpeq(Vec3::ZERO).any();
+        matrix = local.matrix().as_dmat4() * matrix;
+        match scene.parent(entity) {
+            Some(parent) => entity = parent,
+            None => return Ok((matrix, singular)),
+        }
+    }
+}
+
+fn reparent_local_pose(uuid: Uuid, matrix: DMat4, old: Transform) -> Transform {
+    // Shear cannot be stored in a Transform. Approximate rotation and scale,
+    // but take the translation directly from the target matrix.
+    let position = matrix.w_axis.truncate().as_vec3();
+    let det = matrix.determinant();
+    if matrix.is_finite() && det.is_finite() && det != 0.0 && position.is_finite() {
+        let (scale, rotation, _) = matrix.to_scale_rotation_translation();
+        let scale = scale.as_vec3();
+        let len = rotation.length_squared();
+        if scale.is_finite() && len.is_finite() && len > 0.0 {
+            return Transform {
+                position,
+                rotation: rotation.normalize().as_quat(),
+                scale,
+            };
+        }
+    }
+    tracing::warn!(%uuid, "Hierarchy move: could not decompose the new local transform");
+    Transform {
+        position: if position.is_finite() {
+            position
+        } else {
+            old.position
+        },
+        ..old
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use crate::undo::Placement;
     use engine_assets::MaterialData;
-    use engine_scene::{GlobalTransform, SerializedEntity, Transform};
-    use glam::Vec3;
+    use engine_scene::{
+        GlobalTransform, PhysicsTeleport, PreviousTransform, RenderGlobalTransform,
+        RigidBodyComponent, SerializedEntity,
+    };
+    use glam::{Mat4, Quat};
     use std::collections::BTreeMap;
+    use tracing_subscriber::prelude::*;
+
+    fn spawn_pose(
+        scene: &mut Scene,
+        parent: Option<Entity>,
+        pose: Transform,
+    ) -> Result<(Entity, Uuid)> {
+        let entity = scene.spawn()?;
+        scene.set_transform(entity, pose)?;
+        if parent.is_some() {
+            scene.set_parent(entity, parent)?;
+        }
+        let uuid = scene.uuid(entity).context("fixture has a UUID")?;
+        Ok((entity, uuid))
+    }
+
+    fn global(scene: &Scene, entity: Entity) -> Result<Mat4> {
+        Ok(scene
+            .component::<GlobalTransform>(entity)
+            .context("fixture has a world transform")?
+            .0)
+    }
+
+    fn local(scene: &Scene, entity: Entity) -> Result<Transform> {
+        Ok(*scene
+            .component::<Transform>(entity)
+            .context("fixture has a local transform")?)
+    }
+
+    fn pose_bits(pose: Transform) -> ([u32; 3], [u32; 4], [u32; 3]) {
+        (
+            pose.position.to_array().map(f32::to_bits),
+            pose.rotation.to_array().map(f32::to_bits),
+            pose.scale.to_array().map(f32::to_bits),
+        )
+    }
+
+    fn fixture_local() -> Transform {
+        Transform {
+            position: Vec3::new(-0.0, 1.7, -0.45),
+            rotation: Quat::from_rotation_x(0.31),
+            scale: Vec3::new(0.75, 1.25, 0.5),
+        }
+    }
+
+    #[test]
+    fn reparent_keeps_world_pose_and_undo_redo_restore_exact_local_pose() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let old_parent = Transform {
+            position: Vec3::new(2.0, -1.0, 1.0),
+            rotation: Quat::from_rotation_y(0.65),
+            scale: Vec3::splat(1.5),
+        };
+        let new_parent = Transform {
+            position: Vec3::new(-3.0, 1.0, 2.0),
+            rotation: Quat::from_rotation_z(-0.82),
+            scale: Vec3::splat(2.5),
+        };
+        let old_local = fixture_local();
+        let scene = state.scene_mut();
+        let (old, old_uuid) = spawn_pose(scene, None, old_parent)?;
+        let (new, new_uuid) = spawn_pose(scene, None, new_parent)?;
+        spawn_pose(scene, Some(old), Transform::default())?;
+        let (child, child_uuid) = spawn_pose(scene, Some(old), old_local)?;
+        spawn_pose(scene, Some(old), Transform::default())?;
+        spawn_pose(scene, Some(new), Transform::default())?;
+        let expected_world = old_parent.matrix() * old_local.matrix();
+        // A sibling edit can precede the drag/drop within the same UI frame.
+        // Never read the still-stale GlobalTransform as the pose to preserve.
+        assert_eq!(global(scene, child)?, Mat4::IDENTITY);
+        let before = Placement {
+            parent: Some(old_uuid),
+            index: 1,
+        };
+        let after = Placement {
+            parent: Some(new_uuid),
+            index: 1,
+        };
+
+        state.reparent(child_uuid, Some(new_uuid))?;
+        state.scene_mut().propagate_transforms();
+        assert_eq!(Placement::capture(state.scene(), child_uuid)?, after);
+        assert!(global(state.scene(), child)?.abs_diff_eq(expected_world, 1e-5));
+        let moved = pose_bits(local(state.scene(), child)?);
+        assert_ne!(moved, pose_bits(old_local));
+
+        state.undo_or_redo(false)?;
+        assert!(!state.undo.can_undo(), "one move is exactly one command");
+        assert_eq!(Placement::capture(state.scene(), child_uuid)?, before);
+        assert_eq!(
+            pose_bits(local(state.scene(), child)?),
+            pose_bits(old_local)
+        );
+        state.undo_or_redo(true)?;
+        assert!(!state.undo.can_redo());
+        assert_eq!(Placement::capture(state.scene(), child_uuid)?, after);
+        assert_eq!(pose_bits(local(state.scene(), child)?), moved);
+        Ok(())
+    }
+
+    #[test]
+    fn reparent_under_nonuniform_scale_preserves_position_with_finite_trs() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let old_parent = Transform {
+            position: Vec3::new(8.0, -2.5, 3.0),
+            rotation: Quat::from_rotation_z(0.53),
+            scale: Vec3::new(2.0, 0.5, 3.0),
+        };
+        let new_parent = Transform {
+            position: Vec3::new(-6.0, 5.0, 4.0),
+            rotation: Quat::from_rotation_y(0.77),
+            scale: Vec3::new(0.7, 3.0, 1.5),
+        };
+        let scene = state.scene_mut();
+        let (old, _) = spawn_pose(scene, None, old_parent)?;
+        let (_, new_uuid) = spawn_pose(scene, None, new_parent)?;
+        let (child, child_uuid) = spawn_pose(scene, Some(old), fixture_local())?;
+        scene.propagate_transforms();
+        let world = global(scene, child)?;
+        let full_local = new_parent.matrix().inverse() * world;
+        assert!(
+            full_local
+                .x_axis
+                .truncate()
+                .dot(full_local.y_axis.truncate())
+                .abs()
+                > 0.1
+        );
+        state.reparent(child_uuid, Some(new_uuid))?;
+        state.scene_mut().propagate_transforms();
+        let moved = global(state.scene(), child)?;
+        assert!(local(state.scene(), child)?.matrix().is_finite());
+        assert!(moved.is_finite());
+        assert!(
+            moved
+                .w_axis
+                .truncate()
+                .abs_diff_eq(world.w_axis.truncate(), 1e-4)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reparent_to_root_keeps_world_pose() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let scene = state.scene_mut();
+        let parent = Transform {
+            position: Vec3::new(2.0, 1.0, 4.0),
+            rotation: Quat::from_rotation_y(-0.43),
+            scale: Vec3::splat(1.5),
+        };
+        let (parent_entity, _) = spawn_pose(scene, None, parent)?;
+        let (child, child_uuid) = spawn_pose(scene, Some(parent_entity), fixture_local())?;
+        let (other, _) = spawn_pose(scene, None, Transform::default())?;
+        state.reparent(child_uuid, None)?;
+        state.scene_mut().propagate_transforms();
+        assert_eq!(state.scene().roots(), &[parent_entity, other, child]);
+        assert!(
+            global(state.scene(), child)?
+                .abs_diff_eq(parent.matrix() * fixture_local().matrix(), 1e-5)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn same_parent_reorder_does_not_change_local_bits() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let scene = state.scene_mut();
+        let (parent, parent_uuid) = spawn_pose(
+            scene,
+            None,
+            Transform {
+                scale: Vec3::new(2.0, 0.4, 1.5),
+                ..Default::default()
+            },
+        )?;
+        let (child, child_uuid) = spawn_pose(scene, Some(parent), fixture_local())?;
+        let (other, _) = spawn_pose(scene, Some(parent), Transform::default())?;
+        state.reparent(child_uuid, Some(parent_uuid))?;
+        assert_eq!(
+            state
+                .scene()
+                .children(parent)
+                .context("ordered children")?
+                .0,
+            [other, child]
+        );
+        assert_eq!(
+            pose_bits(local(state.scene(), child)?),
+            pose_bits(fixture_local())
+        );
+        state.undo_or_redo(false)?;
+        assert_eq!(
+            state
+                .scene()
+                .children(parent)
+                .context("ordered children")?
+                .0,
+            [child, other]
+        );
+        assert_eq!(
+            pose_bits(local(state.scene(), child)?),
+            pose_bits(fixture_local())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_reparent_cycle_leaves_placement_pose_and_history_intact() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let scene = state.scene_mut();
+        let (root, root_uuid) = spawn_pose(scene, None, fixture_local())?;
+        let (child, child_uuid) = spawn_pose(scene, Some(root), Transform::default())?;
+        assert!(state.reparent(root_uuid, Some(child_uuid)).is_err());
+        assert_eq!(state.scene().roots(), &[root]);
+        assert_eq!(state.scene().parent(child), Some(root));
+        assert_eq!(
+            pose_bits(local(state.scene(), root)?),
+            pose_bits(fixture_local())
+        );
+        assert!(!state.undo.can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn reparent_below_singular_parent_warns_and_keeps_local_pose() -> Result<()> {
+        let logs = LogBuffer::new(8);
+        let mut state = EditorState::new(logs.clone())?;
+        let scene = state.scene_mut();
+        let (singular_root, _) = spawn_pose(
+            scene,
+            None,
+            Transform {
+                scale: Vec3::new(1.0, 0.0, 2.0),
+                rotation: Quat::from_rotation_x(0.57),
+                ..Default::default()
+            },
+        )?;
+        let (parent, parent_uuid) = spawn_pose(scene, Some(singular_root), fixture_local())?;
+        let (child, child_uuid) = spawn_pose(scene, None, fixture_local())?;
+
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(logs.clone()),
+            || state.reparent(child_uuid, Some(parent_uuid)),
+        )?;
+        assert_eq!(state.scene().parent(child), Some(parent));
+        assert_eq!(
+            pose_bits(local(state.scene(), child)?),
+            pose_bits(fixture_local())
+        );
+        let records = logs.snapshot();
+        assert!(records.iter().any(|record| {
+            record.level == tracing::Level::WARN
+                && record
+                    .message
+                    .contains("new parent world matrix is not invertible")
+        }));
+        state.undo_or_redo(false)?;
+        assert_eq!(state.scene().parent(child), None);
+        state.undo_or_redo(true)?;
+        assert_eq!(state.scene().parent(child), Some(parent));
+        assert_eq!(
+            pose_bits(local(state.scene(), child)?),
+            pose_bits(fixture_local())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reparent_in_play_teleports_new_physics_root_without_touching_edit_scene() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let scene = state.scene_mut();
+        let parent_pose = Transform {
+            position: Vec3::new(8.0, -2.0, 3.0),
+            rotation: Quat::from_rotation_y(0.55),
+            ..Default::default()
+        };
+        let (parent, parent_uuid) = spawn_pose(scene, None, parent_pose)?;
+        let (child, child_uuid) = spawn_pose(scene, Some(parent), fixture_local())?;
+        scene.set_rigid_body(child, RigidBodyComponent::default())?;
+        state.play()?;
+        let child = state.resolve(child_uuid)?;
+
+        state.reparent(child_uuid, None)?;
+        let moved = local(state.scene(), child)?;
+        assert_eq!(state.scene().parent(child), None);
+        assert_eq!(
+            state.scene().component::<PhysicsTeleport>(child).as_deref(),
+            Some(&PhysicsTeleport(true))
+        );
+        assert_eq!(
+            state
+                .scene()
+                .component::<PreviousTransform>(child)
+                .as_deref(),
+            Some(&PreviousTransform(moved))
+        );
+        state.pause()?;
+        state.update_scene(Duration::ZERO, &mut InputState::default())?;
+        let render = state
+            .scene()
+            .component::<RenderGlobalTransform>(child)
+            .context("Play clone has a render pose")?
+            .0;
+        assert!(render.abs_diff_eq(parent_pose.matrix() * fixture_local().matrix(), 1e-5));
+        state.stop();
+        let child = state.resolve(child_uuid)?;
+        assert_eq!(
+            state.scene().parent(child),
+            Some(state.resolve(parent_uuid)?)
+        );
+        assert_eq!(
+            pose_bits(local(state.scene(), child)?),
+            pose_bits(fixture_local())
+        );
+        assert!(!state.undo.can_undo());
+        Ok(())
+    }
 
     #[test]
     fn recovery_keeps_original_and_captures_an_unfinished_scene_edit() -> Result<()> {

@@ -4,7 +4,8 @@
 use anyhow::{Context, Result, ensure};
 use engine_assets::AssetServer;
 use engine_scene::{
-    ComponentEntry, ComponentRegistry, DeserializeContext, Entity, Scene, SerializeContext, Uuid,
+    ComponentEntry, ComponentRegistry, DeserializeContext, Entity, Scene, SerializeContext,
+    Transform, Uuid,
 };
 use ron::Value;
 
@@ -49,6 +50,29 @@ pub(crate) fn place_entity(scene: &mut Scene, uuid: Uuid, placement: Placement) 
         .transpose()?;
     scene.set_parent_at_index(entity, parent, placement.index)?;
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReparentState {
+    pub(crate) placement: Placement,
+    pub(crate) local: Transform,
+}
+
+impl ReparentState {
+    pub(crate) fn capture(scene: &Scene, uuid: Uuid) -> Result<Self> {
+        let placement = Placement::capture(scene, uuid)?;
+        let local = *scene
+            .component::<Transform>(entity_for(scene, uuid)?)
+            .context("a live entity has a local transform")?;
+        Ok(Self { placement, local })
+    }
+
+    fn apply(self, scene: &mut Scene, uuid: Uuid) -> Result<()> {
+        // Resolve/validate the placement before touching the stored local pose.
+        place_entity(scene, uuid, self.placement)?;
+        scene.set_transform(entity_for(scene, uuid)?, self.local)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -223,8 +247,8 @@ pub(crate) enum EditorCommand {
     },
     ReparentEntity {
         entity: Uuid,
-        before: Placement,
-        after: Placement,
+        before: ReparentState,
+        after: ReparentState,
     },
     AddComponent {
         entity: Uuid,
@@ -273,14 +297,11 @@ impl EditorCommand {
                     after,
                 },
                 direction,
-            ) => place_entity(
-                scene,
-                *entity,
-                match direction {
-                    Undo => *before,
-                    Redo => *after,
-                },
-            ),
+            ) => match direction {
+                Undo => before,
+                Redo => after,
+            }
+            .apply(scene, *entity),
             (
                 Self::AddComponent {
                     entity,
@@ -607,10 +628,17 @@ mod tests {
             index: 0,
         };
         place_entity(&mut scene, child_id, after)?;
+        let local = Transform::default();
         stack.push(EditorCommand::ReparentEntity {
             entity: child_id,
-            before,
-            after,
+            before: ReparentState {
+                placement: before,
+                local,
+            },
+            after: ReparentState {
+                placement: after,
+                local,
+            },
         });
         assert_eq!(Placement::capture(&scene, child_id)?, after);
         assert!(stack.undo(&mut scene, &mut assets, &registry)?);
