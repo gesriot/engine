@@ -83,9 +83,19 @@ pub(crate) struct CommandBuffer {
     pending: Vec<Pending>,
     reserved: HashSet<Uuid>,
     physics: Vec<(Uuid, PhysicsChange)>,
+    late_update: bool,
+    late_edits: Vec<Entity>,
 }
 
 impl CommandBuffer {
+    pub(crate) fn begin_late_update(&mut self) {
+        self.late_update = true;
+    }
+
+    pub(crate) fn in_late_update(&self) -> bool {
+        self.late_update
+    }
+
     pub(crate) fn reserve_spawn(&mut self, scene: &Scene, name: String) -> Uuid {
         loop {
             let uuid = Uuid::new_v4();
@@ -109,7 +119,11 @@ impl CommandBuffer {
         fixed_hook: bool,
     ) -> Result<(), SceneError> {
         if let (Some(entity), Mutation::Pose(pose)) = (existing, action) {
-            return set_pose(scene, entity, pose, fixed_hook);
+            set_pose(scene, entity, pose, fixed_hook)?;
+            if self.late_update {
+                self.late_edits.push(entity);
+            }
+            return Ok(());
         }
         self.pending.push(Pending::Mutate {
             uuid,
@@ -126,9 +140,14 @@ impl CommandBuffer {
         let mut first_error = None;
         for command in self.pending.drain(..) {
             let result = match command {
-                Pending::SpawnEmpty { uuid, name } => scene
-                    .spawn_with_uuid(uuid)
-                    .and_then(|entity| scene.set_tag(entity, Tag(name))),
+                Pending::SpawnEmpty { uuid, name } => {
+                    scene.spawn_with_uuid(uuid).and_then(|entity| {
+                        if self.late_update {
+                            self.late_edits.push(entity);
+                        }
+                        scene.set_tag(entity, Tag(name))
+                    })
+                }
                 Pending::Mutate {
                     uuid,
                     action,
@@ -138,7 +157,13 @@ impl CommandBuffer {
                     // harmless: this entity no longer exists in command order.
                     if let Some(entity) = scene.entity_by_uuid(uuid) {
                         match action {
-                            Mutation::Pose(pose) => set_pose(scene, entity, pose, fixed_hook),
+                            Mutation::Pose(pose) => {
+                                let result = set_pose(scene, entity, pose, fixed_hook);
+                                if self.late_update && result.is_ok() {
+                                    self.late_edits.push(entity);
+                                }
+                                result
+                            }
                             Mutation::Physics(action) => {
                                 self.physics.push((uuid, action));
                                 Ok(())
@@ -155,6 +180,10 @@ impl CommandBuffer {
             {
                 first_error = Some(error);
             }
+        }
+        if std::mem::take(&mut self.late_update) {
+            scene.propagate_edits_after_interpolation(&self.late_edits);
+            self.late_edits.clear();
         }
         first_error.map_or(Ok(()), Err)
     }

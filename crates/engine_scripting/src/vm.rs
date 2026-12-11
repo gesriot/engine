@@ -39,6 +39,8 @@ pub enum ScriptPhase {
     Update(f32),
     Fixed(f32),
     Collisions,
+    /// Run after this frame's render poses have been interpolated.
+    LateUpdate(f32),
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +48,7 @@ enum Hook {
     Start,
     Update(f32),
     Fixed(f32),
+    LateUpdate(f32),
     Enter(Uuid),
     Exit(Uuid),
     Reload,
@@ -55,6 +58,7 @@ struct Hooks {
     start: Option<Function>,
     update: Option<Function>,
     fixed: Option<Function>,
+    late_update: Option<Function>,
     enter: Option<Function>,
     exit: Option<Function>,
     reload: Option<Function>,
@@ -66,6 +70,7 @@ impl Hooks {
             start: table.raw_get("on_start")?,
             update: table.raw_get("on_update")?,
             fixed: table.raw_get("on_fixed_update")?,
+            late_update: table.raw_get("on_late_update")?,
             enter: table.raw_get("on_collision_enter")?,
             exit: table.raw_get("on_collision_exit")?,
             reload: table.raw_get("on_reload")?,
@@ -77,6 +82,7 @@ impl Hooks {
             Hook::Start => self.start.as_ref(),
             Hook::Update(_) => self.update.as_ref(),
             Hook::Fixed(_) => self.fixed.as_ref(),
+            Hook::LateUpdate(_) => self.late_update.as_ref(),
             Hook::Enter(_) => self.enter.as_ref(),
             Hook::Exit(_) => self.exit.as_ref(),
             Hook::Reload => self.reload.as_ref(),
@@ -243,10 +249,14 @@ impl ScriptRuntime {
 
     /// Move the existing context into the VM only for the given phase. This is
     /// the sole bridge for installed Rust API functions; no scoped callbacks or
-    /// per-hook scene clones are used.
-    pub fn run_phase(&mut self, context: ScriptContext, phase: ScriptPhase) -> ScriptContext {
+    /// per-hook scene clones are used. The caller flushes the returned context
+    /// before starting the next phase.
+    pub fn run_phase(&mut self, mut context: ScriptContext, phase: ScriptPhase) -> ScriptContext {
         if matches!(phase, ScriptPhase::Begin) {
             self.reconcile(&context);
+        }
+        if matches!(phase, ScriptPhase::LateUpdate(_)) {
+            context.begin_late_update();
         }
         let previous = self
             .lua
@@ -262,6 +272,7 @@ impl ScriptRuntime {
             ScriptPhase::Update(dt) => self.update_all(Hook::Update(dt)),
             ScriptPhase::Fixed(dt) => self.update_all(Hook::Fixed(dt)),
             ScriptPhase::Collisions => self.dispatch_collisions(),
+            ScriptPhase::LateUpdate(dt) => self.update_all(Hook::LateUpdate(dt)),
         }
         self.lua
             .app_data_mut::<Option<ScriptContext>>()
@@ -506,7 +517,9 @@ fn invoke(
     deadline.set(Some(Instant::now() + HOOK_BUDGET));
     let result = match hook {
         Hook::Start | Hook::Reload => function.call::<()>(table.clone()),
-        Hook::Update(dt) | Hook::Fixed(dt) => function.call::<()>((table.clone(), dt)),
+        Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
+            function.call::<()>((table.clone(), dt))
+        }
         Hook::Enter(other) | Hook::Exit(other) => lua
             .create_userdata(EntityHandle(other))
             .and_then(|other| function.call::<()>((table.clone(), other))),

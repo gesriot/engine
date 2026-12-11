@@ -1,4 +1,4 @@
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use hecs::PreparedQuery;
 
 use super::Scene;
@@ -93,6 +93,115 @@ impl Scene {
                 let world = parent_world * local.matrix();
                 global.0 = world;
                 render.0 = world;
+                dirty.0 = false;
+                if let Some(children) = children {
+                    self.transform_stack
+                        .extend(children.0.iter().rev().map(|&child| (child, world)));
+                }
+            }
+        }
+    }
+
+    /// Predict the render position after local edits made since interpolation.
+    /// A clean parent can already have an interpolated pose, so it must not
+    /// be replaced by its authoritative transform when a child is edited.
+    pub fn render_position_after_edits(&self, entity: Entity) -> Option<Vec3> {
+        let mut cursor = entity;
+        let mut highest_dirty = None;
+        loop {
+            if self.component::<TransformDirty>(cursor)?.0 {
+                highest_dirty = Some(cursor);
+            }
+            let Some(parent) = self.parent(cursor) else {
+                break;
+            };
+            cursor = parent;
+        }
+        let Some(highest_dirty) = highest_dirty else {
+            return Some(
+                self.component::<RenderGlobalTransform>(entity)?
+                    .0
+                    .w_axis
+                    .truncate(),
+            );
+        };
+        let mut position = Vec3::ZERO;
+        let mut cursor = entity;
+        loop {
+            position = self
+                .component::<Transform>(cursor)?
+                .matrix()
+                .transform_point3(position);
+            if cursor == highest_dirty {
+                break;
+            }
+            cursor = self.parent(cursor)?;
+        }
+        match self.parent(highest_dirty) {
+            Some(parent) => Some(
+                self.component::<RenderGlobalTransform>(parent)?
+                    .0
+                    .transform_point3(position),
+            ),
+            None => Some(position),
+        }
+    }
+
+    /// Propagate only the branches changed since interpolation. Edited physics
+    /// roots have already been marked for teleport by the pose setter.
+    /// Untouched roots and siblings retain their already interpolated poses.
+    pub fn propagate_edits_after_interpolation(&mut self, edits: &[Entity]) {
+        if edits.is_empty() {
+            return;
+        }
+        self.transform_stack.clear();
+        let mut poses = self.transform_queries.world_pose.view_mut(&mut self.world);
+        for &entity in edits {
+            let Some((_, _, _, dirty, parent, _)) = poses.get_mut(entity) else {
+                continue; // A later command may have destroyed this entity.
+            };
+            if !dirty.0 {
+                continue; // Includes duplicates and descendants already visited.
+            }
+            let mut root = entity;
+            let mut cursor = parent.copied();
+            while let Some(Parent(ancestor)) = cursor {
+                let (_, _, _, dirty, parent, _) = poses
+                    .get_mut(ancestor)
+                    .expect("a live ancestor has a transform");
+                if dirty.0 {
+                    root = ancestor;
+                }
+                cursor = parent.copied();
+            }
+            let (_, _, _, _, parent, _) = poses
+                .get_mut(root)
+                .expect("a live dirty root has a transform");
+            let parent = parent.copied();
+            let parent_world = parent.map_or(Mat4::IDENTITY, |Parent(entity)| {
+                let (_, global, _, _, _, _) = poses
+                    .get_mut(entity)
+                    .expect("a live parent has a global transform");
+                global.0
+            });
+            self.transform_stack.push((root, parent_world));
+            while let Some((entity, parent_world)) = self.transform_stack.pop() {
+                let (local, _, _, _, parent, _) =
+                    poses.get_mut(entity).expect("a live child has a transform");
+                let local = local.matrix();
+                let parent = parent.copied();
+                let parent_render = parent.map_or(Mat4::IDENTITY, |Parent(entity)| {
+                    let (_, _, render, _, _, _) = poses
+                        .get_mut(entity)
+                        .expect("a live parent has a render transform");
+                    render.0
+                });
+                let (_, global, render, dirty, _, children) = poses
+                    .get_mut(entity)
+                    .expect("a live child has world and render transforms");
+                let world = parent_world * local;
+                global.0 = world;
+                render.0 = parent_render * local;
                 dirty.0 = false;
                 if let Some(children) = children {
                     self.transform_stack

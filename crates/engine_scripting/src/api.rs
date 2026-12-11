@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use engine_core::{InputState, Key};
 use engine_physics::{PhysicsWorld, RayHit};
-use engine_scene::{Scene, SceneError, Transform, Uuid};
+use engine_scene::{RenderGlobalTransform, Scene, SceneError, Transform, Uuid};
 use glam::{EulerRot, Vec3};
 use mlua::{
     AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
@@ -40,6 +40,10 @@ impl ScriptContext {
         self.warned_stale
             .retain(|script| script.is_none_or(|uuid| self.scene.entity_by_uuid(uuid).is_some()));
         result
+    }
+
+    pub(crate) fn begin_late_update(&mut self) {
+        self.commands.begin_late_update();
     }
 
     /// Run after Sync IN, so even a newly synchronized body can be changed.
@@ -102,6 +106,20 @@ impl UserData for EntityHandle {
                     .scene
                     .entity_by_uuid(handle.0)
                     .and_then(|entity| ctx.scene.world_position_now(entity)))
+            })?;
+            coordinates(lua, position)
+        });
+        methods.add_method("get_render_position", |lua, handle, ()| {
+            let position = read_context(lua, |ctx| {
+                Ok(ctx.scene.entity_by_uuid(handle.0).and_then(|entity| {
+                    if ctx.commands.in_late_update() {
+                        ctx.scene.render_position_after_edits(entity)
+                    } else {
+                        ctx.scene
+                            .component::<RenderGlobalTransform>(entity)
+                            .map(|transform| transform.0.w_axis.truncate())
+                    }
+                }))
             })?;
             coordinates(lua, position)
         });
@@ -362,6 +380,7 @@ mod tests {
             bullet = Scene.spawn_empty("Bullet")
             assert(not bullet:is_valid())
             assert(bullet:get_position() == nil)
+            assert(bullet:get_render_position() == nil)
             assert(Scene.find_by_name("Bullet") == nil)
             bullet:set_position(1, 2, 3)
             bullet:translate(2, 0, 0)
@@ -396,6 +415,7 @@ mod tests {
             assert(select('#', bullet:get_position()) == 1)
             assert(bullet:get_position() == nil)
             assert(bullet:get_world_position() == nil)
+            assert(bullet:get_render_position() == nil)
             assert(bullet:get_rotation_euler() == nil)
             "#,
         )

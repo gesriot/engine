@@ -15,7 +15,8 @@ use engine_core::{
 };
 use engine_scene::{
     ColliderComponent, ColliderShape, Entity, GlobalTransform, RenderGlobalTransform,
-    RigidBodyComponent, Scene, ScriptComponent, Tag, Transform, Uuid,
+    RigidBodyComponent, RigidBodyKind, Scene, ScriptComponent, Tag, Transform, TransformDirty,
+    Uuid,
 };
 use glam::{Quat, Vec2, Vec3};
 use tempfile::TempDir;
@@ -59,6 +60,167 @@ fn position(sim: &Simulation, entity: Entity) -> Result<Vec3> {
         .component::<Transform>(entity)
         .context("the test entity has a Transform")?
         .position)
+}
+
+fn render_position(sim: &Simulation, entity: Entity) -> Result<Vec3> {
+    Ok(sim
+        .scene()
+        .component::<RenderGlobalTransform>(entity)
+        .context("the test entity has a render transform")?
+        .0
+        .w_axis
+        .truncate())
+}
+
+fn constant_velocity_player(fixture: &Fixture, scene: &mut Scene) -> Result<(Entity, Uuid)> {
+    let player = scene.spawn()?;
+    scene.set_tag(player, Tag("Player".into()))?;
+    scene.set_rigid_body(
+        player,
+        RigidBodyComponent {
+            kind: RigidBodyKind::KinematicPositionBased,
+            ..Default::default()
+        },
+    )?;
+    let id = fixture.attach(
+        scene,
+        player,
+        "constant_velocity_player",
+        r#"
+return {
+    on_fixed_update = function(self, dt)
+        self.entity:translate(3.0 * dt, 0, 0)
+    end,
+}
+"#,
+    )?;
+    Ok((player, id))
+}
+
+#[test]
+fn shipped_follow_camera_keeps_its_render_offset_with_uneven_frames() -> Result<()> {
+    let source = include_str!("../../../assets/scripts/camera_follow.luau");
+    let legacy = source
+        .replace("on_late_update", "on_update")
+        .replace("get_render_position", "get_world_position");
+    let measure = |camera_source| -> Result<f32> {
+        let fixture = Fixture::new()?;
+        let mut scene = Scene::new();
+        let (player, player_id) = constant_velocity_player(&fixture, &mut scene)?;
+        let camera = scene.spawn()?;
+        let camera_id = fixture.attach(&mut scene, camera, "camera_follow", camera_source)?;
+        let mut sim = Simulation::new(scene);
+        let expected = Vec3::new(4.4, 5.4, 6.8);
+        let mut max_error: f32 = 0.0;
+        for us in [7_000, 23_000, 16_700, 33_000, 11_000]
+            .into_iter()
+            .cycle()
+            .take(120)
+        {
+            sim.tick(Duration::from_micros(us), &fixture.assets)?;
+            let error =
+                (render_position(&sim, camera)? - render_position(&sim, player)? - expected)
+                    .length();
+            assert!(
+                error.is_finite(),
+                "render poses must be finite in every frame"
+            );
+            max_error = max_error.max(error);
+        }
+        assert!(!sim.is_script_faulted(player_id));
+        assert!(!sim.is_script_faulted(camera_id));
+        assert!(render_position(&sim, player)?.x > 6.0);
+        Ok(max_error)
+    };
+    let current_error = measure(source)?;
+    let old_error = measure(&legacy)?;
+    eprintln!("120 uneven frames, max offset error: {old_error:.9} m -> {current_error:.9} m");
+    assert!(
+        current_error <= 1e-4,
+        "visible camera offset drifted by {current_error} m"
+    );
+    assert!(
+        old_error > 1e-4,
+        "fixture must reject the old authoritative follow"
+    );
+    Ok(())
+}
+
+#[test]
+fn late_update_applies_to_the_edited_branch_in_the_interpolated_parent_frame() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let (player, player_id) = constant_velocity_player(&fixture, &mut scene)?;
+    let edited = scene.spawn()?;
+    let descendant = scene.spawn()?;
+    let untouched_sibling = scene.spawn()?;
+    scene.set_parent(edited, Some(player))?;
+    scene.set_parent(descendant, Some(edited))?;
+    scene.set_parent(untouched_sibling, Some(player))?;
+    scene.set_transform(
+        descendant,
+        Transform {
+            position: Vec3::Y,
+            ..Default::default()
+        },
+    )?;
+    let discarded = scene.spawn()?;
+    scene.set_tag(discarded, Tag("Discarded".into()))?;
+    let edited_id = fixture.attach(
+        &mut scene,
+        edited,
+        "late_pose_edit",
+        r#"
+return {
+    on_late_update = function(self, dt)
+        assert(math.abs(dt - 0.025) < 0.000001)
+        local player = assert(Scene.find_by_name("Player"))
+        local ix = player:get_render_position()
+        local wx = player:get_world_position()
+        assert(math.abs(ix - 0.025) < 0.000001)
+        assert(math.abs(wx - 0.05) < 0.000001)
+        self.entity:translate(2, 0, 0)
+        local rx = self.entity:get_render_position()
+        assert(math.abs(rx - (ix + 2)) < 0.000001)
+        local doomed = assert(Scene.find_by_name("Discarded"))
+        doomed:translate(12, 0, 0)
+        doomed:destroy()
+        local spawned = Scene.spawn_empty("Late spawn")
+        assert(spawned:get_render_position() == nil)
+        spawned:set_position(9, 8, 7)
+    end,
+}
+"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.tick(Duration::from_millis(25), &fixture.assets)?;
+    assert!(!sim.is_script_faulted(player_id));
+    assert!(!sim.is_script_faulted(edited_id));
+    let visible_player = render_position(&sim, player)?;
+    assert!(visible_player.abs_diff_eq(Vec3::X * 0.025, 1e-6));
+    assert_eq!(render_position(&sim, untouched_sibling)?, visible_player);
+    assert_eq!(
+        render_position(&sim, edited)?,
+        visible_player + Vec3::X * 2.0
+    );
+    assert_eq!(
+        render_position(&sim, descendant)?,
+        visible_player + Vec3::X * 2.0 + Vec3::Y
+    );
+    let world = sim
+        .scene()
+        .component::<GlobalTransform>(edited)
+        .context("edited world transform")?;
+    assert!(world.0.w_axis.truncate().abs_diff_eq(Vec3::X * 2.05, 1e-6));
+    let spawned = named(sim.scene(), "Late spawn").context("late spawn is flushed")?;
+    assert!(named(sim.scene(), "Discarded").is_none());
+    assert_eq!(render_position(&sim, spawned)?, Vec3::new(9.0, 8.0, 7.0));
+    assert!(
+        sim.scene()
+            .component::<TransformDirty>(spawned)
+            .is_some_and(|dirty| !dirty.0)
+    );
+    Ok(())
 }
 
 fn named(scene: &Scene, name: &str) -> Option<Entity> {

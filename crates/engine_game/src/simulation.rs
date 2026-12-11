@@ -136,6 +136,7 @@ impl Simulation {
         self.scene_mut().propagate_transforms();
         self.scene_mut().update_render_transforms(alpha);
         self.timings.hierarchy += start.elapsed();
+        self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()))?;
         Ok(())
     }
 

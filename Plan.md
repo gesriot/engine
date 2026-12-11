@@ -173,16 +173,17 @@ engine/
 - Граница производительности: Вызовы из Luau в Rust пересекают границу VM. Luau используется для логики, ввода, состояний и событий; массовая обработка сущностей, рендер и физика остаются в Rust.
 - Безопасность мёртвых EntityHandle: Скрипт может сохранять ссылку на сущность, которая позже была удалена (пуля, цель, `other_id` из коллизии).
     - В Luau API предоставляется метод entity:`is_valid`() -> bool.
-    - Вызов методов чтения (`get_position`, `get_world_position`, `get_rotation_euler`) на удалённой сущности возвращает nil без ошибки.
+    - Вызов методов чтения (`get_position`, `get_world_position`, `get_render_position`, `get_rotation_euler`) на удалённой сущности возвращает nil без ошибки.
     - Вызов мутаторов (`set_position`, translate, `apply_impulse`, destroy и т. д.) на удалённой сущности является безопасным no-op и пишет однократный WARN на экземпляр скрипта, не переводя скрипт в состояние faulted.
 - Локальные и мировые координаты:
     - entity:`get_position`() / entity:`set_position`(x, y, z) работают с локальным Transform сущности.
     - entity:`get_world_position`() возвращает актуальную мировую позицию: если у сущности и её предков нет TransformDirty, берётся трансляция из GlobalTransform, а если родитель уже был сдвинут в текущем тике до шага 4 — мировая матрица вычисляется на лету подъёмом по цепочке Parent.
+    - entity:`get_render_position`() → x, y, z возвращает мировую позицию для отрисовки. В `on_late_update` это интерполированная поза текущего кадра, с учётом уже выполненных правок текущей поздней фазы. В более ранних хуках она отражает последнюю вычисленную позу рендера, а не текущее состояние физики. Для игровой логики используй `get_world_position`; для камеры, следующей за видимой сущностью, — `on_late_update` и `get_render_position`.
 - CommandBuffer, резервирование Uuid и видимость в том же тике:
     - Структурные изменения мира (SpawnEmpty, Despawn, SetParent, AddComponent, RemoveComponent) буферизуются в CommandBuffer и применяются атомарно в точках flush (раздел 4.8).
     - Scene.`spawn_empty`(name) немедленно резервирует новый Uuid, помещает SpawnEmpty { uuid, name } в CommandBuffer и возвращает EntityHandle(uuid).
     - Любые последующие мутирующие вызовы на этом EntityHandle в том же тике (`set_position`, `set_rotation_euler`, `set_linear_velocity`, `apply_impulse`, destroy и т. д.), пока Uuid ещё отсутствует в Scene, также ставятся в очередь CommandBuffer и исполняются строго по порядку сразу после создания сущности.
-    - Ограничение чтения в том же тике: Scene.`find_by_name` и методы чтения (`is_valid`, `get_position`, `get_world_position`) не видят зарезервированную, но ещё не применённую сущность в том же тике — она становится доступной сразу после ближайшего flush.
+    - Ограничение чтения в том же тике: Scene.`find_by_name` и методы чтения (`is_valid`, `get_position`, `get_world_position`, `get_render_position`) не видят зарезервированную, но ещё не применённую сущность в том же тике — она становится доступной сразу после ближайшего flush.
 - Изоляция ошибок (faulted): Ошибка в любом хуке перехватывается, логируется со стектрейсом ровно один раз, а экземпляр скрипта помечается faulted = true и не вызывается до исправления и сохранения файла или перезапуска Play Mode.
 - Политика состояния при Hot-Reload: Состояние экземпляра хранится в таблице self.state. При перезагрузке .luau движок перекомпилирует модуль, переносит старую self.state, сбрасывает faulted = false и вызывает опциональный `on_reload`(self). При синтаксической ошибке движок не падает, логирует ошибку и ставит faulted = true. Локальные переменные уровня модуля и замыкания при перезагрузке сбрасываются.
 
@@ -202,11 +203,12 @@ engine/
 4. Иерархия трансформов и интерполяция:
     - `propagate_transforms`: пересчитывает GlobalTransform для всех веток с TransformDirty (пропуская чистые поддеревья), сразу же копирует обновлённый GlobalTransform в RenderGlobalTransform и снимает TransformDirty.
     - `update_render_transforms`(alpha): для всех активных Dynamic и KinematicPositionBased корней (и их дочерних визуальных узлов) перезаписывает RenderGlobalTransform интерполированной позой между PreviousTransform и Transform по alpha = accumulator / `FIXED_DT`.
-5. Рендер: Камерный Frustum Culling, теневой Light Frustum Culling, сборка батчей GPU Instancing и отрисовка всегда читают исключительно RenderGlobalTransform.
+5. Поздний тик: Вызов `on_late_update`(self, dt) после интерполяции, один раз за кадр с тем же ограниченным dt, что и `on_update`. После `CommandBuffer::flush` пересчитываются только изменённые ветки: GlobalTransform наследуется от авторитетной позы родителя, RenderGlobalTransform — от его видимой позы. Остальные позы рендера не меняются. Физические команды ждут следующего фиксированного шага.
+6. Рендер: Камерный Frustum Culling, теневой Light Frustum Culling, сборка батчей GPU Instancing и отрисовка всегда читают исключительно RenderGlobalTransform.
 
 #### 2. Режим Paused (`Simulation::tick_paused`() — Play Mode на паузе):
 
-1. Шаги 2 и 3 (Luau и физика) полностью пропускаются; accumulator и alpha замораживаются.
+1. Активные фазы Luau (включая позднюю) и шаги физики полностью пропускаются; accumulator и alpha замораживаются.
 2. Если пользователь в редакторе вручную изменил сущность через Инспектор или Гизмо (появился TransformDirty): выполняется `propagate_transforms` (обновляет GlobalTransform и RenderGlobalTransform изменённой ветки и снимает TransformDirty), а для изменённых физических тел приравнивается PreviousTransform = Transform и выставляется PhysicsTeleport (чтобы при снятии паузы тело не дёрнулось). Все остальные тела сохраняют замороженный интерполированный RenderGlobalTransform.
 3. Рендер сцены во вьюпорт по RenderGlobalTransform + работа EditorCamera и UI редактора.
 
@@ -468,8 +470,8 @@ engine/
 - В `engine_scripting` инициализировать `mlua::Lua` с фичей luau и включить песочницу (lua.sandbox(true)).
 - Реализовать CommandBuffer с поддержкой резервирования Uuid в Scene.`spawn_empty` и постановки в очередь последующих мутаций для ещё не созданного Uuid (раздел 4.7).
 - Реализовать Luau API (передача лёгкого EntityHandle(Uuid) без тяжёлых аллокаций на кадр, с безопасной обработкой удалённых сущностей):
-    - Хуки: `on_start`(self), `on_update`(self, dt), `on_fixed_update`(self, dt), `on_collision_enter`(self, `other_id`), `on_collision_exit`(self, `other_id`), `on_reload`(self).
-    - Entity: `is_valid`(), `get_position`(), `get_world_position`(), `set_position`(x, y, z) (локальные координаты; выставляет TransformDirty и PhysicsTeleport для подвижных физических тел), translate(dx, dy, dz), `get_rotation_euler`(), `set_rotation_euler`(x, y, z), `apply_impulse`(x, y, z), `set_linear_velocity`(x, y, z), destroy().
+    - Хуки: `on_start`(self), `on_update`(self, dt), `on_fixed_update`(self, dt), `on_collision_enter`(self, `other_id`), `on_collision_exit`(self, `other_id`), `on_late_update`(self, dt), `on_reload`(self).
+    - Entity: `is_valid`(), `get_position`(), `get_world_position`(), `get_render_position`(), `set_position`(x, y, z) (локальные координаты; выставляет TransformDirty и PhysicsTeleport для подвижных физических тел), translate(dx, dy, dz), `get_rotation_euler`(), `set_rotation_euler`(x, y, z), `apply_impulse`(x, y, z), `set_linear_velocity`(x, y, z), destroy().
     - Input: `is_key_down`(key), `is_key_just_pressed`(key), `get_mouse_delta`().
     - Scene: `find_by_name`(name), `spawn_empty`(name) (резервирует Uuid), raycast(ox, oy, oz, dx, dy, dz, `max_dist`).
     - Log: info(msg), warn(msg), error(msg) → отправка в tracing.
