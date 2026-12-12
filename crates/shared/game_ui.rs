@@ -47,6 +47,10 @@ impl GameUi {
         }
     }
 
+    pub(crate) fn configure(&mut self, theme: &engine_ui::UiTheme, fonts: &[(String, Vec<u8>)]) {
+        self.host.configure(theme, fonts);
+    }
+
     pub(crate) fn event(&mut self, window: &Window, event: &WindowEvent) {
         let _ = self.native.on_window_event(window, event);
     }
@@ -163,4 +167,13 @@ pub(crate) struct Overlay<'a> {
     pub(crate) size: [u32; 2],
     pub(crate) origin_pixels: egui::Vec2,
     pub(crate) encoder: &'a mut wgpu::CommandEncoder,
+}
+
+pub(crate) fn log_report(report: &engine_localization::ProjectUiReport) {
+    for issue in report.diagnostics() {
+        match issue.severity {
+            engine_localization::Severity::Warning => tracing::warn!("{issue}"),
+            engine_localization::Severity::Error => tracing::error!("{issue}"),
+        }
+    }
 }

@@ -245,7 +245,10 @@ impl EditorState {
 
     pub(crate) fn title(&self) -> String {
         let prefix = if self.dirty { "*" } else { "" };
-        let project_name = self.project.as_ref().map_or("Engine Editor", Project::name);
+        let project_name = self
+            .simulation()
+            .and_then(|sim| sim.presentation().game_title())
+            .unwrap_or_else(|| self.project.as_ref().map_or("Engine Editor", Project::name));
         match &self.scene_path {
             Some(path) => format!("{prefix}{path} | {project_name}"),
             None => format!("{prefix}Untitled | {project_name}"),

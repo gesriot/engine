@@ -907,6 +907,7 @@ dependencies = [
  "engine_core",
  "engine_game",
  "engine_gameplay",
+ "engine_localization",
  "engine_project",
  "engine_render",
  "engine_scene",
@@ -932,6 +933,7 @@ dependencies = [
  "engine_assets",
  "engine_core",
  "engine_gameplay",
+ "engine_localization",
  "engine_physics",
  "engine_project",
  "engine_scene",
@@ -956,6 +958,25 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "engine_localization"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine_assets",
+ "engine_core",
+ "engine_ui",
+ "fluent-bundle",
+ "fluent-syntax",
+ "ron",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "ttf-parser",
+ "unic-langid",
 ]
 
 [[package]]
@@ -1022,6 +1043,7 @@ dependencies = [
  "engine_assets",
  "engine_core",
  "engine_game",
+ "engine_localization",
  "engine_project",
  "engine_render",
  "engine_scene",
@@ -1063,6 +1085,7 @@ dependencies = [
  "engine_assets",
  "engine_core",
  "engine_gameplay",
+ "engine_localization",
  "engine_physics",
  "engine_scene",
  "engine_ui",
@@ -1250,6 +1273,41 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "fluent-bundle"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01203cb8918f5711e73891b347816d932046f95f54207710bda99beaeb423bf4"
+dependencies = [
+ "fluent-langneg",
+ "fluent-syntax",
+ "intl-memoizer",
+ "intl_pluralrules",
+ "rustc-hash 2.1.4",
+ "self_cell",
+ "smallvec",
+ "unic-langid",
+]
+
+[[package]]
+name = "fluent-langneg"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7eebbe59450baee8282d71676f3bfed5689aeab00b27545e83e5f14b1195e8b0"
+dependencies = [
+ "unic-langid",
+]
+
+[[package]]
+name = "fluent-syntax"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
+dependencies = [
+ "memchr",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1874,6 +1932,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "intl-memoizer"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "310da2e345f5eb861e7a07ee182262e94975051db9e4223e909ba90f392f163f"
+dependencies = [
+ "type-map",
+ "unic-langid",
+]
+
+[[package]]
+name = "intl_pluralrules"
+version = "7.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "078ea7b7c29a2b4df841a7f6ac8775ff6074020c6776d48491ce2268e068f972"
+dependencies = [
+ "unic-langid",
 ]
 
 [[package]]

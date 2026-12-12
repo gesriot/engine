@@ -14,16 +14,26 @@ use crate::{
 
 const STARTER_ASSETS: &[(&str, &[u8])] = &[
     (STARTER_SCENE, include_bytes!("starter_scene.ron")),
-    ("locales/en/main.ftl", b"project-welcome = Welcome!\n"),
+    ("ui.ron", include_bytes!("../../../ui.ron")),
     (
-        "locales/ru/main.ftl",
-        "project-welcome = Добро пожаловать!\n".as_bytes(),
+        "fonts/NotoSans-GameUI.ttf",
+        include_bytes!("../../../fonts/NotoSans-GameUI.ttf"),
+    ),
+    (
+        "fonts/NotoSansMath-GameUI.ttf",
+        include_bytes!("../../../fonts/NotoSansMath-GameUI.ttf"),
+    ),
+    ("fonts/OFL.txt", include_bytes!("../../../fonts/OFL.txt")),
+    (
+        "fonts/README.md",
+        include_bytes!("../../../fonts/README.md"),
     ),
     (".gitignore", b"*.recovered.ron\n"),
 ];
 const DIRECTORIES: &[&str] = &[
     "assets",
     "assets/scenes",
+    "fonts",
     "locales",
     "locales/en",
     "locales/ru",
@@ -60,6 +70,26 @@ impl Project {
             ron::ser::PrettyConfig::default(),
         )? + "\n";
 
+        // A Fluent string literal keeps project names containing quotes or
+        // braces out of the FTL grammar. Project names cannot contain controls.
+        let title = format!(
+            "game-title = {{ \"{}\" }}\n",
+            name.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let english = format!(
+            "{title}project-welcome = Welcome!\ninteraction-use = Use\n\
+             interaction-use-hint = Use the selected object\n"
+        );
+        let russian = format!(
+            "{title}project-welcome = Добро пожаловать!\ninteraction-use = Использовать\n\
+             interaction-use-hint = Использовать выбранный объект\n"
+        );
+        let locales = [
+            ("locales/en/main.ftl", english.as_bytes()),
+            ("locales/ru/main.ftl", russian.as_bytes()),
+        ];
+        let files = STARTER_ASSETS.iter().chain(&locales).copied();
+
         let root = std::path::absolute(dir.as_ref())
             .map_err(|source| io_error("resolve new project directory", dir.as_ref(), source))?;
         // Inspect every directory and destination before attempting any write.
@@ -68,7 +98,7 @@ impl Project {
         for path in DIRECTORIES {
             ensure_scaffold_directory(&root.join(path))?;
         }
-        for path in std::iter::once(MANIFEST).chain(STARTER_ASSETS.iter().map(|(path, _)| *path)) {
+        for path in std::iter::once(MANIFEST).chain(files.clone().map(|(path, _)| path)) {
             let path = root.join(path);
             if metadata(&path)?.is_some() {
                 return Err(ProjectError::ExistingProjectFile(path));
@@ -80,7 +110,7 @@ impl Project {
         for path in DIRECTORIES {
             created.mkdir(&root.join(path))?;
         }
-        for (path, bytes) in STARTER_ASSETS {
+        for (path, bytes) in files {
             created.write(&root.join(path), bytes)?;
         }
         // Write the manifest last so an incomplete scaffold cannot be

@@ -46,7 +46,7 @@
 | Сериализация | serde, ron `0.12.3`, uuid `1.29.3`, tempfile `3.27.0` | Стабильные Uuid, AssetPath, атомарная запись; в V2-3 добавить uuid feature `v5` |
 | Параллелизм и тесты | rayon, criterion, tracing, tracing-subscriber, notify, anyhow, thiserror | Каллинг с per-chunk буферами, бенчмарки, логи, hot reload и типизированные ошибки |
 | V2: каталоги проектов | directories `=6.0.0` | `ProjectDirs` даёт единое правило для Windows RoamingAppData, macOS Application Support и XDG без самописной платформенной развилки |
-| V2: локализация | fluent-bundle `=0.16.0`, unic-langid `=0.9.6` | Fluent даёт параметры и правила множественного числа, а `LanguageIdentifier` проверяет Unicode language identifiers (подмножество BCP 47) |
+| V2: локализация | fluent-bundle `=0.16.0`, fluent-syntax `=0.12.0`, unic-langid `=0.9.6`, ttf-parser `=0.25.1` | Fluent даёт параметры и правила множественного числа, а `LanguageIdentifier` проверяет Unicode language identifiers (подмножество BCP 47) |
 | V2: звук | kira `=0.12.6` (без default features, `ogg`, `vorbis`, `wav`, `pcm`; `cpal` только для настольного backend) | Один микшер можно прогнать без устройства и подключить к нативному выводу; адаптер координат сохраняет версию glam движка. Транзитивный [cpal 0.18.2](https://docs.rs/crate/cpal/0.18.2/source/README.md): CoreAudio требует macOS 14.2+ |
 | V2: пути жителей | pathfinding `=4.16.0` | Готовый A* запускается только по запросу нового маршрута; фиксированный шаг проходит по кэшированному пути |
 
@@ -93,6 +93,7 @@ engine/
    ├── engine_game/             # Headless Simulation — общий кадр, очереди команд и граница загрузки
    ├── engine_project/          # project.ron, пути проекта, системные каталоги и настройки (V2-1)
    ├── engine_gameplay/         # Факты, локализация, диалоги, квесты, часы/расписания (V2-2 и далее)
+   ├── engine_localization/     # Каталоги Fluent, тема и проверка глифов (V2-5)
    ├── engine_ui/               # Типы игрового UI и события без egui (V2-5)
    ├── engine_ui_egui/          # Единая презентация игрового UI на egui без окна и wgpu (V2-5)
    ├── engine_audio/            # Kira, команды, шины, headless backend (V2-7)
@@ -111,14 +112,15 @@ engine/
 | `engine_scene` | `engine_core`, `engine_assets` | — |
 | `engine_render` | `engine_core`, `engine_assets`, `engine_scene` | — |
 | `engine_physics` | `engine_core`, `engine_assets`, `engine_scene` | — |
-| `engine_scripting` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics` | `engine_gameplay`, `engine_ui` |
-| `engine_game` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics`, `engine_scripting` | `engine_project`, `engine_gameplay`, `engine_ui`, `engine_audio` |
+| `engine_scripting` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics` | `engine_gameplay`, `engine_ui`, `engine_localization` |
+| `engine_game` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics`, `engine_scripting` | `engine_project`, `engine_gameplay`, `engine_ui`, `engine_localization`, `engine_audio` |
 | `engine_project` | — | `engine_core`, `engine_assets` |
 | `engine_gameplay` | — | `engine_scene` (V2-2: снимок `SceneFile`); `engine_core` и `engine_assets` по мере добавления игровых систем |
 | `engine_ui` | — | `engine_assets` |
-| `engine_ui_egui` | — | `engine_ui` |
+| `engine_ui_egui` | — | `engine_assets`, `engine_ui` |
+| `engine_localization` | — | `engine_assets`, `engine_ui` |
 | `engine_audio` | — | `engine_core`, `engine_assets`, `engine_scene` |
-| `engine_runtime` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics`, `engine_scripting`, `engine_game`, `engine_render` | `engine_project`, `engine_ui_egui`, `engine_audio` |
+| `engine_runtime` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics`, `engine_scripting`, `engine_game`, `engine_render` | `engine_project`, `engine_ui_egui`, `engine_localization`, `engine_audio` |
 | `engine_editor` | Все библиотеки V1, не `engine_runtime` | Библиотеки V2; не `engine_runtime` и не `xtask` |
 | `xtask` | — | `engine_project` |
 
@@ -302,8 +304,8 @@ V2 расширяет тот же `Simulation`, не вводит второй �
 ### 4.13. Игровой UI и локализация
 
 - `on_ui(self, ui)` публикует данные/события панелей, якорей, текста, кнопок, изображений, прогресса, списков и полей ввода; модель `engine_ui` не знает egui, окна и GPU. `engine_ui_egui` единожды реализует раскладку и обработку ввода для обоих хостов. Идентификатор UI — Uuid экземпляра скрипта + ID панели и виджета. `ui:panel(id, anchor[, width, bare])` создаёт панель; результаты `button`, `input` и `slider` доставляются в следующем `on_ui`, один раз. Граница выбрана так, чтобы смена GUI-библиотеки не меняла Luau-контракта.
-- Тема из файла проекта задаёт цвета, размеры, поля, скругления и TTF/OTF. Поддерживаются кириллица, латиница, Unicode-поля и логические размеры с системным DPI; проверяется фактическое покрытие шрифтом. Изображения ссылаются на AssetPath, GPU-хост разрешает и кэширует текстуры. Редактор и диагностика движка англоязычные; игрок видит тексты проекта.
-- Fluent загружает `locales/<язык>/*.ftl`; `Loc.t(key, args)` обрабатывает параметры и формы множественного числа по текущему языку (Unicode language identifier). Язык меняется без перезапуска с обновлением UI, отсутствующий ключ показывает `⟦key⟧` и предупреждение один раз на пару язык/ключ. Проверка проекта сообщает ключи, которых нет хотя бы в одном объявленном языке.
+- Тема из `ui.ron` в корне проекта задаёт цвета, размеры, поля, скругления и TTF/OTF. Поддерживаются кириллица, латиница, Unicode-поля и логические размеры с системным DPI; проверяется фактическое покрытие шрифтом. Изображения ссылаются на AssetPath, GPU-хост разрешает и кэширует текстуры. Редактор и диагностика движка англоязычные; игрок видит тексты проекта.
+- Fluent загружает `locales/<язык>/*.ftl`; `Loc.t(key, args)` обрабатывает параметры и формы множественного числа по текущему языку (Unicode language identifier). `Loc.language()` читает текущий язык, `Loc.set_language(tag)` принимает только объявленный язык и обновляет UI и заголовок (`game-title` либо имя проекта; в Play имя документа остаётся в заголовке). Изоляционные символы Fluent отключены. Изменённые FTL принимаются на границе кадра; при ошибке остаются последние рабочие каталоги. При отрисовке отсутствующий ключ показывает `⟦key⟧` и предупреждение один раз на пару язык/ключ. `engine_runtime --check` без окна проверяет манифест, каталоги и покрытие букв/знаков шрифтами, сообщает пропущенные ключи и возвращает ненулевой код при ошибках. Редактор печатает тот же отчёт в Console.
 - Отдельный игровой egui Context у обоих оконных хостов; Play рисует его в локальных координатах Viewport, рантайм — после тонмаппинга. Режимы Game и Menu переключаются явно через `Game.set_ui_mode("game" | "menu")`: доступность ввода не зависит от оформления. В Game захвачен курсор, в Menu видим и свободен; фокус текстового поля блокирует игровые действия и прямой ввод. В Play Shift+F1 возвращает режим Editor: EditorCamera, игровой UI скрыт. Потеря фокуса сбрасывает удержания; рантайм восстанавливает прежний режим.
 
 ### 4.14. Диалог, состояние журнала и условия

@@ -119,6 +119,7 @@ struct GameWindow {
     ui: Option<game_ui::GameUi>,
     fallback_menu: bool,
     focused: bool,
+    title: String,
     occluded: bool,
     stress_reported: bool,
     culling_workers_available: bool,
@@ -198,6 +199,7 @@ impl GameWindow {
             ui,
             fallback_menu: false,
             focused,
+            title: title.to_owned(),
             occluded: false,
             stress_reported: false,
             culling_workers_available,
@@ -329,6 +331,14 @@ impl GameWindow {
             self.fallback_menu = true;
         }
         self.sync_cursor(world);
+        if let Some(title) = world
+            .game()
+            .and_then(|game| game.presentation().game_title())
+            && title != self.title
+        {
+            self.window.set_title(title);
+            title.clone_into(&mut self.title);
+        }
         let [width, height] = surface_frame.size();
         let (camera, ev100) = game_camera::camera_with_preference(
             world.scene(),
@@ -462,6 +472,8 @@ fn surface_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat
 
 struct RuntimeApp {
     project_name: String,
+    ui_theme: engine_ui::UiTheme,
+    ui_fonts: Vec<(String, Vec<u8>)>,
     actions: ActionMap,
     assets: AssetServer,
     world: GameWorld,
@@ -483,7 +495,10 @@ impl ApplicationHandler for RuntimeApp {
         if self.window.is_none() {
             match GameWindow::open(
                 event_loop,
-                &self.project_name,
+                self.world
+                    .game()
+                    .and_then(|game| game.presentation().game_title())
+                    .unwrap_or(&self.project_name),
                 self.world.is_stress(),
                 self.culling_workers_available,
                 self.profile
@@ -492,6 +507,9 @@ impl ApplicationHandler for RuntimeApp {
                 self.assets.root(),
             ) {
                 Ok(mut window) => {
+                    if let Some(ui) = &mut window.ui {
+                        ui.configure(&self.ui_theme, &self.ui_fonts);
+                    }
                     window.sync_cursor(&self.world);
                     window.window.request_redraw();
                     self.window = Some(window);
@@ -710,16 +728,6 @@ fn run() -> Result<()> {
         return Ok(());
     };
     let _log_buffer = logging::install(0).context("initializing logging")?;
-    // The native main thread will also drive winit and submit culling.
-    let culling_workers_available = match initialize_culling_workers() {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!(
-                "warning: culling worker initialization failed; using serial culling: {error}"
-            );
-            false
-        }
-    };
     let project = match &options.project {
         Some(root) => Project::open(root),
         None => Project::open_demo(),
@@ -730,9 +738,34 @@ fn run() -> Result<()> {
         user_data_dir = %project.data_dir().display(),
         "Opening project"
     );
+    if options.check {
+        let report = engine_localization::validate_project_ui(
+            project.root(),
+            project.languages(),
+            project.default_language(),
+        );
+        game_ui::log_report(&report);
+        anyhow::ensure!(report.is_ok(), "Project UI validation failed");
+        println!("Project check passed: {}", project.name());
+        return Ok(());
+    }
+    let (ui_theme, ui_fonts, theme_report) = engine_localization::load_theme(project.root());
+    game_ui::log_report(&theme_report);
+    // The native main thread will also drive winit and submit culling.
+    let culling_workers_available = match initialize_culling_workers() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!(
+                "warning: culling worker initialization failed; using serial culling: {error}"
+            );
+            false
+        }
+    };
     let (assets, world) = load_world(&project, &options)?;
     let mut app = RuntimeApp {
         project_name: project.name().to_owned(),
+        ui_theme,
+        ui_fonts,
         actions: project.actions().clone(),
         assets,
         world,

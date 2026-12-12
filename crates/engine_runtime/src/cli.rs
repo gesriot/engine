@@ -2,15 +2,17 @@ use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N]\n\
+pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N] [--check]\n\
     --project uses project.ron in DIR; otherwise the engine demo is used.\n\
     --assets is a legacy asset root override; an explicit scene path is then relative to the working directory.\n\
+    --check validates the project manifest, localization and fonts without opening a window.\n\
     --stress displays 1–1000000 procedural mesh instances at a requested 1920×1080.\n\
     With --frames, report timing statistics after N presented frames (first 60 are warmup).";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Options {
     pub(crate) scene: Option<PathBuf>,
+    pub(crate) check: bool,
     pub(crate) project: Option<PathBuf>,
     pub(crate) assets: Option<PathBuf>,
     pub(crate) frames: Option<NonZeroUsize>,
@@ -25,6 +27,7 @@ impl Options {
         let mut assets = None;
         let mut frames = None;
         let mut stress = None;
+        let mut check = false;
         let mut flags = true;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -50,6 +53,11 @@ impl Options {
                         })
                         .with_context(|| format!("{flag} requires a directory"))?;
                     *slot = Some(path.into());
+                    continue;
+                }
+                if arg == "--check" {
+                    ensure!(!check, "--check may be specified only once");
+                    check = true;
                     continue;
                 }
                 if arg == "--stress" {
@@ -84,7 +92,12 @@ impl Options {
             project.is_none() || assets.is_none(),
             "--project and the legacy --assets override cannot be combined"
         );
+        ensure!(
+            !check || (stress.is_none() && scene.is_none() && frames.is_none() && assets.is_none()),
+            "--check takes only an optional --project"
+        );
         Ok(Some(Self {
+            check,
             scene,
             project,
             assets,
@@ -152,6 +165,8 @@ mod tests {
     #[test]
     fn rejects_invalid_limits_unknown_flags_and_duplicate_arguments() {
         for invalid in [
+            vec!["--check", "--frames", "1"],
+            vec!["--check", "--check"],
             vec!["--frames", "0"],
             vec!["--frames", "-5"],
             vec!["--frames", "1.5"],

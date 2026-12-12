@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+engine_localization.workspace = true
 engine_ui.workspace = true
 engine_ui_egui.workspace = true
 egui.workspace = true

@@ -31,6 +31,7 @@ fn viewport_resize(current: [u32; 2], desired: [u32; 2], limit: u32) -> Viewport
 pub struct ViewportTarget {
     color: wgpu::Texture,
     color_view: wgpu::TextureView,
+    srgb_overlay: wgpu::TextureView,
 }
 
 impl ViewportTarget {
@@ -58,10 +59,15 @@ impl ViewportTarget {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: color_usage,
-            view_formats: &[],
+            view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
         });
         Self {
             color_view: color.create_view(&Default::default()),
+            srgb_overlay: color.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("linear blending for game UI"),
+                format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+                ..Default::default()
+            }),
             color,
         }
     }
@@ -84,6 +90,12 @@ impl ViewportTarget {
 
     pub fn color_view(&self) -> &wgpu::TextureView {
         &self.color_view
+    }
+
+    /// The same presented gamma bytes, interpreted as sRGB so the game UI
+    /// blends in the same space as on a native standalone sRGB surface.
+    pub fn srgb_overlay(&self) -> &wgpu::TextureView {
+        &self.srgb_overlay
     }
 
     pub fn size(&self) -> [u32; 2] {

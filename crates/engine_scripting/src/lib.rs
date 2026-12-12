@@ -7,6 +7,7 @@ mod game;
 mod input_actions;
 mod interaction;
 mod loader;
+mod localization_api;
 mod presentation;
 mod props;
 mod source;

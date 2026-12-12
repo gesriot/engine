@@ -9,6 +9,7 @@ members = [
     "crates/engine_game",
     "crates/engine_gameplay",
     "crates/engine_project",
+    "crates/engine_localization",
     "crates/engine_ui",
     "crates/engine_ui_egui",
     "crates/engine_editor",
@@ -31,6 +32,7 @@ engine_physics = { path = "crates/engine_physics" }
 engine_game = { path = "crates/engine_game" }
 engine_gameplay = { path = "crates/engine_gameplay" }
 engine_project = { path = "crates/engine_project" }
+engine_localization = { path = "crates/engine_localization" }
 engine_ui = { path = "crates/engine_ui" }
 engine_ui_egui = { path = "crates/engine_ui_egui" }
 engine_scripting = { path = "crates/engine_scripting" }
@@ -57,6 +59,9 @@ tempfile = "3"
 directories = "=6.0.0"
 dunce = "=1.0.5"
 unic-langid = "=0.9.6"
+fluent-bundle = "=0.16.0"
+fluent-syntax = "=0.12.0"
+ttf-parser = "=0.25.1"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 hecs = "0.11"
 ron = "0.12"

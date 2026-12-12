@@ -54,6 +54,14 @@ impl Simulation {
         let mut simulation = Self::new(scene);
         simulation.context_mut().actions = project.actions().clone();
         simulation.context_mut().game.store = Some(slots);
+        let (localization, _) = engine_localization::Localization::load(
+            project.root(),
+            project.languages(),
+            project.default_language(),
+        );
+        simulation
+            .presentation_mut()
+            .localize(project.name().to_owned(), localization);
         simulation.project = Some(ProjectPlay {
             start: project.startup_scene().clone(),
             active: active.unwrap_or_else(|| {
@@ -125,6 +133,7 @@ impl Simulation {
         {
             project.revision = project.revision.wrapping_add(1);
         }
+        self.presentation_mut().refresh_catalogs();
         self.tick_with_assets_and_input(raw_dt, TickAssets::Project(assets), input)?;
         self.finish_project_tick(assets);
         Ok(())

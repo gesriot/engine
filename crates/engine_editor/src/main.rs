@@ -191,7 +191,7 @@ impl EditorWindow {
             &window,
             event_loop,
             &gpu,
-            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
             asset_root,
         );
         Ok(Self {
@@ -661,7 +661,7 @@ impl EditorWindow {
                         window: &self.window,
                         event_loop,
                         gpu: &self.gpu,
-                        view: self.viewport.color_view(),
+                        view: self.viewport.srgb_overlay(),
                         size: [width, height],
                         origin_pixels: rect.min.to_vec2() * self.egui_ctx.pixels_per_point(),
                         encoder: &mut encoder,
@@ -740,6 +740,8 @@ impl EditorWindow {
 
 struct EditorApp {
     state: EditorState,
+    ui_theme: engine_ui::UiTheme,
+    ui_fonts: Vec<(String, Vec<u8>)>,
     window: Option<EditorWindow>,
     error: Option<anyhow::Error>,
     parallel_culling_ready: bool,
@@ -790,6 +792,7 @@ impl ApplicationHandler for EditorApp {
                 self.state.asset_browser.root(),
             ) {
                 Ok(mut window) => {
+                    window.game_ui.configure(&self.ui_theme, &self.ui_fonts);
                     if !self.parallel_culling_ready {
                         window.dock.start_with_serial_culling();
                     }
@@ -1046,6 +1049,13 @@ fn run() -> Result<()> {
         user_data_dir = %project.data_dir().display(),
         "Opening project"
     );
+    let ui_report = engine_localization::validate_project_ui(
+        project.root(),
+        project.languages(),
+        project.default_language(),
+    );
+    game_ui::log_report(&ui_report);
+    let (ui_theme, ui_fonts, _) = engine_localization::load_theme(project.root());
     let state = EditorState::open_project(project, log_buffer)?;
     let gpu_loss = GpuLossSimulation::from_env();
     let parallel_culling_ready = match engine_render::initialize_culling_workers() {
@@ -1058,6 +1068,8 @@ fn run() -> Result<()> {
     let event_loop = EventLoop::new().context("creating the window event loop")?;
     let mut app = EditorApp {
         state,
+        ui_theme,
+        ui_fonts,
         window: None,
         error: None,
         parallel_culling_ready,

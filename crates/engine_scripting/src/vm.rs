@@ -270,6 +270,7 @@ impl ScriptRuntime {
         let lua = Lua::new();
         install_api(&lua)?;
         let game_state = install_game_api(&lua)?;
+        crate::localization_api::install(&lua)?;
         let (reject_props, write_self) = make_writers(&lua)?;
         lua.set_app_data::<Option<ScriptContext>>(None);
         // Remove Luau's generic loaders. Each script environment receives its

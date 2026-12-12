@@ -6,12 +6,17 @@ use engine_assets::AssetServer;
 use engine_project::{Project, ProjectError};
 use engine_scene::{ComponentRegistry, DeserializeContext, LightKind, SceneFile};
 
-const TARGETS: [&str; 5] = [
+const TARGETS: [&str; 10] = [
     "project.ron",
     "assets/scenes/main.ron",
     "locales/en/main.ftl",
     "locales/ru/main.ftl",
     ".gitignore",
+    "ui.ron",
+    "fonts/NotoSans-GameUI.ttf",
+    "fonts/NotoSansMath-GameUI.ttf",
+    "fonts/OFL.txt",
+    "fonts/README.md",
 ];
 
 #[test]
@@ -63,8 +68,11 @@ fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> 
     );
     for language in ["en", "ru"] {
         let text = fs::read_to_string(root.join("locales").join(language).join("main.ftl"))?;
-        assert_eq!(text.lines().count(), 1);
-        assert!(text.starts_with("project-welcome = "));
+        assert_eq!(text.lines().count(), 4);
+        assert!(text.starts_with("game-title = { \"My RPG: Chapter 2\" }\n"));
+        assert!(text.contains("\nproject-welcome = "));
+        assert!(text.contains("\ninteraction-use = "));
+        assert!(text.contains("\ninteraction-use-hint = "));
     }
     let reopened = Project::open(&root)?;
     assert_eq!(project.startup_scene_path(), reopened.startup_scene_path());
@@ -153,6 +161,7 @@ fn existing_any_scaffold_file_is_an_error_before_writing_anything() -> Result<()
         for directory in [
             "assets",
             "assets/scenes",
+            "fonts",
             "locales",
             "locales/en",
             "locales/ru",
