@@ -107,6 +107,7 @@ struct GameWindow {
 impl GameWindow {
     fn open(
         event_loop: &ActiveEventLoop,
+        project_name: &str,
         stress: bool,
         culling_workers_available: bool,
         gpu_sample_capacity: usize,
@@ -117,10 +118,7 @@ impl GameWindow {
                 Size::from(PhysicalSize::new(stress::WIDTH, stress::HEIGHT)),
             )
         } else {
-            (
-                "Engine Runtime",
-                Size::from(LogicalSize::new(1280.0, 720.0)),
-            )
+            (project_name, Size::from(LogicalSize::new(1280.0, 720.0)))
         };
         let window = Arc::new(
             event_loop
@@ -360,6 +358,7 @@ fn surface_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat
 }
 
 struct RuntimeApp {
+    project_name: String,
     assets: AssetServer,
     world: GameWorld,
     window: Option<GameWindow>,
@@ -380,6 +379,7 @@ impl ApplicationHandler for RuntimeApp {
         if self.window.is_none() {
             match GameWindow::open(
                 event_loop,
+                &self.project_name,
                 self.world.is_stress(),
                 self.culling_workers_available,
                 self.profile
@@ -598,6 +598,7 @@ fn run() -> Result<()> {
     );
     let (assets, world) = load_world(&project, &options)?;
     let mut app = RuntimeApp {
+        project_name: project.name().to_owned(),
         assets,
         world,
         window: None,

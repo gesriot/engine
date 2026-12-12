@@ -1,4 +1,11 @@
-assets/scenes/csm_test.ron text eol=lf
-assets/scenes/main.ron text eol=lf
-*.bp.ron text eol=lf
-*.luau text eol=lf
+* text=auto eol=lf
+*.hdr binary
+*.glb binary
+*.bin binary
+*.png binary
+*.jpg binary
+*.ktx2 binary
+*.ogg binary
+*.wav binary
+*.ttf binary
+*.otf binary

@@ -15,14 +15,14 @@ pub(crate) const STARTER_SCENE: &str = "assets/scenes/main.ron";
 
 #[derive(Debug, Error)]
 pub enum ProjectError {
-    #[error("could not {operation} {path}")]
+    #[error("could not {operation} {}", dunce::simplified(.path).display())]
     Io {
         operation: &'static str,
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("invalid project manifest {path}")]
+    #[error("invalid project manifest {}", dunce::simplified(.path).display())]
     InvalidManifest {
         path: PathBuf,
         #[source]
@@ -30,7 +30,7 @@ pub enum ProjectError {
     },
     #[error("could not encode project manifest")]
     EncodeManifest(#[from] ron::Error),
-    #[error("unsupported project manifest version {version} in {path}; expected {VERSION}")]
+    #[error("unsupported project manifest version {version} in {}; expected {VERSION}", dunce::simplified(.path).display())]
     Version { version: u32, path: PathBuf },
     #[error("invalid project name: expected non-empty text without control characters")]
     Name,
@@ -52,15 +52,15 @@ pub enum ProjectError {
     UserDirectory(String),
     #[error("invalid relative project path: {0}")]
     InvalidPath(PathBuf),
-    #[error("path {path} resolves outside {root}")]
+    #[error("path {} resolves outside {}", dunce::simplified(.path).display(), dunce::simplified(.root).display())]
     OutsideRoot { path: PathBuf, root: PathBuf },
-    #[error("expected a directory at {0}")]
+    #[error("expected a directory at {}", dunce::simplified(.0).display())]
     ExpectedDirectory(PathBuf),
-    #[error("expected a regular file at {0}")]
+    #[error("expected a regular file at {}", dunce::simplified(.0).display())]
     ExpectedFile(PathBuf),
     #[error("expected a .ron scene path, got {0}")]
     SceneExtension(PathBuf),
-    #[error("cannot create project over existing file or link {0}")]
+    #[error("cannot create project over existing file or link {}", dunce::simplified(.0).display())]
     ExistingProjectFile(PathBuf),
 }
 
@@ -172,19 +172,25 @@ impl Project {
 
     /// Resolve a scene path relative to the project directory, under its asset root.
     pub fn resolve_scene(&self, path: impl AsRef<Path>) -> Result<PathBuf, ProjectError> {
-        resolve_scene(&self.root, &self.assets_root, path.as_ref())
+        let canonical = resolve_scene(&self.root, &self.assets_root, path.as_ref())?;
+        let simplified = dunce::simplified(&canonical);
+        if simplified == canonical {
+            Ok(canonical)
+        } else {
+            Ok(simplified.to_owned())
+        }
     }
 
     pub fn root(&self) -> &Path {
-        &self.root
+        dunce::simplified(&self.root)
     }
 
     pub fn assets_root(&self) -> &Path {
-        &self.assets_root
+        dunce::simplified(&self.assets_root)
     }
 
     pub fn startup_scene_path(&self) -> &Path {
-        &self.startup_scene_path
+        dunce::simplified(&self.startup_scene_path)
     }
 
     pub fn startup_scene(&self) -> &AssetPath {
@@ -343,6 +349,8 @@ fn resolve_scene(root: &Path, assets: &Path, path: &Path) -> Result<PathBuf, Pro
 }
 
 fn canonical_inside(path: &Path, root: &Path) -> Result<PathBuf, ProjectError> {
+    // Compare raw canonical paths: a long Windows descendant may require a
+    // verbatim prefix even when its root can be presented as a plain path.
     let canonical =
         fs::canonicalize(path).map_err(|source| io_error("resolve path", path, source))?;
     if !canonical.starts_with(root) {

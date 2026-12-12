@@ -6,12 +6,9 @@ use engine_assets::{AlphaMode, AssetServer, MaterialData};
 use engine_render::{PackingCandidate, PackingFixture, PackingSample, PackingSortFixture};
 use glam::{Mat4, Quat, Vec3};
 
-#[path = "support/count_packing_allocations.rs"]
-mod count_packing_allocations;
-use count_packing_allocations::{CountingAllocator, measure};
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+#[path = "support/allocation_scope.rs"]
+mod allocation_scope;
+use allocation_scope::measure;
 
 fn slot_for(fixture: &PackingFixture, indices: &[u32], model: Mat4) -> Option<u32> {
     indices

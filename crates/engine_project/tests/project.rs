@@ -16,17 +16,34 @@ const TARGETS: [&str; 5] = [
 
 #[test]
 fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> {
+    // Simulate a player's install path or Windows user profile, not a naming
+    // convention for the project itself.
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("Проект с пробелами");
     let project = Project::create(&root, " My RPG: Chapter 2 ", None)?;
     assert_eq!(project.id(), "my-rpg-chapter-2");
     assert_eq!(project.name(), "My RPG: Chapter 2");
-    assert_eq!(project.root(), root.canonicalize()?);
-    assert_eq!(project.assets_root(), root.join("assets").canonicalize()?);
+    assert_eq!(project.root(), dunce::canonicalize(&root)?);
+    assert_eq!(
+        project.assets_root(),
+        dunce::canonicalize(root.join("assets"))?
+    );
     assert_eq!(
         project.startup_scene_path(),
-        root.join("assets/scenes/main.ron").canonicalize()?
+        dunce::canonicalize(root.join("assets/scenes/main.ron"))?
     );
+    assert_eq!(
+        project.resolve_scene("assets/scenes/main.ron")?,
+        project.startup_scene_path()
+    );
+    #[cfg(windows)]
+    for path in [
+        project.root(),
+        project.assets_root(),
+        project.startup_scene_path(),
+    ] {
+        assert!(!path.display().to_string().starts_with(r"\\?\"), "{path:?}");
+    }
     assert_eq!(project.startup_scene().to_string(), "scenes/main.ron");
     assert_eq!(project.default_language().to_string(), "en");
     assert_eq!(
@@ -218,7 +235,7 @@ fn checks_version_schema_languages_and_paths_when_opening() -> Result<()> {
     let project = Project::open(dir.path())?;
     assert_eq!(
         project.assets_root(),
-        dir.path().join("assets").canonicalize()?
+        dunce::canonicalize(dir.path().join("assets"))?
     );
     assert!(
         project

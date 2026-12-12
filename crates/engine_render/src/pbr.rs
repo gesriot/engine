@@ -585,9 +585,11 @@ impl ScenePipelines {
             wgpu::DepthStencilState {
                 // Polygon depth is interpolated at the sample, like the ground;
                 // line-list depth can instead come from a nearby point on the
-                // line. A few Depth32Float units now suffice for coplanar ties.
+                // line. On M4/Metal, −4 and −8 still left gaps; −16 through
+                // −1024 passed at 1× and 4×, while −4096 with slope −2 drew
+                // through the cube. Stay in the middle of the passing range.
                 bias: wgpu::DepthBiasState {
-                    constant: -4,
+                    constant: -128,
                     ..Default::default()
                 },
                 ..overlay_depth.clone()

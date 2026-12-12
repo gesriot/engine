@@ -29,7 +29,7 @@ See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
 ### Open or create a project
 
-The project folder contains `project.ron`, its asset root and `locales/`. The editor and runtime both log the resolved project root and its OS-specific user data directory at startup. The path uses only the project ID, without a publisher or engine prefix:
+The project folder contains `project.ron`, its asset root and `locales/`. The runtime window uses the project name. The editor and runtime both log the resolved project root and its OS-specific user data directory at startup. The data path uses only the project ID, without a publisher or engine prefix:
 
 | Platform | Data directory | Settings directory |
 | --- | --- | --- |
@@ -40,12 +40,12 @@ The project folder contains `project.ron`, its asset root and `locales/`. The ed
 Save slots go in the data directory's `saves/` subdirectory; settings use a separate `settings.ron` file.
 
 ```sh
-cargo run --locked -p engine_editor -- --new-project "My Village" --name "My Village"
-cargo run --locked -p engine_editor -- --project "My Village"
-cargo run --locked -p engine_runtime -- --project "My Village"
+cargo run --locked -p engine_editor -- --new-project my-village --name MyVillage
+cargo run --locked -p engine_editor -- --project my-village
+cargo run --locked -p engine_runtime -- --project my-village
 ```
 
-Creation does not overwrite any files. An existing folder with unrelated files such as a `.git` folder and README is allowed. For names that cannot give an ASCII project ID, supply one explicitly, for example `--name "Лесная деревня" --id forest-village`.
+Creation does not overwrite any files. An existing folder with unrelated files such as a `.git` folder and README is allowed. Use `--id forest-village` to set the project ID explicitly. Tests cover paths with spaces and Cyrillic to support players whose Windows profile or install folder contains those characters, such as `C:\Users\Иван\` or `C:\Игры\`.
 
 Luau modules resolve from the project asset root: `local items = require("data/items")` loads `assets/data/items.luau` when the asset root is `assets/`. All scripts in one VM share the cached result; edits to a module reload its dependents in Play. Mutable state held in a module will not be included in saves. Keep per-entity state in `self.state`; the shared persistence APIs are planned for V2-2. To try module reload, open `scenes/modules_demo.ron`, start Play and change `speed` in `assets/data/spin.luau`. Both cubes change speed without resetting their current angle.
 

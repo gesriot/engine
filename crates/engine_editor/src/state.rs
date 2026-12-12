@@ -749,11 +749,11 @@ mod tests {
         let project = Project::open(&root)?;
         let file = SceneFile::read(project.startup_scene_path())?;
         let initial_address = project.startup_scene().clone();
+        let relocated_assets = project.assets_root().to_owned();
         let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
         assert_eq!(state.scene_path(), Some(&initial_address));
         assert_eq!(state.scene().entity_count(), file.entities.len());
         assert!(!state.is_dirty());
-        let relocated_assets = relocated_assets.canonicalize()?;
         assert_eq!(state.asset_browser.root(), relocated_assets.as_path());
         assert_eq!(state.assets.root(), relocated_assets.as_path());
         assert_eq!(state.title(), "scenes/main.ron | Harbor");

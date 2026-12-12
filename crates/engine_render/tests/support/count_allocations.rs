@@ -1,61 +1,19 @@
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    hint::black_box,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-};
+use std::hint::black_box;
 
 use engine_render::{CandidateCollectionFixture, CullingFixture};
 
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
-
-static ENABLED: AtomicBool = AtomicBool::new(false);
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static BYTES: AtomicUsize = AtomicUsize::new(0);
-
-struct CountingAllocator;
-
-fn record(bytes: usize) {
-    if ENABLED.load(Ordering::Relaxed) {
-        CALLS.fetch_add(1, Ordering::Relaxed);
-        BYTES.fetch_add(bytes, Ordering::Relaxed);
-    }
-}
-
-// SAFETY: The allocation operations preserve System's pointer, layout and
-// ownership contract. The counters neither allocate nor inspect user memory.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: forwarded the caller's valid allocation layout to System.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: forwarded the caller's valid allocation layout to System.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        record(size);
-        // SAFETY: forwarded the caller's matching live pointer and layouts to System.
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded the caller's matching live pointer and layout to System.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
+use super::allocation_scope::Scope;
 
 pub fn measure_candidates(parallel: bool) -> (usize, usize) {
     const COUNT: usize = 50_000;
     let mut fixture =
         CandidateCollectionFixture::new(COUNT).expect("allocator candidate fixture is valid");
-    measure_warmed("ordered candidate and picking collection", COUNT, |_| {
-        fixture.frame(parallel)
-    })
+    measure_warmed(
+        parallel,
+        "ordered candidate and picking collection",
+        COUNT,
+        |_| fixture.frame(parallel),
+    )
 }
 
 pub fn measure(parallel: bool) -> (usize, usize) {
@@ -63,7 +21,7 @@ pub fn measure(parallel: bool) -> (usize, usize) {
     let serial = fixture.frame(false);
     assert!(serial.visible > 20_000 && serial.visible < 50_000);
     assert!(serial.batches > 2);
-    measure_warmed("camera culling and batching", serial, |_| {
+    measure_warmed(parallel, "camera culling and batching", serial, |_| {
         fixture.frame(parallel)
     })
 }
@@ -75,16 +33,21 @@ pub fn measure_shadow(parallel: bool) -> (usize, usize) {
     assert!(serial.0 > 0 && serial.0 < CANDIDATES);
     assert!(serial.1.iter().all(|count| *count > 0));
     assert!(serial.1.iter().sum::<usize>() > serial.0, "volumes overlap");
-    measure_warmed("four-cascade shadow culling", serial, |frame_index| {
-        // Warm only the sparser frusta, then alternate density while counting.
-        // The first maximum-density frame must not grow any scratch buffer.
-        let wide = frame_index % 2 == 1;
-        let sample = fixture.shadow_frame(parallel, wide);
-        if wide {
-            assert_eq!(sample, (CANDIDATES, [CANDIDATES; 4]));
-        }
-        sample
-    })
+    measure_warmed(
+        parallel,
+        "four-cascade shadow culling",
+        serial,
+        |frame_index| {
+            // Warm only the sparser frusta, then alternate density while counting.
+            // The first maximum-density frame must not grow any scratch buffer.
+            let wide = frame_index % 2 == 1;
+            let sample = fixture.shadow_frame(parallel, wide);
+            if wide {
+                assert_eq!(sample, (CANDIDATES, [CANDIDATES; 4]));
+            }
+            sample
+        },
+    )
 }
 
 pub fn measure_shared_bounds(parallel: bool) -> (usize, usize) {
@@ -93,6 +56,7 @@ pub fn measure_shared_bounds(parallel: bool) -> (usize, usize) {
     assert!(baseline.scene.is_some());
     assert!(baseline.visible > 0 && baseline.shadow_casters > 0);
     measure_warmed(
+        parallel,
         "shared world AABBs and both culling passes",
         baseline,
         |_| fixture.bounds_frame(parallel, true),
@@ -100,6 +64,7 @@ pub fn measure_shared_bounds(parallel: bool) -> (usize, usize) {
 }
 
 fn measure_warmed<T: Copy + std::fmt::Debug + PartialEq>(
+    parallel: bool,
     label: &str,
     reference: T,
     mut frame: impl FnMut(usize) -> T,
@@ -112,19 +77,18 @@ fn measure_warmed<T: Copy + std::fmt::Debug + PartialEq>(
         black_box(frame(0));
     }
 
-    CALLS.store(0, Ordering::Relaxed);
-    BYTES.store(0, Ordering::Relaxed);
     let mut trace = [(0, 0); FRAMES];
     let mut previous = (0, 0);
-    ENABLED.store(true, Ordering::Relaxed);
+    let scope = Scope::new(parallel);
     let mut result = warm;
     for (index, entry) in trace.iter_mut().enumerate() {
         result = black_box(frame(index + 1));
-        let current = (CALLS.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed));
+        let current = scope.counts();
         *entry = (current.0 - previous.0, current.1 - previous.1);
         previous = current;
     }
-    ENABLED.store(false, Ordering::Relaxed);
+    let (calls, bytes) = scope.counts();
+    drop(scope);
 
     assert_eq!(result, warm);
     for (frame, (calls, bytes)) in trace.into_iter().enumerate() {
@@ -132,8 +96,6 @@ fn measure_warmed<T: Copy + std::fmt::Debug + PartialEq>(
             eprintln!("frame {}: {calls} allocation(s), {bytes} bytes", frame + 1);
         }
     }
-    let calls = CALLS.load(Ordering::Relaxed);
-    let bytes = BYTES.load(Ordering::Relaxed);
     eprintln!("{label}, {FRAMES} warmed frames: {calls} allocations/reallocations, {bytes} bytes");
     (calls, bytes)
 }
@@ -160,6 +122,7 @@ pub fn measure_staged_packing(parallel: bool) -> (usize, usize) {
         .frame(&assets, &input, Vec3::ZERO)
         .expect("legacy fixture");
     measure_warmed(
+        parallel,
         "GPU staging planner and parallel fill into warmed storage",
         reference,
         |_| {
