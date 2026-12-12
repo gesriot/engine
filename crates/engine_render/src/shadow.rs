@@ -3,14 +3,18 @@
 use wgpu::util::DeviceExt;
 
 use crate::{
-    cache::{GpuAssetCache, MeshVertex},
+    cache::{GpuAssetCache, MeshVertex, SkinVertexGpu},
     frame_packing::DrawList,
-    pbr::{Frame, ObjectData},
+    pbr::{Frame, ObjectData, SceneBuffers},
 };
 
 pub(crate) const RESOLUTION: u32 = 2048;
 pub(crate) const CASCADE_COUNT: usize = 4;
-pub(crate) const SHADER: &str = include_str!("shaders/shadow.wgsl");
+pub(crate) const SHADER: &str = concat!(
+    include_str!("shaders/skinning.wgsl"),
+    "\n",
+    include_str!("shaders/shadow.wgsl")
+);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 pub(crate) struct ShadowLayerDraws<'a> {
@@ -27,17 +31,15 @@ pub(crate) struct ShadowMap {
     layer_indices: [wgpu::Buffer; CASCADE_COUNT],
     caster_layout: wgpu::BindGroupLayout,
     caster_groups: [wgpu::BindGroup; CASCADE_COUNT],
-    opaque: wgpu::RenderPipeline,
-    masked: wgpu::RenderPipeline,
+    opaque: [wgpu::RenderPipeline; 2],
+    masked: [wgpu::RenderPipeline; 2],
 }
 
 impl ShadowMap {
     pub(crate) fn new(
         device: &wgpu::Device,
         material: &wgpu::BindGroupLayout,
-        frame: &wgpu::Buffer,
-        objects: &wgpu::Buffer,
-        instance_ids: &wgpu::Buffer,
+        buffers: SceneBuffers<'_>,
     ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("directional shadow cascade depth"),
@@ -121,27 +123,29 @@ impl ShadowMap {
                     wgpu::BufferBindingType::Uniform,
                     size_of::<[u32; 4]>() as u64,
                 ),
+                vertex_buffer(
+                    7,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                    size_of::<glam::Mat4>() as u64,
+                ),
             ],
         });
-        let caster_groups = caster_groups(
-            device,
-            &caster_layout,
-            frame,
-            objects,
-            instance_ids,
-            &layer_indices,
-        );
+        let caster_groups = caster_groups(device, &caster_layout, buffers, &layer_indices);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("directional shadow casters"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let opaque = pipeline(device, &shader, &[Some(&caster_layout)], false);
-        let masked = pipeline(
-            device,
-            &shader,
-            &[Some(&caster_layout), Some(material)],
-            true,
-        );
+        let opaque = [false, true]
+            .map(|skinned| pipeline(device, &shader, &[Some(&caster_layout)], false, skinned));
+        let masked = [false, true].map(|skinned| {
+            pipeline(
+                device,
+                &shader,
+                &[Some(&caster_layout), Some(material)],
+                true,
+                skinned,
+            )
+        });
         Self {
             view,
             comparison,
@@ -154,21 +158,9 @@ impl ShadowMap {
         }
     }
 
-    pub(crate) fn rebind(
-        &mut self,
-        device: &wgpu::Device,
-        frame: &wgpu::Buffer,
-        objects: &wgpu::Buffer,
-        instance_ids: &wgpu::Buffer,
-    ) {
-        self.caster_groups = caster_groups(
-            device,
-            &self.caster_layout,
-            frame,
-            objects,
-            instance_ids,
-            &self.layer_indices,
-        );
+    pub(crate) fn rebind(&mut self, device: &wgpu::Device, buffers: SceneBuffers<'_>) {
+        self.caster_groups =
+            caster_groups(device, &self.caster_layout, buffers, &self.layer_indices);
     }
 
     pub(crate) fn encode(
@@ -192,7 +184,7 @@ impl ShadowMap {
             ..Default::default()
         });
         let mut calls = 0;
-        for (items, start, pipeline, use_material) in [
+        for (items, start, pipelines, use_material) in [
             (draws.opaque, draws.first_instance, &self.opaque, false),
             (
                 draws.masked,
@@ -204,12 +196,17 @@ impl ShadowMap {
             if items.is_empty() {
                 continue;
             }
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &self.caster_groups[draws.layer], &[]);
+            let mut last_skinned = None;
             for (key, instances) in items.runs(start) {
                 let mesh = cache
                     .mesh(key.mesh)
                     .expect("prepared shadow caster mesh is in the GPU cache");
+                let skinned = mesh.skin_buffer.is_some();
+                if last_skinned != Some(skinned) {
+                    pass.set_pipeline(&pipelines[usize::from(skinned)]);
+                    pass.set_bind_group(0, &self.caster_groups[draws.layer], &[]);
+                    last_skinned = Some(skinned);
+                }
                 if use_material {
                     let material = cache
                         .material(key.material)
@@ -217,6 +214,9 @@ impl ShadowMap {
                     pass.set_bind_group(1, &material.bind_group, &[]);
                 }
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                if let Some(skin) = &mesh.skin_buffer {
+                    pass.set_vertex_buffer(1, skin.slice(..));
+                }
                 pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, instances);
                 calls += 1;
@@ -229,9 +229,7 @@ impl ShadowMap {
 fn caster_groups(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    frame: &wgpu::Buffer,
-    objects: &wgpu::Buffer,
-    instance_ids: &wgpu::Buffer,
+    buffers: SceneBuffers<'_>,
     layer_indices: &[wgpu::Buffer; CASCADE_COUNT],
 ) -> [wgpu::BindGroup; CASCADE_COUNT] {
     std::array::from_fn(|layer| {
@@ -241,19 +239,23 @@ fn caster_groups(
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: frame.as_entire_binding(),
+                    resource: buffers.frame.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: objects.as_entire_binding(),
+                    resource: buffers.objects.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: instance_ids.as_entire_binding(),
+                    resource: buffers.instance_ids.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: layer_indices[layer].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: buffers.joint_palette.as_entire_binding(),
                 },
             ],
         })
@@ -265,6 +267,7 @@ fn pipeline(
     shader: &wgpu::ShaderModule,
     bindings: &[Option<&wgpu::BindGroupLayout>],
     masked: bool,
+    skinned: bool,
 ) -> wgpu::RenderPipeline {
     let label = if masked {
         "masked shadow casters"
@@ -276,14 +279,16 @@ fn pipeline(
         bind_group_layouts: bindings,
         immediate_size: 0,
     });
+    let vertex = if skinned { "vs_skinned" } else { "vs_main" };
+    let geometry = [Some(MeshVertex::layout()), Some(SkinVertexGpu::layout())];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(vertex),
             compilation_options: Default::default(),
-            buffers: &[Some(MeshVertex::layout())],
+            buffers: &geometry[..1 + usize::from(skinned)],
         },
         primitive: wgpu::PrimitiveState {
             cull_mode: None,

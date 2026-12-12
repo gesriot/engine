@@ -241,3 +241,89 @@ fn staged_rows_and_indices_match_legacy_bytes_for_mixed_and_empty_frames() -> an
     assert_eq!(empty, PackingSample::default());
     Ok(())
 }
+
+#[test]
+fn warmed_skin_palettes_share_color_and_shadow_storage_without_allocations() -> anyhow::Result<()> {
+    // Reuse the production topology: caller registered as worker zero.
+    // Count allocations made by the workers too, not unrelated libtest threads.
+    // The test below uses a scoped pool so it cannot collide with the global
+    // Rayon pool initialized by the direct/Vec byte-parity test.
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .use_current_thread()
+        .start_handler(|_| allocation_scope::register_rayon_worker())
+        .build()?;
+    pool.install(|| -> anyhow::Result<()> {
+        const COUNT: usize = 1_024;
+        const JOINTS: usize = 48;
+        let assets = AssetServer::new()?;
+        let mesh = assets.mesh_handle(&"builtin://cube".parse()?)?;
+        let material = assets.material_handle(&"builtin://default_material".parse()?)?;
+        let candidates: Vec<_> = (0..COUNT)
+            .map(|index| PackingCandidate {
+                mesh,
+                material,
+                model: Mat4::from_translation(Vec3::X * index as f32),
+                camera_visible: index % 4 != 0,
+                shadow_visible: index % 4 != 1,
+            })
+            .collect();
+        let palettes: Vec<[Mat4; JOINTS]> = (0..COUNT)
+            .map(|index| {
+                std::array::from_fn(|joint| {
+                    Mat4::from_rotation_z((index * JOINTS + joint) as f32 * 0.001)
+                })
+            })
+            .collect();
+        let poses: Vec<&[Mat4]> = palettes
+            .iter()
+            .enumerate()
+            .map(|(index, matrices)| if index % 5 == 0 { &[][..] } else { matrices })
+            .collect();
+        let mut staged = PackingFixture::staged();
+        let mut buffered = PackingFixture::default();
+        let mut staging = [vec![0; COUNT * 96], vec![0; COUNT * 4], vec![0; COUNT * 4]];
+        let expected = buffered.frame_with_palettes(&assets, &candidates, Vec3::ZERO, &poses)?;
+        // Blend is absent: every instance is visible in at least one pass.
+        assert_eq!(
+            buffered.joints().len(),
+            (COUNT - COUNT.div_ceil(5)) * JOINTS
+        );
+        assert_eq!((expected.camera_batches, expected.shadow_batches), (1, 1));
+        for _ in 0..8 {
+            staged.stage_frame_with_palettes_into(
+                &assets,
+                &candidates,
+                &poses,
+                staging.each_mut().map(Vec::as_mut_slice),
+                true,
+            )?;
+        }
+        // Scope measures this caller and the other pool workers while the real
+        // planner copies joints and fills the object and index staging bytes.
+        for frame in 0..64 {
+            let scope = allocation_scope::Scope::new(true);
+            let actual = staged.stage_frame_with_palettes_into(
+                &assets,
+                &candidates,
+                &poses,
+                staging.each_mut().map(Vec::as_mut_slice),
+                true,
+            );
+            let counts = scope.counts();
+            drop(scope);
+            assert_eq!(counts, (0, 0), "warm skinned frame {frame}");
+            assert_eq!(actual?, expected);
+            assert_eq!(staged.joints(), buffered.joints());
+            for (fresh, normal) in staging.iter().zip([
+                buffered.object_bytes(),
+                bytemuck::cast_slice(buffered.camera_ids()),
+                bytemuck::cast_slice(buffered.shadow_ids()),
+            ]) {
+                assert_eq!(&fresh[..normal.len()], normal);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}

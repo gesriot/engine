@@ -37,6 +37,8 @@ mod shadow;
 mod shadow_math;
 #[cfg(test)]
 mod shadow_tests;
+#[cfg(test)]
+mod skinning_tests;
 mod staging;
 mod texture;
 mod timestamp;

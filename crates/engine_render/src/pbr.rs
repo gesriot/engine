@@ -15,7 +15,7 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 use crate::{
     GpuTimestampFrame, GpuTimestampPass, ViewportTarget, WindowFrame,
     batch::DrawKey,
-    cache::{GpuAssetCache, MeshVertex, UploadContext, material_layout},
+    cache::{GpuAssetCache, MeshVertex, SkinVertexGpu, UploadContext, material_layout},
     candidates::CandidateBuffer,
     collider_wire::{self, WireVertex},
     culling::{ShadowVisibility, Visibility, WorldBounds},
@@ -28,7 +28,11 @@ use crate::{
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const PBR_SHADER: &str = include_str!("shaders/pbr.wgsl");
+const PBR_SHADER: &str = concat!(
+    include_str!("shaders/skinning.wgsl"),
+    "\n",
+    include_str!("shaders/pbr.wgsl")
+);
 const SKY_SHADER: &str = include_str!("shaders/skybox.wgsl");
 const TONEMAP_SHADER: &str = concat!(
     include_str!("shaders/color.wgsl"),
@@ -198,11 +202,16 @@ pub(crate) struct ObjectData {
     // WGSL stores these three rows as the columns of a mat3x4.
     model_rows: [[f32; 4]; 3],
     // A WGSL mat3x3 has a 16-byte stride between columns.
-    normal_matrix: [[f32; 4]; 3],
+    normal_x: [f32; 3],
+    palette_slot: u32,
+    normal_y: [f32; 3],
+    padding_y: u32,
+    normal_z: [f32; 3],
+    padding_z: u32,
 }
 
 impl ObjectData {
-    pub(crate) fn from_model(model: Mat4) -> Option<Self> {
+    pub(crate) fn from_model(model: Mat4, palette_slot: u32) -> Option<Self> {
         let basis = Mat3::from_mat4(model);
         let det = basis.determinant();
         // A collapsed/singular transform has no well-defined normal transform.
@@ -213,25 +222,34 @@ impl ObjectData {
         if !normal.is_finite() {
             return None;
         }
-        Some(Self::from_normal_matrix(model, normal))
+        Some(Self::from_normal_matrix(model, normal, palette_slot))
     }
 
-    pub(crate) fn pack_validated(model: Mat4) -> Self {
+    pub(crate) fn pack_validated(model: Mat4, palette_slot: u32) -> Self {
         let normal = Mat3::from_mat4(model).inverse().transpose();
         debug_assert!(
             model.is_finite() && normal.is_finite(),
             "the planner assigns IDs only to packable models"
         );
-        Self::from_normal_matrix(model, normal)
+        Self::from_normal_matrix(model, normal, palette_slot)
     }
 
-    fn from_normal_matrix(model: Mat4, normal: Mat3) -> Self {
+    fn from_normal_matrix(model: Mat4, normal: Mat3, palette_slot: u32) -> Self {
         let [a, b, c, _] = model.transpose().to_cols_array_2d();
-        let [x, y, z, _] = Mat4::from_mat3(normal).to_cols_array_2d();
+        let [normal_x, normal_y, normal_z] = normal.to_cols_array_2d();
         Self {
             model_rows: [a, b, c],
-            normal_matrix: [x, y, z],
+            normal_x,
+            palette_slot,
+            normal_y,
+            padding_y: 0,
+            normal_z,
+            padding_z: 0,
         }
+    }
+
+    pub(crate) fn set_palette_slot(&mut self, slot: u32) {
+        self.palette_slot = slot;
     }
 
     // For ordinary transforms the inverse is guaranteed finite: each cross
@@ -385,9 +403,9 @@ fn texture_group(
 
 struct ScenePipelines {
     samples: u32,
-    opaque: [wgpu::RenderPipeline; 4],
-    mask: [wgpu::RenderPipeline; 4],
-    blend: [wgpu::RenderPipeline; 4],
+    opaque: [wgpu::RenderPipeline; 8],
+    mask: [wgpu::RenderPipeline; 8],
+    blend: [wgpu::RenderPipeline; 8],
     sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
     wire: wgpu::RenderPipeline,
@@ -451,6 +469,7 @@ impl Layouts {
                     count: None,
                 },
                 buffer(5, Stages::VERTEX, storage, size_of::<u32>() as u64),
+                buffer(7, Stages::VERTEX, storage, size_of::<Mat4>() as u64),
             ],
         });
         let material = material_layout(device);
@@ -541,27 +560,30 @@ impl ScenePipelines {
             bias: Default::default(),
         };
         let mesh_pipelines = |fragment, blend: Option<wgpu::BlendState>| {
-            [(false, false), (false, true), (true, false), (true, true)].map(
-                |(mirrored, double_sided)| {
-                    make(
-                        ("vs_main", fragment),
-                        &layouts.scene_pipeline,
-                        &shaders.pbr,
-                        &[Some(MeshVertex::layout())],
-                        wgpu::PrimitiveState {
-                            front_face: if mirrored {
-                                wgpu::FrontFace::Cw
-                            } else {
-                                wgpu::FrontFace::Ccw
-                            },
-                            cull_mode: (!double_sided).then_some(wgpu::Face::Back),
-                            ..Default::default()
+            std::array::from_fn(|index| {
+                let skinned = index & 4 != 0;
+                let mirrored = index & 2 != 0;
+                let double_sided = index & 1 != 0;
+                let vertex = if skinned { "vs_skinned" } else { "vs_main" };
+                let layout = [Some(MeshVertex::layout()), Some(SkinVertexGpu::layout())];
+                make(
+                    (vertex, fragment),
+                    &layouts.scene_pipeline,
+                    &shaders.pbr,
+                    &layout[..1 + usize::from(skinned)],
+                    wgpu::PrimitiveState {
+                        front_face: if mirrored {
+                            wgpu::FrontFace::Cw
+                        } else {
+                            wgpu::FrontFace::Ccw
                         },
-                        depth(blend.is_none(), wgpu::CompareFunction::Less),
-                        blend,
-                    )
-                },
-            )
+                        cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth(blend.is_none(), wgpu::CompareFunction::Less),
+                    blend,
+                )
+            })
         };
         let sky = make(
             ("vs_main", "fs_main"),
@@ -710,13 +732,20 @@ impl ToneMap {
     }
 }
 
+/// Buffer references shared by the color and caster frame bind groups.
+#[derive(Clone, Copy)]
+pub(crate) struct SceneBuffers<'a> {
+    pub(crate) frame: &'a wgpu::Buffer,
+    pub(crate) objects: &'a wgpu::Buffer,
+    pub(crate) instance_ids: &'a wgpu::Buffer,
+    pub(crate) joint_palette: &'a wgpu::Buffer,
+}
+
 fn frame_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    frame: &wgpu::Buffer,
-    objects: &wgpu::Buffer,
+    buffers: SceneBuffers<'_>,
     points: &wgpu::Buffer,
-    instance_ids: &wgpu::Buffer,
     shadow: &ShadowMap,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -725,11 +754,11 @@ fn frame_group(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: frame.as_entire_binding(),
+                resource: buffers.frame.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: objects.as_entire_binding(),
+                resource: buffers.objects.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
@@ -745,7 +774,11 @@ fn frame_group(
             },
             wgpu::BindGroupEntry {
                 binding: 5,
-                resource: instance_ids.as_entire_binding(),
+                resource: buffers.instance_ids.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: buffers.joint_palette.as_entire_binding(),
             },
         ],
     })
@@ -826,6 +859,7 @@ pub struct PbrRenderer {
     environment: Option<CachedEnvironment>,
     frame_buffer: wgpu::Buffer,
     object_buffer: StorageBuffer,
+    joint_palette: StorageBuffer,
     camera_id_buffer: StorageBuffer,
     shadow_id_buffer: StorageBuffer,
     point_buffer: StorageBuffer,
@@ -896,22 +930,22 @@ impl PbrRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let joint_palette = StorageBuffer::new(device, size_of::<Mat4>() as u64, "joint palettes");
+        let buffers = SceneBuffers {
+            frame: &frame_buffer,
+            objects: &object_buffer.gpu,
+            instance_ids: &camera_id_buffer.gpu,
+            joint_palette: &joint_palette.gpu,
+        };
         let shadow = ShadowMap::new(
             device,
             &layouts.material,
-            &frame_buffer,
-            &object_buffer.gpu,
-            &shadow_id_buffer.gpu,
+            SceneBuffers {
+                instance_ids: &shadow_id_buffer.gpu,
+                ..buffers
+            },
         );
-        let frame_group = frame_group(
-            device,
-            &layouts.frame,
-            &frame_buffer,
-            &object_buffer.gpu,
-            &point_buffer.gpu,
-            &camera_id_buffer.gpu,
-            &shadow,
-        );
+        let frame_group = frame_group(device, &layouts.frame, buffers, &point_buffer.gpu, &shadow);
         Self {
             layouts,
             shaders,
@@ -926,6 +960,7 @@ impl PbrRenderer {
             environment: None,
             frame_buffer,
             object_buffer,
+            joint_palette,
             camera_id_buffer,
             shadow_id_buffer,
             point_buffer,
@@ -1003,7 +1038,13 @@ impl PbrRenderer {
                 ray,
                 visible.world_bounds,
                 candidate.model,
-                assets.mesh(raw_mesh),
+                // Bind-pose triangles are not the triangles being drawn;
+                // select against the conservative posed bounds instead.
+                if self.packing.has_palette(visible.candidate) {
+                    None
+                } else {
+                    assets.mesh(raw_mesh)
+                },
                 best,
             ) && distance < best
             {
@@ -1109,12 +1150,21 @@ impl PbrRenderer {
         for index in 0..self.visibility.items.len() {
             let visible = self.visibility.items[index];
             let candidate = self.candidates.items[visible.candidate];
+            let skin = (self.candidates.has_skin_columns
+                && self.packing.needs_palette(visible.candidate))
+            .then(|| self.candidates.picking_meta[visible.candidate].0)
+            .and_then(|entity| frame.scene.render_skin_pose(entity));
             if self.packing.add_camera(
                 visible.candidate,
                 candidate.model,
                 candidate.key.mirrored,
-                visible.world_bounds.center(),
-                frame.camera.position,
+                || {
+                    visible
+                        .world_bounds
+                        .center()
+                        .distance_squared(frame.camera.position)
+                },
+                skin.as_deref().map_or(&[], |pose| pose.palette()),
                 |raw| prepare_pair(&mut self.cache, &mut upload, frame.assets, raw),
             )? {
                 self.visibility.items[drawable] = visible;
@@ -1146,32 +1196,45 @@ impl PbrRenderer {
         let shadow_ids_grew = self
             .shadow_id_buffer
             .ensure_capacity(device, shadow_id_count);
+        let palette_grew = self
+            .joint_palette
+            .ensure_capacity(device, self.packing.joints.len());
+        let buffers = SceneBuffers {
+            frame: &self.frame_buffer,
+            objects: &self.object_buffer.gpu,
+            instance_ids: &self.camera_id_buffer.gpu,
+            joint_palette: &self.joint_palette.gpu,
+        };
         if matches!(objects_grew, Ok(true))
             || matches!(points_grew, Ok(true))
             || matches!(camera_ids_grew, Ok(true))
+            || matches!(palette_grew, Ok(true))
         {
             self.frame_group = frame_group(
                 device,
                 &self.layouts.frame,
-                &self.frame_buffer,
-                &self.object_buffer.gpu,
+                buffers,
                 &self.point_buffer.gpu,
-                &self.camera_id_buffer.gpu,
                 &self.shadow,
             );
         }
-        if matches!(objects_grew, Ok(true)) || matches!(shadow_ids_grew, Ok(true)) {
+        if matches!(objects_grew, Ok(true))
+            || matches!(shadow_ids_grew, Ok(true))
+            || matches!(palette_grew, Ok(true))
+        {
             self.shadow.rebind(
                 device,
-                &self.frame_buffer,
-                &self.object_buffer.gpu,
-                &self.shadow_id_buffer.gpu,
+                SceneBuffers {
+                    instance_ids: &self.shadow_id_buffer.gpu,
+                    ..buffers
+                },
             );
         }
         objects_grew?;
         points_grew?;
         camera_ids_grew?;
         shadow_ids_grew?;
+        palette_grew?;
         // Intensity is applied at shading time: changing it does not alter either
         // convolution, and an otherwise unchanged frame does no bake work.
         if self
@@ -1195,6 +1258,13 @@ impl PbrRenderer {
                 &self.point_buffer.gpu,
                 0,
                 bytemuck::cast_slice(&self.points),
+            );
+        }
+        if !self.packing.joints.is_empty() {
+            queue.write_buffer(
+                &self.joint_palette.gpu,
+                0,
+                bytemuck::cast_slice(&self.packing.joints),
             );
         }
         let buffers = [
@@ -1427,11 +1497,16 @@ impl PbrRenderer {
         };
         for visible in &self.shadow_visibility.items {
             let candidate = self.candidates.items[visible.candidate];
+            let skin = (self.candidates.has_skin_columns
+                && self.packing.needs_palette(visible.candidate))
+            .then(|| self.candidates.picking_meta[visible.candidate].0)
+            .and_then(|entity| frame.scene.render_skin_pose(entity));
             self.packing.add_shadow(
                 visible.candidate,
                 candidate.model,
                 candidate.key.mirrored,
                 visible.mask,
+                skin.as_deref().map_or(&[], |pose| pose.palette()),
                 |raw| prepare_pair(&mut self.cache, &mut upload, frame.assets, raw),
             )?;
         }
@@ -1462,7 +1537,7 @@ impl PbrRenderer {
     fn draw_meshes(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipelines: &[wgpu::RenderPipeline; 4],
+        pipelines: &[wgpu::RenderPipeline; 8],
         ibl_group: &wgpu::BindGroup,
         draws: impl Iterator<Item = (DrawKey, Range<u32>)>,
     ) -> usize {
@@ -1479,7 +1554,9 @@ impl PbrRenderer {
                 .expect("prepared draw's material is in the GPU cache");
             // The second pair of variants changes front-face classification
             // even without culling, so double-sided shading flips the correct normal.
-            let pipeline = 2 * usize::from(key.mirrored) + usize::from(material.double_sided);
+            let pipeline = 4 * usize::from(mesh.skin_buffer.is_some())
+                + 2 * usize::from(key.mirrored)
+                + usize::from(material.double_sided);
             if previous_pipeline != Some(pipeline) {
                 pass.set_pipeline(&pipelines[pipeline]);
                 pass.set_bind_group(0, &self.frame_group, &[]);
@@ -1488,6 +1565,9 @@ impl PbrRenderer {
             }
             pass.set_bind_group(1, &material.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+            if let Some(skin) = &mesh.skin_buffer {
+                pass.set_vertex_buffer(1, skin.slice(..));
+            }
             pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.index_count, 0, instances);
             calls += 1;
@@ -1672,7 +1752,17 @@ pub(crate) mod tests {
         verify_struct!(PBR_SHADER, PointData, position_range, intensity);
         assert_eq!(size_of::<ObjectData>(), 96);
         for source in [PBR_SHADER, shadow::SHADER] {
-            verify_struct!(source, ObjectData, model_rows, normal_matrix);
+            verify_struct!(
+                source,
+                ObjectData,
+                model_rows,
+                normal_x,
+                palette_slot,
+                normal_y,
+                padding_y,
+                normal_z,
+                padding_z
+            );
             verify_struct!(
                 source,
                 MaterialUniform,
@@ -1719,18 +1809,17 @@ pub(crate) mod tests {
             glam::Quat::from_rotation_y(0.37),
             Vec3::ONE,
         );
-        let data = ObjectData::from_model(linear)
+        let data = ObjectData::from_model(linear, 0)
             .expect("nonzero scale has an invertible normal transform");
-        let [x, y, z] = data.normal_matrix;
-        let transformed_normal = Mat4::from_cols_array_2d(&[x, y, z, [0.0, 0.0, 0.0, 1.0]])
-            .transform_vector3(Vec3::new(1.0, -1.0, 0.0));
+        let normal = Mat3::from_cols_array_2d(&[data.normal_x, data.normal_y, data.normal_z]);
+        let transformed_normal = normal * Vec3::new(1.0, -1.0, 0.0);
         assert!(
             transformed_normal
                 .dot(linear.transform_vector3(Vec3::new(1.0, 1.0, 0.0)))
                 .abs()
                 < 1e-5
         );
-        assert!(ObjectData::from_model(Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0))).is_none());
+        assert!(ObjectData::from_model(Mat4::from_scale(Vec3::new(0.0, 1.0, 1.0)), 0).is_none());
     }
 
     #[test]
@@ -1739,7 +1828,7 @@ pub(crate) mod tests {
         let model = Mat4::from_scale(Vec3::new(-0.7, 1.25, 2.2))
             * Mat4::from_rotation_y(0.37)
             * Mat4::from_translation(Vec3::new(2.0, -3.0, 7.0));
-        let packed = ObjectData::from_model(model)
+        let packed = ObjectData::from_model(model, 0)
             .expect("the affine reflection has an invertible normal transform");
         assert_eq!(packed.model_matrix(), model);
     }

@@ -18,11 +18,6 @@ struct Frame {
     shadow_options: vec4<u32>,
 }
 
-struct ObjectData {
-    // The three affine rows are the columns of this transposed matrix.
-    model_rows: mat3x4<f32>,
-    normal_matrix: mat3x3<f32>,
-}
 
 struct PointData {
     position_range: vec4<f32>,
@@ -75,15 +70,13 @@ struct VertexOut {
     @location(4) @interpolate(flat) handedness: f32,
 }
 
-@vertex
-fn vs_main(
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) tangent: vec4<f32>,
-    @builtin(instance_index) instance_index: u32,
+fn project_vertex(
+    object: ObjectData,
+    position: vec3<f32>,
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+    tangent: vec4<f32>,
 ) -> VertexOut {
-    let object = objects[instance_ids[instance_index]];
     let world = vec4<f32>(vec4<f32>(position, 1.0) * object.model_rows, 1.0);
     let linear_model = transpose(mat3x3<f32>(
         object.model_rows[0].xyz, object.model_rows[1].xyz, object.model_rows[2].xyz,
@@ -92,10 +85,55 @@ fn vs_main(
     return VertexOut(
         frame.view_projection * world,
         world.xyz,
-        object.normal_matrix * normal,
+        mat3x3<f32>(object.normal_x, object.normal_y, object.normal_z) * normal,
         uv,
         linear_model * tangent.xyz,
         tangent.w * orientation,
+    );
+}
+
+@vertex
+fn vs_main(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @builtin(instance_index) instance_index: u32,
+) -> VertexOut {
+    return project_vertex(objects[instance_ids[instance_index]], position, normal, uv, tangent);
+}
+
+@vertex
+fn vs_skinned(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @location(4) joints: vec4<u32>,
+    @location(5) weights: vec4<f32>,
+    @builtin(instance_index) instance_index: u32,
+) -> VertexOut {
+    let object = objects[instance_ids[instance_index]];
+    if object.palette_slot == 0u {
+        return project_vertex(object, position, normal, uv, tangent);
+    }
+    let skin = blend_joints(object.palette_slot, joints, weights);
+    // The cofactor matrix is inverse-transpose times det. Drop the
+    // reciprocal magnitude since the shader normalizes the final normal;
+    // this still handles a scaled joint and does not divide near det = 0.
+    let x = skin[0].xyz;
+    let y = skin[1].xyz;
+    let z = skin[2].xyz;
+    let cofactor_z = cross(x, y);
+    let det = dot(cofactor_z, z);
+    let handedness = select(1.0, -1.0, det < 0.0);
+    let cofactor = mat3x3<f32>(cross(y, z), cross(z, x), cofactor_z);
+    return project_vertex(
+        object,
+        (skin * vec4<f32>(position, 1.0)).xyz,
+        select(normal, normalize_or_zero(cofactor * normal * handedness), abs(det) > 1e-12),
+        uv,
+        vec4<f32>(mat3x3<f32>(x, y, z) * tangent.xyz, tangent.w * handedness),
     );
 }
 

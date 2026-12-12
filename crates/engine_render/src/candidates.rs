@@ -23,6 +23,7 @@ type PickingMeta = (Entity, Handle<MeshData>);
 pub(crate) struct CandidateBuffer {
     pub(crate) items: Vec<CullCandidate>,
     pub(crate) picking_meta: Vec<PickingMeta>,
+    pub(crate) has_skin_columns: bool,
     batches: Vec<BatchPairs>,
 }
 
@@ -34,6 +35,7 @@ impl CandidateBuffer {
         parallel: bool,
         packing: &mut FramePacking,
     ) {
+        self.has_skin_columns = false;
         if !parallel || scene.entity_count() <= BATCH_SIZE {
             self.collect_serial(scene, assets, packing);
             return;
@@ -43,6 +45,7 @@ impl CandidateBuffer {
         let mut start = 0;
         let mut first_batch = 0;
         scene.visit_render_mesh_columns(|columns| {
+            self.has_skin_columns |= columns.skin_poses().is_some();
             let len = columns.meshes().len();
             let end = start + len;
             let batch_count = len.div_ceil(BATCH_SIZE);
@@ -109,15 +112,23 @@ impl CandidateBuffer {
         self.items.clear();
         self.picking_meta.clear();
         packing.clear();
-        scene.visit_indexed_render_meshes(|entity, pose, mesh| {
-            self.picking_meta.push((entity, mesh.mesh));
-            let key = DrawKey::new(mesh.mesh, mesh.material, pose.0);
-            let local_bounds = packing.register_candidate(assets, key.into());
-            self.items.push(CullCandidate {
-                key,
-                model: pose.0,
-                local_bounds,
-            });
+        scene.visit_render_mesh_columns(|columns| {
+            let skins = columns.skin_poses();
+            self.has_skin_columns |= skins.is_some();
+            for (row, (pose, mesh)) in columns.poses().iter().zip(columns.meshes()).enumerate() {
+                self.picking_meta.push((columns.entity(row), mesh.mesh));
+                let key = DrawKey::new(mesh.mesh, mesh.material, pose.0);
+                let mut local_bounds = packing.register_candidate(assets, key.into());
+                if let Some(bounds) = skins.and_then(|rows| rows[row].local_bounds()) {
+                    packing.mark_last_candidate_skinned();
+                    local_bounds = bounds;
+                }
+                self.items.push(CullCandidate {
+                    key,
+                    model: pose.0,
+                    local_bounds,
+                });
+            }
         });
     }
 }
@@ -134,6 +145,7 @@ fn fill_batch(
     pairs.clear();
     let start = batch * BATCH_SIZE;
     let end = start + output.len();
+    let skins = columns.skin_poses();
     for (i, ((pose, mesh), ((candidate, pick), slot))) in columns.poses()[start..end]
         .iter()
         .zip(&columns.meshes()[start..end])
@@ -141,20 +153,22 @@ fn fill_batch(
         .enumerate()
     {
         let key = DrawKey::new(mesh.mesh, mesh.material, pose.0);
-        let (local, local_bounds) = pairs.register(assets, key.into());
+        let (local, static_bounds) = pairs.register(assets, key.into());
+        let skinned_bounds = skins.and_then(|rows| rows[start + i].local_bounds());
         *candidate = CullCandidate {
             key,
             model: pose.0,
-            local_bounds,
+            local_bounds: skinned_bounds.unwrap_or(static_bounds),
         };
         *pick = (columns.entity(start + i), mesh.mesh);
-        slot.pair = local;
+        *slot = ObjectSlot::unseen(local);
+        slot.set_has_skin(skinned_bounds.is_some());
     }
 }
 
 fn remap_slots(slots: &mut [ObjectSlot], pairs: &BatchPairs) {
     for slot in slots {
-        *slot = ObjectSlot::unseen(pairs.entries[slot.pair].global);
+        slot.pair = pairs.entries[slot.pair].global;
     }
 }
 
@@ -339,10 +353,13 @@ mod tests {
                         i,
                         candidate.model,
                         candidate.key.mirrored,
-                        candidate
-                            .model
-                            .transform_point3(candidate.local_bounds.center()),
-                        Vec3::ZERO,
+                        || {
+                            candidate
+                                .model
+                                .transform_point3(candidate.local_bounds.center())
+                                .length_squared()
+                        },
+                        &[],
                         prepare,
                     )?;
                     packing.add_shadow(
@@ -350,6 +367,7 @@ mod tests {
                         candidate.model,
                         candidate.key.mirrored,
                         0b0110,
+                        &[],
                         prepare,
                     )?;
                 }

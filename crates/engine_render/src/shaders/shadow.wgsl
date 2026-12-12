@@ -14,11 +14,6 @@ struct Frame {
     shadow_options: vec4<u32>,
 }
 
-struct ObjectData {
-    model_rows: mat3x4<f32>,
-    normal_matrix: mat3x3<f32>,
-}
-
 struct MaterialUniform {
     base_color: vec4<f32>,
     emissive_metallic: vec4<f32>,
@@ -40,15 +35,34 @@ struct CasterVertex {
     @location(0) uv: vec2<f32>,
 }
 
+fn project_caster(model_rows: mat3x4<f32>, position: vec3<f32>, uv: vec2<f32>) -> CasterVertex {
+    let world = vec4<f32>(vec4<f32>(position, 1.0) * model_rows, 1.0);
+    return CasterVertex(frame.shadow_view_projections[cascade_index.x] * world, uv);
+}
+
 @vertex
 fn vs_main(
     @location(0) position: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @builtin(instance_index) instance_index: u32,
 ) -> CasterVertex {
-    let model_rows = objects[instance_ids[instance_index]].model_rows;
-    let world = vec4<f32>(vec4<f32>(position, 1.0) * model_rows, 1.0);
-    return CasterVertex(frame.shadow_view_projections[cascade_index.x] * world, uv);
+    return project_caster(objects[instance_ids[instance_index]].model_rows, position, uv);
+}
+
+@vertex
+fn vs_skinned(
+    @location(0) position: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(4) joints: vec4<u32>,
+    @location(5) weights: vec4<f32>,
+    @builtin(instance_index) instance_index: u32,
+) -> CasterVertex {
+    let object = objects[instance_ids[instance_index]];
+    if object.palette_slot == 0u {
+        return project_caster(object.model_rows, position, uv);
+    }
+    let skin = blend_joints(object.palette_slot, joints, weights);
+    return project_caster(object.model_rows, (skin * vec4<f32>(position, 1.0)).xyz, uv);
 }
 
 // Opaque draws have no fragment stage. Mask uses the same product and cutoff

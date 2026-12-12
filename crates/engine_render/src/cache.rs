@@ -6,7 +6,7 @@ use std::collections::{HashMap, hash_map::Entry};
 
 use bytemuck::{Pod, Zeroable};
 use engine_assets::{
-    AlphaMode, AssetServer, Handle, MaterialData, MeshData, TextureData, TextureFilter,
+    AlphaMode, AssetServer, Handle, MaterialData, MeshData, SkinVertex, TextureData, TextureFilter,
     TextureSampler, TextureSlot, TextureWrap,
 };
 use wgpu::util::DeviceExt;
@@ -29,6 +29,26 @@ pub(crate) struct MeshVertex {
 impl MeshVertex {
     pub(crate) fn layout() -> wgpu::VertexBufferLayout<'static> {
         const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &ATTRIBUTES,
+        }
+    }
+}
+
+// Keep a separate stream so ordinary meshes and vertex inputs do not grow.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct SkinVertexGpu {
+    joints: [u16; 4],
+    weights: [f32; 4],
+}
+
+impl SkinVertexGpu {
+    pub(crate) fn layout() -> wgpu::VertexBufferLayout<'static> {
+        const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![4 => Uint16x4, 5 => Float32x4];
         wgpu::VertexBufferLayout {
             array_stride: size_of::<Self>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -69,12 +89,18 @@ impl MaterialUniform {
 pub(crate) struct GpuMesh {
     pub(crate) vertex_buffer: wgpu::Buffer,
     pub(crate) index_buffer: wgpu::Buffer,
+    pub(crate) skin_buffer: Option<wgpu::Buffer>,
     pub(crate) index_count: u32,
     builtin: bool,
 }
 
 impl GpuMesh {
-    fn upload(device: &wgpu::Device, mesh: &MeshData, builtin: bool) -> Option<Self> {
+    fn upload(
+        device: &wgpu::Device,
+        mesh: &MeshData,
+        skin: Option<&[SkinVertex]>,
+        builtin: bool,
+    ) -> Option<Self> {
         let index_count = u32::try_from(mesh.indices().len()).ok()?;
         let vertex_bytes = mesh
             .positions()
@@ -116,7 +142,30 @@ impl GpuMesh {
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
+        let skin_buffer = if let Some(skin) = skin.filter(|vertices| !vertices.is_empty()) {
+            let bytes = skin.len().checked_mul(size_of::<SkinVertexGpu>())?;
+            if bytes as u64 > limit || skin.len() != vertices.len() {
+                return None;
+            }
+            let skin: Vec<_> = skin
+                .iter()
+                .map(|vertex| SkinVertexGpu {
+                    joints: vertex.joints,
+                    weights: vertex.weights,
+                })
+                .collect();
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("skin vertex influences"),
+                    contents: bytemuck::cast_slice(&skin),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            )
+        } else {
+            None
+        };
         Some(Self {
+            skin_buffer,
             vertex_buffer,
             index_buffer,
             index_count,
@@ -464,7 +513,13 @@ impl GpuAssetCache {
         if let Entry::Vacant(entry) = self.meshes.entry(mesh) {
             let builtin = assets.mesh_path(mesh).is_some_and(|path| path.is_builtin());
             entry.insert(
-                GpuMesh::upload(gpu.device, mesh_data, builtin).ok_or(RenderError::AssetUpload)?,
+                GpuMesh::upload(
+                    gpu.device,
+                    mesh_data,
+                    assets.mesh_skin_vertices(mesh),
+                    builtin,
+                )
+                .ok_or(RenderError::AssetUpload)?,
             );
             #[cfg(test)]
             {

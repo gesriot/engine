@@ -77,6 +77,7 @@ const INVALID: u32 = u32::MAX - 1;
 pub(crate) struct ObjectSlot {
     pub(crate) pair: usize,
     object_id: u32,
+    palette_slot: u32,
 }
 
 impl ObjectSlot {
@@ -84,7 +85,14 @@ impl ObjectSlot {
         Self {
             pair,
             object_id: UNSEEN,
+            palette_slot: 0,
         }
+    }
+
+    /// Mark a scene row as possessing a skin pose until its shared GPU
+    /// object is assigned. Static rows never need a second ECS lookup.
+    pub(crate) fn set_has_skin(&mut self, skinned: bool) {
+        self.palette_slot = if skinned { UNSEEN } else { 0 };
     }
 }
 
@@ -245,6 +253,8 @@ pub(crate) struct FramePacking {
     slots: Vec<ObjectSlot>,
     prepares: usize,
     pub(crate) objects: Vec<ObjectData>,
+    /// One local-space matrix for each joint of each drawable skin instance.
+    pub(crate) joints: Vec<Mat4>,
     // A direct-upload row stores only its candidate index, not its matrix.
     staged_rows: Option<Vec<usize>>,
     pub(crate) camera_ids: Vec<u32>,
@@ -296,6 +306,7 @@ impl FramePacking {
         self.canonical_by_pair.clear();
         self.canonical_pairs.clear();
         self.objects.clear();
+        self.joints.clear();
         if let Some(rows) = &mut self.staged_rows {
             rows.clear();
         }
@@ -357,11 +368,11 @@ impl FramePacking {
         candidate: usize,
         model: Mat4,
         mirrored: bool,
-        world_center: Vec3,
-        eye: Vec3,
+        distance_squared: impl FnOnce() -> f32,
+        joints: &[Mat4],
         prepare: impl FnOnce(RawPair) -> Result<RawPair, RenderError>,
     ) -> Result<bool, RenderError> {
-        let Some(object_id) = self.object_id(candidate, model)? else {
+        let Some(object_id) = self.object_id(candidate, model, joints)? else {
             return Ok(false);
         };
         let pair = self.slots[candidate].pair;
@@ -380,7 +391,7 @@ impl FramePacking {
                     key: canonical.handles.draw_key(mirrored),
                     index: object_id as usize,
                 },
-                distance_squared: world_center.distance_squared(eye),
+                distance_squared: distance_squared(),
             }),
         }
         Ok(true)
@@ -392,6 +403,7 @@ impl FramePacking {
         model: Mat4,
         mirrored: bool,
         mut mask: u8,
+        joints: &[Mat4],
         prepare: impl FnOnce(RawPair) -> Result<RawPair, RenderError>,
     ) -> Result<(), RenderError> {
         debug_assert!(
@@ -406,7 +418,7 @@ impl FramePacking {
         if alpha_mode == AlphaMode::Blend {
             return Ok(());
         }
-        let Some(object_id) = self.object_id(candidate, model)? else {
+        let Some(object_id) = self.object_id(candidate, model, joints)? else {
             return Ok(());
         };
         let canonical = self.prepare_pair(pair, prepare)?;
@@ -435,7 +447,29 @@ impl FramePacking {
             })
     }
 
-    fn object_id(&mut self, candidate: usize, model: Mat4) -> Result<Option<u32>, RenderError> {
+    pub(crate) fn mark_last_candidate_skinned(&mut self) {
+        self.slots
+            .last_mut()
+            .expect("skin metadata follows candidate registration")
+            .set_has_skin(true);
+    }
+
+    pub(crate) fn needs_palette(&self, candidate: usize) -> bool {
+        let slot = &self.slots[candidate];
+        slot.object_id == UNSEEN && slot.palette_slot == UNSEEN
+    }
+
+    pub(crate) fn has_palette(&self, candidate: usize) -> bool {
+        let slot = &self.slots[candidate];
+        slot.object_id < INVALID && slot.palette_slot != 0
+    }
+
+    fn object_id(
+        &mut self,
+        candidate: usize,
+        model: Mat4,
+        joints: &[Mat4],
+    ) -> Result<Option<u32>, RenderError> {
         let slot = &mut self.slots[candidate];
         match slot.object_id {
             INVALID => Ok(None),
@@ -446,23 +480,36 @@ impl FramePacking {
                         .filter(|id| *id < INVALID)
                         .ok_or(RenderError::Capacity("object transforms"))
                 };
-                let id = if let Some(rows) = &mut self.staged_rows {
+                let (id, object) = if let Some(rows) = &mut self.staged_rows {
                     if !ObjectData::is_packable(model) {
                         slot.object_id = INVALID;
                         return Ok(None);
                     }
-                    let id = checked_id(rows.len())?;
-                    rows.push(candidate);
-                    id
+                    (checked_id(rows.len())?, None)
                 } else {
-                    let Some(object) = ObjectData::from_model(model) else {
+                    let Some(object) = ObjectData::from_model(model, 0) else {
                         slot.object_id = INVALID;
                         return Ok(None);
                     };
-                    let id = checked_id(self.objects.len())?;
-                    self.objects.push(object);
-                    id
+                    (checked_id(self.objects.len())?, Some(object))
                 };
+                let palette_slot = if joints.is_empty() {
+                    0
+                } else {
+                    // The encoded value is start + 1; zero means unskinned.
+                    let end = self.joints.len().saturating_add(joints.len());
+                    u32::try_from(end).map_err(|_| RenderError::Capacity("joint palettes"))?;
+                    let offset = self.joints.len() as u32 + 1;
+                    self.joints.extend_from_slice(joints);
+                    offset
+                };
+                if let Some(mut object) = object {
+                    object.set_palette_slot(palette_slot);
+                    self.objects.push(object);
+                } else if let Some(rows) = &mut self.staged_rows {
+                    rows.push(candidate);
+                }
+                slot.palette_slot = palette_slot;
                 slot.object_id = id;
                 Ok(Some(id))
             }
@@ -584,7 +631,16 @@ impl FramePacking {
             .as_deref()
             .expect("only the direct-upload planner supplies staged rows");
         let packing_start = Instant::now();
-        staging::pack_objects(rows, objects, &model_at, parallel);
+        if self.joints.is_empty() {
+            staging::pack_objects(rows, objects, &|id| (model_at(id), 0), parallel);
+        } else {
+            staging::pack_objects(
+                rows,
+                objects,
+                &|id| (model_at(id), self.slots[id].palette_slot),
+                parallel,
+            );
+        }
         let packing = packing_start.elapsed();
 
         let sorting_start = Instant::now();
@@ -682,9 +738,23 @@ impl PackingFixture {
         candidates: &[PackingCandidate],
         eye: Vec3,
     ) -> Result<PackingSample, RenderError> {
-        self.plan(assets, candidates, eye)?;
+        self.frame_with_palettes(assets, candidates, eye, &[])
+    }
+
+    pub fn frame_with_palettes(
+        &mut self,
+        assets: &AssetServer,
+        candidates: &[PackingCandidate],
+        eye: Vec3,
+        palettes: &[&[Mat4]],
+    ) -> Result<PackingSample, RenderError> {
+        self.plan(assets, candidates, eye, palettes)?;
         self.packing.finish();
         Ok(self.sample())
+    }
+
+    pub fn joints(&self) -> &[Mat4] {
+        &self.packing.joints
     }
 
     pub fn upload_frame(
@@ -695,7 +765,7 @@ impl PackingFixture {
         buffers: [&wgpu::Buffer; 3],
         parallel: bool,
     ) -> Result<PackingSample, RenderError> {
-        self.plan(assets, candidates, Vec3::ZERO)?;
+        self.plan(assets, candidates, Vec3::ZERO, &[])?;
         if self.packing.uses_staging() {
             self.packing
                 .upload_staged(queue, buffers, |id| candidates[id].model, parallel)?;
@@ -715,7 +785,18 @@ impl PackingFixture {
         targets: [&mut [u8]; 3],
         parallel: bool,
     ) -> Result<PackingSample, RenderError> {
-        self.plan(assets, candidates, Vec3::ZERO)?;
+        self.stage_frame_with_palettes_into(assets, candidates, &[], targets, parallel)
+    }
+
+    pub fn stage_frame_with_palettes_into(
+        &mut self,
+        assets: &AssetServer,
+        candidates: &[PackingCandidate],
+        palettes: &[&[Mat4]],
+        targets: [&mut [u8]; 3],
+        parallel: bool,
+    ) -> Result<PackingSample, RenderError> {
+        self.plan(assets, candidates, Vec3::ZERO, palettes)?;
         let [rows, camera, shadow] = self.packing.counts();
         let [dst_objects, dst_camera, dst_shadow] = targets;
         self.packing.write_staged(
@@ -739,7 +820,9 @@ impl PackingFixture {
         assets: &AssetServer,
         candidates: &[PackingCandidate],
         eye: Vec3,
+        palettes: &[&[Mat4]],
     ) -> Result<(), RenderError> {
+        debug_assert!(palettes.is_empty() || palettes.len() == candidates.len());
         self.packing.clear();
         self.metadata.clear();
         for candidate in candidates {
@@ -769,8 +852,8 @@ impl PackingFixture {
                     index,
                     candidate.model,
                     mirrored,
-                    world_center,
-                    eye,
+                    || world_center.distance_squared(eye),
+                    palettes.get(index).copied().unwrap_or(&[]),
                     prepare,
                 )?;
             }
@@ -782,6 +865,7 @@ impl PackingFixture {
                     candidate.model,
                     self.metadata[index].0,
                     1,
+                    palettes.get(index).copied().unwrap_or(&[]),
                     prepare,
                 )?;
             }
@@ -919,9 +1003,9 @@ mod tests {
                 prepares += 1;
                 Ok(raw)
             };
-            packing.add_camera(0, models[0], false, Vec3::ZERO, Vec3::ZERO, &mut prepare)?;
-            packing.add_shadow(0, models[0], false, 0b1001, &mut prepare)?;
-            packing.add_shadow(1, models[1], false, 0b0100, &mut prepare)?;
+            packing.add_camera(0, models[0], false, || 0.0, &[], &mut prepare)?;
+            packing.add_shadow(0, models[0], false, 0b1001, &[], &mut prepare)?;
+            packing.add_shadow(1, models[1], false, 0b0100, &[], &mut prepare)?;
 
             if packing.uses_staging() {
                 let mut objects = [0_u8; 2 * size_of::<ObjectData>()];
@@ -1008,8 +1092,8 @@ mod tests {
         for (i, (_, mirrored)) in all.into_iter().enumerate() {
             let x = if mirrored { -1.0 } else { 1.0 };
             let model = Mat4::from_scale(Vec3::new(x, 1.0, 1.0));
-            frame.add_camera(i, model, mirrored, Vec3::ZERO, Vec3::ZERO, &mut prepare)?;
-            frame.add_shadow(i, model, mirrored, 0b0101, &mut prepare)?;
+            frame.add_camera(i, model, mirrored, || 0.0, &[], &mut prepare)?;
+            frame.add_shadow(i, model, mirrored, 0b0101, &[], &mut prepare)?;
         }
         frame.finish();
         assert_eq!(

@@ -54,13 +54,13 @@ pub(crate) fn mapped_bytes(view: &mut Option<wgpu::QueueWriteBufferView>) -> Wri
 pub(crate) fn pack_objects(
     rows: &[usize],
     target: WriteOnly<'_, [u8]>,
-    model_at: &(impl Fn(usize) -> Mat4 + Sync),
+    model_at: &(impl Fn(usize) -> (Mat4, u32) + Sync),
     parallel: bool,
 ) {
     fn write(
         rows: &[usize],
         target: ObjectTarget<'_>,
-        model_at: &(impl Fn(usize) -> Mat4 + Sync),
+        model_at: &(impl Fn(usize) -> (Mat4, u32) + Sync),
         parallel: bool,
     ) {
         if parallel && rows.len() > OBJECT_CHUNK_ROWS {
@@ -74,10 +74,10 @@ pub(crate) fn pack_objects(
                 || write(right_rows, right_target, model_at, true),
             );
         } else {
-            target.0.write_iter(
-                rows.iter()
-                    .map(|&id| bytemuck::cast(ObjectData::pack_validated(model_at(id)))),
-            );
+            target.0.write_iter(rows.iter().map(|&id| {
+                let (model, palette_slot) = model_at(id);
+                bytemuck::cast(ObjectData::pack_validated(model, palette_slot))
+            }));
         }
     }
 
