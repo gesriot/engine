@@ -231,6 +231,7 @@ mod tests {
                     },
                     scripts: Default::default(),
                     velocities: Default::default(),
+                    characters: Default::default(),
                     camera: None,
                     accumulator_seconds: 0.0,
                 },

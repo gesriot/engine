@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
 use engine_scene::{
-    CameraComponent, ColliderComponent, ColliderShape, EnvironmentComponent, LightComponent,
-    LightKind, MeshComponent, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform,
-    Uuid,
+    CameraComponent, CharacterController, ColliderComponent, ColliderShape, EnvironmentComponent,
+    LightComponent, LightKind, MeshComponent, RigidBodyComponent, RigidBodyKind, ScriptComponent,
+    Tag, Transform, Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -18,7 +18,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 9],
+    entries: [InspectorEntry; 10],
 }
 
 impl Default for InspectorRegistry {
@@ -52,6 +52,10 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "RigidBodyComponent",
                     draw: draw_rigid_body,
+                },
+                InspectorEntry {
+                    name: "CharacterController",
+                    draw: draw_character_controller,
                 },
                 InspectorEntry {
                     name: "ColliderComponent",
@@ -152,6 +156,7 @@ enum Update {
     Tag(Tag),
     Transform(Transform),
     Body(RigidBodyComponent),
+    Character(CharacterController),
     Script(ScriptComponent),
     Collider(ColliderComponent),
     ColliderPath(ColliderComponent, String),
@@ -257,6 +262,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Script(script) => state.scene_mut().set_script(entity, script)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
                     Update::Collider(collider) => state.scene_mut().set_collider(entity, collider)?,
+                    Update::Character(character) => state.scene_mut().set_character_controller(entity, character)?,
                     Update::ColliderPath(mut collider, source) => {
                         let (mesh, source_mesh_path) = match source.parse::<engine_assets::AssetPath>()
                             .and_then(|path| state.assets.load_mesh(&path)) {
@@ -623,6 +629,51 @@ fn draw_environment(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<
         ));
     } else if intensity_changed {
         edit.update = Some(Update::EnvironmentIntensity(intensity));
+    }
+    Ok(edit)
+}
+
+fn draw_character_controller(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut controller = *state
+        .scene()
+        .component::<CharacterController>(state.resolve(uuid)?)
+        .context("registered CharacterController is present")?;
+    let before = controller;
+    let mut edit = Edit::default();
+    let mut slope = controller.max_slope_angle.to_degrees();
+    for (label, value, speed) in [
+        ("Radius (m)", &mut controller.radius, 0.01),
+        ("Total height (m)", &mut controller.height, 0.01),
+        ("Step height (m)", &mut controller.step_height, 0.01),
+        ("Max climb angle (°)", &mut slope, 0.5),
+        ("Ground snap (m)", &mut controller.snap_to_ground, 0.01),
+        ("Gravity (m/s²)", &mut controller.gravity, 0.1),
+        ("Push force (N)", &mut controller.push_force, 1.0),
+    ] {
+        drag_float(ui, label, value, speed, &mut edit);
+    }
+    // Recover the exact authored angle when an unrelated field was changed.
+    if slope.is_finite() && slope != before.max_slope_angle.to_degrees() {
+        controller.max_slope_angle = slope.clamp(0.0, 89.9).to_radians();
+    }
+    for (value, fallback) in [
+        (&mut controller.radius, before.radius),
+        (&mut controller.height, before.height),
+        (&mut controller.step_height, before.step_height),
+        (&mut controller.snap_to_ground, before.snap_to_ground),
+        (&mut controller.gravity, before.gravity),
+        (&mut controller.push_force, before.push_force),
+    ] {
+        if !value.is_finite() {
+            *value = fallback;
+        } else {
+            *value = value.max(0.0);
+        }
+    }
+    controller.radius = controller.radius.clamp(0.001, f32::MAX * 0.5);
+    controller.height = controller.height.max(controller.radius * 2.0);
+    if controller != before {
+        edit.update = Some(Update::Character(controller));
     }
     Ok(edit)
 }

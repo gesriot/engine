@@ -182,6 +182,14 @@ impl Simulation {
         {
             self.run_phase(ScriptPhase::SceneEnter(spawn), assets)?;
         }
+        if !self.physics().has_synchronized() {
+            // Casts (including the first late camera update) need authored
+            // colliders even when this frame is shorter than one fixed step.
+            let start = Instant::now();
+            let context = self.context_mut();
+            context.physics.sync_in(&mut context.scene, assets.read())?;
+            self.timings.physics += start.elapsed();
+        }
         self.run_phase(ScriptPhase::Update(dt.as_secs_f32()), assets)?;
 
         self.accumulator += dt.as_secs_f64();
@@ -292,7 +300,7 @@ mod tests {
         assert!(position(simulation.scene(), platform)?.z > initial_platform_z + 0.5);
 
         let grounded = position(simulation.scene(), player)?;
-        assert!((grounded.y - 0.8).abs() < 0.03);
+        assert!((grounded.y - 0.9).abs() < 0.03);
         let mut input = InputState::default();
         input.press(Key::W);
         input.press(Key::Space);

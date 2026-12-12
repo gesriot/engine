@@ -5,10 +5,6 @@ use engine_render::ViewportCamera;
 use engine_scene::{CameraComponent, RenderGlobalTransform, Scene, Uuid};
 use glam::{Mat4, Vec3};
 
-pub(crate) fn active_camera(scene: &Scene, aspect: f32) -> Result<(ViewportCamera, f32)> {
-    camera_with_preference(scene, aspect, None)
-}
-
 pub(crate) fn camera_with_preference(
     scene: &Scene,
     aspect: f32,
@@ -91,7 +87,8 @@ mod tests {
 
     #[test]
     fn missing_camera_has_a_clear_error_without_a_window() {
-        let error = active_camera(&Scene::new(), 1.0).expect_err("an empty scene has no camera");
+        let error = camera_with_preference(&Scene::new(), 1.0, None)
+            .expect_err("an empty scene has no camera");
         assert!(error.to_string().contains("CameraComponent"));
     }
 
@@ -116,8 +113,8 @@ mod tests {
             },
         )?;
         scene.propagate_transforms();
-        let (wide, ev100) = active_camera(&scene, 2.0)?;
-        let (square, _) = active_camera(&scene, 1.0)?;
+        let (wide, ev100) = camera_with_preference(&scene, 2.0, None)?;
+        let (square, _) = camera_with_preference(&scene, 1.0, None)?;
         assert_eq!(wide.position, position);
         assert_eq!(ev100, 4.5);
         assert!(

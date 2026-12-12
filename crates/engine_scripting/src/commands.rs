@@ -3,10 +3,11 @@ use std::collections::HashSet;
 use engine_assets::{AssetPath, AssetServer};
 use engine_physics::PhysicsWorld;
 use engine_scene::{
-    ComponentRegistry, DeserializeContext, Entity, PrefabAsset, PrefabInstance, RigidBodyComponent,
-    RigidBodyKind, Scene, SceneError, Tag, Transform, Uuid, prefab_node_uuid,
+    CharacterController, ComponentRegistry, DeserializeContext, Entity, PrefabAsset,
+    PrefabInstance, RigidBodyComponent, RigidBodyKind, Scene, SceneError, Tag, Transform, Uuid,
+    prefab_node_uuid,
 };
-use glam::{EulerRot, Quat, Vec3};
+use glam::{EulerRot, Quat, Vec2, Vec3};
 
 #[derive(Clone, Copy)]
 pub(crate) enum PoseChange {
@@ -28,12 +29,16 @@ impl PoseChange {
 pub(crate) enum PhysicsChange {
     Impulse(Vec3),
     Velocity(Vec3),
+    CharacterVelocity(Vec2),
+    CharacterJump(f32),
 }
 
 impl PhysicsChange {
-    fn value(self) -> Vec3 {
+    fn is_finite(self) -> bool {
         match self {
-            Self::Impulse(value) | Self::Velocity(value) => value,
+            Self::Impulse(value) | Self::Velocity(value) => value.is_finite(),
+            Self::CharacterVelocity(value) => value.is_finite(),
+            Self::CharacterJump(value) => value.is_finite(),
         }
     }
 }
@@ -49,7 +54,7 @@ impl Mutation {
     pub(crate) fn is_finite(self) -> bool {
         match self {
             Self::Pose(pose) => pose.value().is_finite(),
-            Self::Physics(physics) => physics.value().is_finite(),
+            Self::Physics(physics) => physics.is_finite(),
             Self::Destroy => true,
         }
     }
@@ -61,6 +66,8 @@ impl Mutation {
             Self::Pose(PoseChange::RotationEuler(_)) => "set_rotation_euler",
             Self::Physics(PhysicsChange::Impulse(_)) => "apply_impulse",
             Self::Physics(PhysicsChange::Velocity(_)) => "set_linear_velocity",
+            Self::Physics(PhysicsChange::CharacterVelocity(_)) => "set_move_velocity",
+            Self::Physics(PhysicsChange::CharacterJump(_)) => "jump",
             Self::Destroy => "destroy",
         }
     }
@@ -257,6 +264,12 @@ impl CommandBuffer {
                 PhysicsChange::Velocity(value) => {
                     physics.set_linear_velocity(entity, value);
                 }
+                PhysicsChange::CharacterVelocity(value) => {
+                    physics.set_character_move_velocity(entity, value);
+                }
+                PhysicsChange::CharacterJump(speed) => {
+                    physics.jump_character(entity, speed);
+                }
             }
         }
     }
@@ -290,7 +303,9 @@ fn set_pose(
     // In fixed hooks, a position-based platform's authored Transform is its
     // next kinematic target. Treating that as a teleport erases platform
     // velocity and prevents it from pushing / interpolating.
-    if !kinematic_target {
+    let character_visual_rotation = matches!(change, PoseChange::RotationEuler(_))
+        && scene.component::<CharacterController>(entity).is_some();
+    if !kinematic_target && !character_visual_rotation {
         scene.mark_physics_teleport(entity)?;
     }
     Ok(())

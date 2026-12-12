@@ -5,9 +5,9 @@ use ron::Value;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    CameraComponent, ColliderComponent, ColliderShape, Entity, EnvironmentComponent,
-    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag,
-    Transform,
+    CameraComponent, CharacterController, ColliderComponent, ColliderShape, Entity,
+    EnvironmentComponent, LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError,
+    ScriptComponent, Tag, Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -173,6 +173,29 @@ impl ComponentEntry {
         }
     }
 
+    fn character_controller() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_character_controller(
+                    entity,
+                    value.clone().into_rust::<CharacterController>()?,
+                )
+            },
+            clone_component: |source, from, dest, to| {
+                if let Some(controller) = source.component::<CharacterController>(from) {
+                    dest.set_character_controller(to, *controller)
+                } else {
+                    dest.remove_character_controller(to)
+                }
+            },
+            default: |scene, entity, _| {
+                scene.set_character_controller(entity, CharacterController::default())
+            },
+            remove_component: Scene::remove_character_controller,
+            ..Self::plain::<CharacterController>("CharacterController")
+        }
+    }
+
     fn collider() -> Self {
         Self {
             type_name: "ColliderComponent",
@@ -207,7 +230,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 9],
+    entries: [ComponentEntry; 10],
 }
 
 impl Default for ComponentRegistry {
@@ -228,6 +251,7 @@ impl ComponentRegistry {
                 ComponentEntry::environment(),
                 ComponentEntry::rigid_body(),
                 ComponentEntry::collider(),
+                ComponentEntry::character_controller(),
                 ComponentEntry::plain::<ScriptComponent>("ScriptComponent"),
             ],
         }
@@ -525,6 +549,7 @@ mod tests {
                 "EnvironmentComponent",
                 "RigidBodyComponent",
                 "ColliderComponent",
+                "CharacterController",
                 "ScriptComponent",
             ],
         );
@@ -569,6 +594,7 @@ mod tests {
         scene.set_environment(src, environment.clone())?;
         scene.set_rigid_body(src, RigidBodyComponent::default())?;
         scene.set_collider(src, ColliderComponent::default())?;
+        scene.set_character_controller(src, CharacterController::default())?;
         let script = ScriptComponent::new(r"..\scripts\InvalidAssetPath.luau");
         scene.set_script(src, script.clone())?;
         scene.propagate_transforms();

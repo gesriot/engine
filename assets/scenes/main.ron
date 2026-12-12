@@ -538,24 +538,14 @@
             uuid: "00000000-0000-0000-0000-00000000000e",
             parent: None,
             components: {
-                "ColliderComponent": {
-                    "friction": 0.0,
-                    "is_sensor": false,
-                    "restitution": 0.0,
-                    "shape": {
-                        "half_height": 0.5,
-                        "kind": "Capsule",
-                        "radius": 0.3,
-                    },
-                },
-                "RigidBodyComponent": {
-                    "angular_damping": 0.0,
-                    "kind": {
-                        "kind": "Dynamic",
-                    },
-                    "linear_damping": 4.0,
-                    "lock_rotations": true,
-                    "mass": 1.0,
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.8,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
                 },
                 "ScriptComponent": {
                     "path": "scripts/player.luau",
@@ -604,7 +594,7 @@
                     ],
                     "scale": [
                         0.59,
-                        1.56,
+                        1.77,
                         0.59,
                     ],
                 },
@@ -657,20 +647,26 @@
                     "vertical_fov": 0.9250245,
                 },
                 "ScriptComponent": {
-                    "path": "scripts/camera_follow.luau",
+                    "path": "scripts/std/third_person_camera.luau",
+                    "props": {
+                        "target": {
+                            "kind": "Entity",
+                            "value": Some("00000000-0000-0000-0000-00000000000e"),
+                        },
+                    },
                 },
                 "Tag": "Chase camera",
                 "Transform": {
                     "position": [
-                        4.4,
-                        6.6000004,
-                        10.0,
+                        0.0,
+                        3.2390904,
+                        7.4286165,
                     ],
                     "rotation": [
-                        -0.23284134,
-                        0.26245126,
-                        0.065417655,
-                        0.9341439,
+                        -0.17364818,
+                        0.0,
+                        0.0,
+                        0.9848077,
                     ],
                     "scale": [
                         1.0,
@@ -730,6 +726,216 @@
                         0.68,
                         0.68,
                         0.68,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000013",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lower step",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.09,
+                        -3.7,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        0.18,
+                        0.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000014",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Middle step",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.18,
+                        -4.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        0.36,
+                        0.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000015",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Upper step",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.27,
+                        -5.3,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.5,
+                        0.54,
+                        0.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000016",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Passage left",
+                "Transform": {
+                    "position": [
+                        1.8,
+                        0.9,
+                        -4.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.25,
+                        1.8,
+                        2.5,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000017",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Passage right",
+                "Transform": {
+                    "position": [
+                        2.9,
+                        0.9,
+                        -4.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.25,
+                        1.8,
+                        2.5,
                     ],
                 },
             },

@@ -5,6 +5,8 @@ mod blueprint;
 mod camera;
 mod console;
 mod dock;
+#[path = "../../shared/game_camera.rs"]
+mod game_camera;
 #[path = "../../shared/game_input.rs"]
 mod game_input;
 mod game_state;
@@ -552,8 +554,33 @@ impl EditorWindow {
             });
         let (render_stats, render_timings) = if viewport_visible {
             let [width, height] = self.viewport.size();
-            let projection = EditorCamera::projection(width as f32 / height as f32);
-            let view_projection = projection * self.camera.view();
+            let aspect = width as f32 / height as f32;
+            let game_camera = self
+                .gameplay_cursor
+                .captured()
+                .then(|| {
+                    game_camera::camera_with_preference(
+                        state.scene(),
+                        aspect,
+                        state
+                            .simulation()
+                            .and_then(engine_game::Simulation::preferred_camera),
+                    )
+                    .ok()
+                })
+                .flatten();
+            let view_projection = EditorCamera::projection(aspect) * self.camera.view();
+            let mut settings = self.dock.viewport_settings();
+            let camera = if let Some((camera, exposure)) = game_camera {
+                settings.ev100 = exposure;
+                settings.grid = false;
+                camera
+            } else {
+                ViewportCamera {
+                    view_projection,
+                    position: self.camera.position,
+                }
+            };
             let encoded = self.renderer.encode(
                 &self.gpu.device,
                 &self.gpu.queue,
@@ -562,11 +589,8 @@ impl EditorWindow {
                     target: (&self.viewport).into(),
                     scene: state.scene(),
                     assets: &state.assets,
-                    camera: ViewportCamera {
-                        view_projection,
-                        position: self.camera.position,
-                    },
-                    settings: self.dock.viewport_settings(),
+                    camera,
+                    settings,
                 },
             );
             if let Err(error) = encoded {
@@ -581,7 +605,7 @@ impl EditorWindow {
                     },
                 );
             }
-            self.last_pick_frame = Some(PickFrame {
+            self.last_pick_frame = game_camera.is_none().then_some(PickFrame {
                 camera: self.camera,
                 view_projection,
                 mode: state.mode(),

@@ -2,6 +2,7 @@
 //! as Editor Play Mode, but tone maps directly into the window surface.
 
 mod cli;
+#[path = "../../shared/game_camera.rs"]
 mod game_camera;
 #[path = "../../shared/game_input.rs"]
 mod game_input;
@@ -590,8 +591,12 @@ fn load_world(project: &Project, options: &Options) -> Result<(AssetServer, Game
     let world = if let Some(count) = options.stress {
         let stress = StressScene::new(count, &mut assets)
             .with_context(|| format!("constructing stress scene with {count} instances"))?;
-        game_camera::active_camera(&stress.scene, stress::WIDTH as f32 / stress::HEIGHT as f32)
-            .context("validating the stress camera")?;
+        game_camera::camera_with_preference(
+            &stress.scene,
+            stress::WIDTH as f32 / stress::HEIGHT as f32,
+            None,
+        )
+        .context("validating the stress camera")?;
         GameWorld::Stress(Box::new(stress))
     } else {
         let scene_path = match &options.scene {
@@ -621,7 +626,7 @@ fn load_world(project: &Project, options: &Options) -> Result<(AssetServer, Game
             });
         let mut simulation = Simulation::for_project(scene, project, active);
         simulation.require_runtime_camera();
-        game_camera::active_camera(simulation.scene(), 1.0)
+        game_camera::camera_with_preference(simulation.scene(), 1.0, None)
             .with_context(|| format!("starting scene {}", scene_path.display()))?;
         GameWorld::Game(Box::new(simulation))
     };

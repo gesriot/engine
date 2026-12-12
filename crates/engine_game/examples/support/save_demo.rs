@@ -3,11 +3,14 @@ use std::path::Path;
 use anyhow::Result;
 use engine_assets::AssetServer;
 use engine_scene::{
-    CameraComponent, ColliderComponent, ColliderShape, ComponentRegistry, Entity, LightComponent,
-    MeshComponent, RigidBodyComponent, RigidBodyKind, Scene, SceneFile, ScriptComponent,
+    CameraComponent, CharacterController, ColliderComponent, ComponentRegistry, Entity,
+    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent,
     SerializeContext, Tag, Transform, Uuid,
 };
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Quat, Vec3};
+
+#[path = "chase_camera.rs"]
+mod chase_camera;
 
 pub(crate) const STREET: &str = "scenes/save_demo.ron";
 pub(crate) const HOUSE: &str = "scenes/save_demo_house.ron";
@@ -93,7 +96,12 @@ impl Demo<'_> {
         Ok(())
     }
 
-    fn actor_and_camera(&mut self, start: Vec3, arrival: Vec3) -> Result<()> {
+    fn actor_and_camera(
+        &mut self,
+        start: Vec3,
+        arrival: Vec3,
+        distance: Option<f32>,
+    ) -> Result<()> {
         self.entity(
             "Arrival",
             Transform {
@@ -108,26 +116,8 @@ impl Demo<'_> {
                 ..Default::default()
             },
         )?;
-        self.scene.set_rigid_body(
-            player,
-            RigidBodyComponent {
-                kind: RigidBodyKind::Dynamic,
-                linear_damping: 4.0,
-                lock_rotations: true,
-                ..Default::default()
-            },
-        )?;
-        self.scene.set_collider(
-            player,
-            ColliderComponent {
-                shape: ColliderShape::Capsule {
-                    half_height: 0.5,
-                    radius: 0.3,
-                },
-                friction: 0.0,
-                ..Default::default()
-            },
-        )?;
+        self.scene
+            .set_character_controller(player, CharacterController::default())?;
         self.scene.set_script(
             player,
             ScriptComponent::new("scripts/save_demo_player.luau"),
@@ -135,25 +125,19 @@ impl Demo<'_> {
         let visual = self.entity(
             "Player visual",
             Transform {
-                scale: Vec3::new(0.59, 1.56, 0.59),
+                scale: Vec3::new(0.59, 1.77, 0.59),
                 ..Default::default()
             },
         )?;
         self.mesh(visual, "builtin://sphere", 7)?;
         self.scene.set_parent(visual, Some(player))?;
 
-        // These offsets match camera_follow.luau and keep the route ahead visible.
-        let eye = start + Vec3::new(4.4, 5.4, 6.8);
-        let target = start + Vec3::new(-0.45, 0.45, -1.15);
-        let world = Mat4::look_at_rh(eye, target, Vec3::Y).inverse();
-        let camera = self.entity(
-            "Chase camera",
-            Transform {
-                position: eye,
-                rotation: Quat::from_mat3(&Mat3::from_mat4(world)).normalize(),
-                ..Default::default()
-            },
-        )?;
+        let player_id = self
+            .scene
+            .uuid(player)
+            .expect("newly spawned demo player must have a UUID");
+        let (pose, script) = chase_camera::chase_camera(player_id, start, distance);
+        let camera = self.entity("Chase camera", pose)?;
         self.scene.set_camera(
             camera,
             CameraComponent {
@@ -161,8 +145,7 @@ impl Demo<'_> {
                 ..Default::default()
             },
         )?;
-        self.scene
-            .set_script(camera, ScriptComponent::new("scripts/camera_follow.luau"))?;
+        self.scene.set_script(camera, script)?;
         Ok(())
     }
 
@@ -210,7 +193,7 @@ fn street(assets: &AssetServer) -> Result<SceneFile> {
         demo.scene
             .set_rigid_body(cube, RigidBodyComponent::default())?;
     }
-    demo.actor_and_camera(Vec3::new(0.0, 1.0, 3.0), Vec3::new(0.0, 1.0, 0.5))?;
+    demo.actor_and_camera(Vec3::new(0.0, 1.0, 3.0), Vec3::new(0.0, 1.0, 0.5), None)?;
     demo.finish()
 }
 
@@ -256,7 +239,7 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
     )?;
     demo.mesh(item, "builtin://sphere", 5)?;
     let arrival = Vec3::new(0.0, 1.0, 2.0);
-    demo.actor_and_camera(arrival, arrival)?;
+    demo.actor_and_camera(arrival, arrival, Some(2.7))?;
     demo.finish()
 }
 

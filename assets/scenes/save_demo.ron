@@ -312,24 +312,14 @@
             uuid: "00000000-0000-0000-0000-0000000003f0",
             parent: None,
             components: {
-                "ColliderComponent": {
-                    "friction": 0.0,
-                    "is_sensor": false,
-                    "restitution": 0.0,
-                    "shape": {
-                        "half_height": 0.5,
-                        "kind": "Capsule",
-                        "radius": 0.3,
-                    },
-                },
-                "RigidBodyComponent": {
-                    "angular_damping": 0.0,
-                    "kind": {
-                        "kind": "Dynamic",
-                    },
-                    "linear_damping": 4.0,
-                    "lock_rotations": true,
-                    "mass": 1.0,
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.8,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_player.luau",
@@ -378,7 +368,7 @@
                     ],
                     "scale": [
                         0.59,
-                        1.56,
+                        1.77,
                         0.59,
                     ],
                 },
@@ -395,20 +385,26 @@
                     "vertical_fov": 1.0471976,
                 },
                 "ScriptComponent": {
-                    "path": "scripts/camera_follow.luau",
+                    "path": "scripts/std/third_person_camera.luau",
+                    "props": {
+                        "target": {
+                            "kind": "Entity",
+                            "value": Some("00000000-0000-0000-0000-0000000003f0"),
+                        },
+                    },
                 },
                 "Tag": "Chase camera",
                 "Transform": {
                     "position": [
-                        4.4,
-                        6.4,
-                        9.8,
+                        0.0,
+                        3.0390906,
+                        7.2286167,
                     ],
                     "rotation": [
-                        -0.23284131,
-                        0.26245126,
-                        0.06541765,
-                        0.9341439,
+                        -0.17364818,
+                        0.0,
+                        0.0,
+                        0.9848077,
                     ],
                     "scale": [
                         1.0,

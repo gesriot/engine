@@ -73,7 +73,7 @@ The runtime captures the mouse while focused. Use the menu binding (Escape by de
 
 ### Standalone demo
 
-From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Move with WASD and jump with Space. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
+From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Use WASD to move, Space to jump and mouse motion to orbit the third-person camera. The courtyard has ramps, steps and a narrow passage to try. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
 
 To regenerate the demo assets from source, run `cargo run --locked -p engine_assets --example write_demo_level`, then `cargo run --locked -p engine_game --example write_main_demo`.
 

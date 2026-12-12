@@ -2,15 +2,23 @@ use std::{collections::HashMap, sync::Mutex};
 
 use engine_assets::AssetServer;
 use engine_scene::{
-    BakedColliderShape, ColliderComponent, Entity, PhysicsTeleport, PreviousTransform,
-    RigidBodyComponent, RigidBodyKind, Scene, Transform, Uuid,
+    BakedColliderShape, CharacterController, ColliderComponent, Entity, PhysicsTeleport,
+    PreviousTransform, RigidBodyComponent, RigidBodyKind, Scene, Transform, Uuid,
 };
 use glam::Vec3;
 use rapier3d::{
-    geometry::ContactPair, na::Isometry3, parry::shape::TriMeshBuilderError, prelude::*,
+    geometry::ContactPair,
+    na::Isometry3,
+    parry::{
+        query::{ShapeCastOptions, cast_shapes},
+        shape::{Ball, TriMeshBuilderError},
+    },
+    prelude::*,
 };
 
 use crate::conversion::{from_pose, from_vector, point, pose, vector};
+
+mod character;
 
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -72,6 +80,9 @@ enum Warning {
     RoundScale,
     InvalidPose,
     MissingMesh,
+    NonrootCharacter,
+    CharacterOverridesBody,
+    CharacterOverridesCollider,
 }
 
 /// A Rapier world independent of Scene ownership and render frame timing.
@@ -82,6 +93,9 @@ pub struct PhysicsWorld {
     broad_phase: BroadPhaseBvh,
     narrow_phase: NarrowPhase,
     bodies: RigidBodySet,
+    characters: HashMap<Entity, character::CharacterState>,
+    character_order: Vec<(Uuid, Entity)>,
+    character_pushes: Vec<(RigidBodyHandle, Vec3)>,
     colliders: ColliderSet,
     impulse_joints: ImpulseJointSet,
     multibody_joints: MultibodyJointSet,
@@ -91,7 +105,7 @@ pub struct PhysicsWorld {
     collider_states: HashMap<Entity, ColliderState>,
     collider_entities: HashMap<ColliderHandle, ColliderIdentity>,
     retired_colliders: Vec<ColliderHandle>,
-    warnings: HashMap<Entity, u8>,
+    warnings: HashMap<Entity, u16>,
     epoch: u64,
     events: Vec<CollisionEvent>,
     event_uuids: Vec<(Uuid, Uuid)>,
@@ -115,6 +129,9 @@ impl PhysicsWorld {
             broad_phase: BroadPhaseBvh::new(),
             narrow_phase: NarrowPhase::new(),
             bodies: RigidBodySet::new(),
+            characters: HashMap::new(),
+            character_order: Vec::new(),
+            character_pushes: Vec::with_capacity(20),
             colliders: ColliderSet::new(),
             impulse_joints: ImpulseJointSet::new(),
             multibody_joints: MultibodyJointSet::new(),
@@ -136,6 +153,9 @@ impl PhysicsWorld {
     pub fn sync_in(&mut self, scene: &mut Scene, assets: &AssetServer) -> Result<(), PhysicsError> {
         self.epoch = self.epoch.wrapping_add(1);
 
+        // Authored character capsules own movement even when a scene also has
+        // a legacy rigid-body or collider entry attached to that entity.
+        self.sync_characters(scene);
         scene.visit_physics_bodies_mut(
             |entity, config, transform, previous, teleport, _dirty, has_parent| {
                 if has_parent {
@@ -143,6 +163,12 @@ impl PhysicsWorld {
                         entity,
                         Warning::NonrootBody,
                         "RigidBody on a nonroot entity is ignored",
+                    );
+                } else if self.characters.contains_key(&entity) {
+                    self.warn_once(
+                        entity,
+                        Warning::CharacterOverridesBody,
+                        "RigidBody on a CharacterController entity is ignored",
                     );
                 } else {
                     self.sync_body(entity, *config, *transform, previous, teleport);
@@ -152,6 +178,14 @@ impl PhysicsWorld {
 
         let mut failure = None;
         scene.visit_physics_colliders(|entity, transform, config, has_parent| {
+            if scene.component::<CharacterController>(entity).is_some() {
+                self.warn_once(
+                    entity,
+                    Warning::CharacterOverridesCollider,
+                    "Collider on a CharacterController entity is ignored",
+                );
+                return;
+            }
             if let Err(error) =
                 self.sync_collider(scene, assets, entity, transform, config, has_parent)
                 && failure.is_none()
@@ -484,6 +518,8 @@ impl PhysicsWorld {
             &collector,
         );
 
+        self.step_characters();
+
         // Retain identities of removed colliders until Rapier has reported
         // CollisionEnd for any of their existing intersections.
         for handle in self.retired_colliders.drain(..) {
@@ -492,6 +528,7 @@ impl PhysicsWorld {
     }
 
     pub fn sync_out(&mut self, scene: &mut Scene) {
+        self.sync_characters_out(scene);
         scene.visit_physics_bodies_mut(|entity, config, transform, _, _, dirty, has_parent| {
             if has_parent || config.kind != RigidBodyKind::Dynamic {
                 return;
@@ -595,9 +632,25 @@ impl PhysicsWorld {
         true
     }
 
+    /// Whether authored colliders have been reconciled for the first time.
+    pub fn has_synchronized(&self) -> bool {
+        self.epoch != 0
+    }
+
     /// Test the current backend shapes, including mutations not yet flushed by
     /// a step into Rapier's broad phase. The reported distance is in meters.
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+        self.raycast_where(origin, dir, max_dist, |_, _| true)
+    }
+
+    /// Filter by scene entity and sensor status without changing query behavior.
+    pub fn raycast_where(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_dist: f32,
+        accept: impl Fn(Entity, bool) -> bool,
+    ) -> Option<RayHit> {
         if !origin.is_finite() || !max_dist.is_finite() || max_dist < 0.0 {
             return None;
         }
@@ -609,15 +662,11 @@ impl PhysicsWorld {
             let Some(identity) = self.collider_entities.get(&handle) else {
                 continue;
             };
-            let position = if let (Some(parent), Some(local)) =
-                (collider.parent(), collider.position_wrt_parent())
-            {
-                let Some(parent) = self.bodies.get(parent) else {
-                    continue;
-                };
-                parent.position() * local
-            } else {
-                *collider.position()
+            if !accept(identity.entity, collider.is_sensor()) {
+                continue;
+            }
+            let Some(position) = self.collider_pose(collider) else {
+                continue;
             };
             if let Some(hit) = collider
                 .shape()
@@ -633,6 +682,87 @@ impl PhysicsWorld {
             }
         }
         result
+    }
+
+    /// Sweep a sphere against solid colliders. The hit position is its center,
+    /// not the witness point; starting inside a solid reports distance zero.
+    pub fn sphere_cast(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        radius: f32,
+        max_dist: f32,
+        excluded: Option<Entity>,
+    ) -> Option<RayHit> {
+        if !origin.is_finite()
+            || !max_dist.is_finite()
+            || max_dist < 0.0
+            || !radius.is_finite()
+            || radius <= 0.0
+        {
+            return None;
+        }
+        let direction = dir.try_normalize()?;
+        let sphere = Ball::new(radius);
+        let start = Isometry3::translation(origin.x, origin.y, origin.z);
+        let velocity = vector(direction);
+        let zero = vector(Vec3::ZERO);
+        let ray = Ray::new(point(origin), velocity);
+        let mut closest = max_dist;
+        let mut result = None;
+        for (handle, collider) in self.colliders.iter() {
+            let Some(identity) = self.collider_entities.get(&handle) else {
+                continue;
+            };
+            if collider.is_sensor() || Some(identity.entity) == excluded {
+                continue;
+            }
+            let Some(pose) = self.collider_pose(collider) else {
+                continue;
+            };
+            use rapier3d::parry::bounding_volume::BoundingVolume;
+            // Use current poses (including newly synchronized or teleported
+            // colliders). Only run a precise sweep against an intersected AABB.
+            if collider
+                .shape()
+                .compute_aabb(&pose)
+                .loosened(radius)
+                .cast_local_ray(&ray, closest, true)
+                .is_none()
+            {
+                continue;
+            }
+            if let Ok(Some(hit)) = cast_shapes(
+                &pose,
+                &zero,
+                collider.shape(),
+                &start,
+                &velocity,
+                &sphere,
+                ShapeCastOptions {
+                    max_time_of_impact: closest,
+                    compute_impact_geometry_on_penetration: true,
+                    ..Default::default()
+                },
+            ) {
+                closest = hit.time_of_impact;
+                result = Some(RayHit {
+                    entity: identity.entity,
+                    position: origin + direction * closest,
+                    normal: from_vector(&(pose.rotation * hit.normal1.into_inner())),
+                    distance: closest,
+                });
+            }
+        }
+        result
+    }
+
+    fn collider_pose(&self, collider: &Collider) -> Option<Isometry3<f32>> {
+        if let (Some(parent), Some(local)) = (collider.parent(), collider.position_wrt_parent()) {
+            Some(self.bodies.get(parent)?.position() * local)
+        } else {
+            Some(*collider.position())
+        }
     }
 
     pub fn body_count(&self) -> usize {

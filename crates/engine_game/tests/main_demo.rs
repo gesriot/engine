@@ -1,14 +1,15 @@
-use std::{path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
 use engine_core::{InputState, Key};
 use engine_game::Simulation;
 use engine_scene::{
-    CameraComponent, ColliderComponent, ColliderShape, ComponentRegistry, DeserializeContext,
-    Entity, RigidBodyComponent, Scene, SceneFile, Transform,
+    CameraComponent, CharacterController, ColliderComponent, ColliderShape, ComponentRegistry,
+    DeserializeContext, Entity, RigidBodyComponent, Scene, SceneFile, ScriptComponent, Tag,
+    Transform,
 };
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 #[path = "../examples/support/main_scene.rs"]
 mod main_scene;
@@ -73,6 +74,12 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
         camera_world.0.transform_point3(Vec3::ZERO),
         position(&scene, camera)?
     );
+    assert_eq!(
+        *scene
+            .component::<CharacterController>(player)
+            .context("missing demo character controller")?,
+        CharacterController::default()
+    );
     assert_eq!(scene.parent(floor), Some(level));
     assert!(scene.component::<RigidBodyComponent>(level).is_none());
     assert!(scene.component::<RigidBodyComponent>(floor).is_none());
@@ -110,7 +117,7 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     let player_position = position(scene, player)?;
     let camera_position = position(scene, camera)?;
     assert!(
-        (player_position.y - 0.8).abs() < 0.035,
+        (player_position.y - 0.9).abs() < 0.035,
         "player must be resting on the floor: {player_position:?}"
     );
     assert!(
@@ -122,14 +129,15 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
         mover_settled.x > x_mover_before + 0.5,
         "generated OnUpdate hook must move the blueprint actor"
     );
+    let offset = Vec3::Y * 0.5 + Quat::from_rotation_x(-20_f32.to_radians()) * Vec3::Z * 4.5;
     assert!(
-        (camera_position - player_position).abs_diff_eq(Vec3::new(4.4, 5.4, 6.8), 0.035),
+        (camera_position - player_position).abs_diff_eq(offset, 0.035),
         "scripted chase camera must track the settled player: {camera_position:?} vs {player_position:?}"
     );
     let ground = simulation
         .physics()
-        .raycast(player_position - Vec3::Y * 0.82, Vec3::NEG_Y, 0.18)
-        .context("player's below-feet probe must hit the imported level")?;
+        .raycast(player_position + Vec3::X * 0.6, Vec3::NEG_Y, 1.1)
+        .context("probe next to the character must hit the imported level")?;
     assert_eq!(ground.entity, floor);
 
     let mut input = InputState::default();
@@ -148,6 +156,59 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
     assert!(
         position(simulation.scene(), mover)?.y > mover_settled.y + 0.08,
         "J must trigger the generated blueprint's jump impulse"
+    );
+    Ok(())
+}
+
+#[test]
+fn player_action_axes_keep_diagonal_speed_and_follow_camera_heading() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("scripts"))?;
+    fs::write(
+        root.path().join("scripts/player.luau"),
+        include_str!("../../../assets/scripts/player.luau"),
+    )?;
+    let assets = AssetServer::with_root(root.path())?;
+    let run = |diagonal| -> Result<Vec3> {
+        let mut scene = Scene::new();
+        let player = scene.spawn()?;
+        let player_id = scene.uuid(player).context("test player UUID")?;
+        scene.set_character_controller(
+            player,
+            CharacterController {
+                gravity: 0.0,
+                ..Default::default()
+            },
+        )?;
+        scene.set_script(player, ScriptComponent::new("scripts/player.luau"))?;
+        let camera = scene.spawn()?;
+        scene.set_tag(camera, Tag("Chase camera".into()))?;
+        scene.set_transform(
+            camera,
+            Transform {
+                rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                ..Default::default()
+            },
+        )?;
+        let mut simulation = Simulation::new(scene);
+        let mut input = InputState::default();
+        input.press(Key::W);
+        if diagonal {
+            input.press(Key::D);
+        }
+        for _ in 0..30 {
+            simulation.tick_with_input(Duration::from_nanos(16_666_667), &assets, &mut input)?;
+        }
+        assert!(!simulation.is_script_faulted(player_id));
+        position(simulation.scene(), player)
+    };
+
+    let forward = run(false)?;
+    let diagonal = run(true)?;
+    assert!(forward.abs_diff_eq(Vec3::NEG_X * 2.0, 0.01), "{forward:?}");
+    assert!(
+        diagonal.abs_diff_eq(Vec3::new(-1.0, 0.0, -1.0).normalize() * 2.0, 0.01),
+        "{diagonal:?}"
     );
     Ok(())
 }

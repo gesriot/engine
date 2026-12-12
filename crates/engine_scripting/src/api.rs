@@ -4,7 +4,7 @@ use engine_assets::{AssetPath, AssetServer};
 use engine_core::{ActionMap, InputState, Key};
 use engine_physics::{PhysicsWorld, RayHit};
 use engine_scene::{PrefabAsset, RenderGlobalTransform, Scene, SceneError, Transform, Uuid};
-use glam::{EulerRot, Vec3};
+use glam::{EulerRot, Vec2, Vec3};
 use mlua::{
     AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
 };
@@ -216,6 +216,36 @@ impl UserData for EntityHandle {
                 })
             },
         );
+        methods.add_method("set_move_velocity", |lua, handle, (x, z): (f32, f32)| {
+            with_context(lua, |ctx| {
+                ctx.mutate(
+                    *handle,
+                    Mutation::Physics(PhysicsChange::CharacterVelocity(Vec2::new(x, z))),
+                )
+            })
+        });
+        methods.add_method("jump", |lua, handle, speed: f32| {
+            if !speed.is_finite() || speed <= 0.0 {
+                return Err(mlua::Error::runtime(
+                    "jump speed must be finite and positive",
+                ));
+            }
+            with_context(lua, |ctx| {
+                ctx.mutate(
+                    *handle,
+                    Mutation::Physics(PhysicsChange::CharacterJump(speed)),
+                )
+            })
+        });
+        methods.add_method("is_grounded", |lua, handle, ()| {
+            read_context(lua, |ctx| {
+                Ok(ctx
+                    .scene
+                    .entity_by_uuid(handle.0)
+                    .and_then(|entity| ctx.physics.character_motion(entity))
+                    .is_some_and(|motion| motion.grounded))
+            })
+        });
         methods.add_method("destroy", |lua, handle, ()| {
             with_context(lua, |ctx| ctx.mutate(*handle, Mutation::Destroy))
         });
@@ -270,6 +300,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     scene.set("raycast", lua.create_function(raycast)?)?;
+    scene.set("sphere_cast", lua.create_function(sphere_cast)?)?;
 
     let input = lua.create_table()?;
     crate::input_actions::install_action_api(lua, &input)?;
@@ -354,6 +385,39 @@ fn raycast(
         Ok(ctx
             .physics
             .raycast(origin, direction, max_dist)
+            .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
+    })?;
+    hit.map(|(hit, uuid)| hit_table(lua, hit, EntityHandle(uuid)))
+        .transpose()
+}
+
+type SphereCastArguments = (f32, f32, f32, f32, f32, f32, f32, f32, Option<AnyUserData>);
+
+fn sphere_cast(
+    lua: &Lua,
+    (ox, oy, oz, dx, dy, dz, radius, max_dist, exclude): SphereCastArguments,
+) -> mlua::Result<Option<Table>> {
+    let origin = Vec3::new(ox, oy, oz);
+    let direction = Vec3::new(dx, dy, dz);
+    if !origin.is_finite()
+        || !direction.is_finite()
+        || !max_dist.is_finite()
+        || max_dist < 0.0
+        || !radius.is_finite()
+        || radius <= 0.0
+    {
+        return Err(mlua::Error::runtime(
+            "sphere_cast requires finite arguments, positive radius and nonnegative maximum distance",
+        ));
+    }
+    let exclude = exclude
+        .map(|handle| handle.borrow::<EntityHandle>().map(|id| id.0))
+        .transpose()?;
+    let hit = read_context(lua, |ctx| {
+        let excluded = exclude.and_then(|uuid| ctx.scene.entity_by_uuid(uuid));
+        Ok(ctx
+            .physics
+            .sphere_cast(origin, direction, radius, max_dist, excluded)
             .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
     })?;
     hit.map(|(hit, uuid)| hit_table(lua, hit, EntityHandle(uuid)))

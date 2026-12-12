@@ -69,7 +69,7 @@ return {
     on_scene_enter = function(self, spawn)
         local x, y, z = spawn:get_world_position()
         self.entity:set_position(x, y, z)
-        self.entity:set_linear_velocity(0, 0, 0)
+        self.entity:set_move_velocity(0, 0)
         Log.info("Entered the destination at Arrival")
         report_state()
     end,

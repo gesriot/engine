@@ -4,9 +4,9 @@ use std::path::Path;
 
 use engine_assets::AssetServer;
 use engine_scene::{
-    ColliderComponent, ColliderShape, ComponentRegistry, Entity, LightComponent, MeshComponent,
-    RigidBodyComponent, RigidBodyKind, Scene, SceneFile, ScriptComponent, SerializeContext, Tag,
-    Transform, Uuid,
+    CharacterController, ColliderComponent, ColliderShape, ComponentRegistry, Entity,
+    LightComponent, MeshComponent, RigidBodyComponent, RigidBodyKind, Scene, SceneFile,
+    ScriptComponent, SerializeContext, Tag, Transform, Uuid,
 };
 use glam::{Quat, Vec3};
 
@@ -126,33 +126,13 @@ fn main() -> anyhow::Result<()> {
         "Player (click Viewport for WASD / Space)",
         place(Vec3::new(-2.3, 1.1, 2.1), Vec3::ONE),
     )?;
-    scene.set_rigid_body(
-        player,
-        RigidBodyComponent {
-            kind: RigidBodyKind::Dynamic,
-            mass: 1.0,
-            linear_damping: 4.0,
-            lock_rotations: true,
-            ..Default::default()
-        },
-    )?;
-    scene.set_collider(
-        player,
-        ColliderComponent {
-            shape: ColliderShape::Capsule {
-                half_height: 0.5,
-                radius: 0.3,
-            },
-            friction: 0.0,
-            ..Default::default()
-        },
-    )?;
+    scene.set_character_controller(player, CharacterController::default())?;
     scene.set_script(player, ScriptComponent::new("scripts/player.luau"))?;
     let visual = demo_entity(
         &mut scene,
         10,
         "Player visual",
-        place(Vec3::ZERO, Vec3::new(0.6, 1.6, 0.6)),
+        place(Vec3::ZERO, Vec3::new(0.6, 1.8, 0.6)),
     )?;
     scene.set_mesh(visual, MeshComponent::new(sphere, material))?;
     scene.set_parent(visual, Some(player))?;

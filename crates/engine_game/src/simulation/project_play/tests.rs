@@ -526,3 +526,84 @@ fn restore_of_a_contact_fixture_agrees_with_continuation_and_repeats_bitwise() -
     );
     Ok(())
 }
+
+#[test]
+fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
+    use engine_scene::CharacterController;
+
+    let mut f = Fixture::new()?;
+    let mut scene = Scene::new();
+    let player = tagged(&mut scene, "Controller")?;
+    let id = scene.uuid(player).context("fixture character UUID")?;
+    scene.set_transform(
+        player,
+        Transform {
+            position: Vec3::Y * 0.94,
+            ..Default::default()
+        },
+    )?;
+    scene.set_character_controller(player, CharacterController::default())?;
+    let floor = scene.spawn()?;
+    scene.set_transform(
+        floor,
+        Transform {
+            position: Vec3::Y * -0.2,
+            ..Default::default()
+        },
+    )?;
+    scene.set_collider(
+        floor,
+        ColliderComponent {
+            shape: ColliderShape::Cuboid {
+                half_extents: Vec3::new(20.0, 0.2, 20.0),
+            },
+            ..Default::default()
+        },
+    )?;
+    let mut sim = f.simulation(scene);
+    for _ in 0..20 {
+        sim.tick(DT, &f.assets)?;
+    }
+    let physics = &mut sim.context_mut().physics;
+    assert!(physics.jump_character(player, 5.0));
+    assert!(physics.set_character_move_velocity(player, glam::Vec2::new(2.0, 0.0)));
+    for _ in 0..8 {
+        sim.tick(DT, &f.assets)?;
+    }
+    let at_save = sim
+        .physics()
+        .character_motion(player)
+        .context("character in physics world")?;
+    assert!(!at_save.grounded && at_save.vertical_velocity > 1.0);
+    sim.apply_game_command(save("airborne"), &mut f.assets)?;
+    let saved = f.store.load("airborne")?;
+    assert_eq!(
+        saved.scenes[&saved.active_scene].characters.get(&id),
+        Some(&at_save)
+    );
+    for _ in 0..8 {
+        sim.tick(DT, &f.assets)?;
+    }
+    let continued = sim
+        .scene()
+        .world_position_now(player)
+        .context("position after continuation")?;
+    sim.apply_game_command(load("airborne"), &mut f.assets)?;
+    let restored = sim
+        .scene()
+        .entity_by_uuid(id)
+        .context("restored player entity")?;
+    assert_eq!(sim.physics().character_motion(restored), Some(at_save));
+    for _ in 0..8 {
+        sim.tick(DT, &f.assets)?;
+    }
+    let repeated = sim
+        .scene()
+        .world_position_now(restored)
+        .context("position after reload")?;
+    assert!(
+        continued.abs_diff_eq(repeated, 1e-6),
+        "{continued:?} vs {repeated:?}"
+    );
+    Ok(())
+}

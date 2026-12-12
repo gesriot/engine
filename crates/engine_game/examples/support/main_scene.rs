@@ -5,16 +5,18 @@ use std::{collections::HashMap, path::Path};
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
 use engine_scene::{
-    CameraComponent, ColliderComponent, ColliderShape, ComponentRegistry, Entity, LightComponent,
-    MeshComponent, RigidBodyComponent, RigidBodyKind, Scene, SceneFile, ScriptComponent,
+    CameraComponent, CharacterController, ColliderComponent, ColliderShape, ComponentRegistry,
+    Entity, LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent,
     SerializeContext, Tag, Transform, Uuid,
 };
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Quat, Vec3};
+
+#[path = "chase_camera.rs"]
+mod chase_camera;
 
 const PLAYER: Vec3 = Vec3::new(0.0, 1.2, 3.2);
-// Keep these values in sync with the authored Lua chase offset.
-const CAMERA_OFFSET: Vec3 = Vec3::new(4.4, 5.4, 6.8);
-const CAMERA_TARGET: Vec3 = Vec3::new(-0.45, 0.45, -1.15);
+// The camera’s Entity prop needs a stable authored identifier.
+const PLAYER_ID: Uuid = Uuid::from_u128(14);
 
 fn spawn(scene: &mut Scene, name: &str, transform: Transform) -> Result<Entity> {
     let entity = scene.spawn()?;
@@ -85,41 +87,22 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
         scene.set_mesh(prop, MeshComponent::new(cube, material))?;
     }
 
-    let player = spawn(
-        &mut scene,
-        "Player",
+    let player = scene.spawn_with_uuid(PLAYER_ID)?;
+    scene.set_tag(player, Tag("Player".into()))?;
+    scene.set_transform(
+        player,
         Transform {
             position: PLAYER,
             ..Default::default()
         },
     )?;
-    scene.set_rigid_body(
-        player,
-        RigidBodyComponent {
-            kind: RigidBodyKind::Dynamic,
-            linear_damping: 4.0,
-            lock_rotations: true,
-            ..Default::default()
-        },
-    )?;
-    scene.set_collider(
-        player,
-        ColliderComponent {
-            // Existing player.luau casts from 0.82 m below the origin.
-            shape: ColliderShape::Capsule {
-                half_height: 0.5,
-                radius: 0.3,
-            },
-            friction: 0.0,
-            ..Default::default()
-        },
-    )?;
+    scene.set_character_controller(player, CharacterController::default())?;
     scene.set_script(player, ScriptComponent::new("scripts/player.luau"))?;
     let player_visual = spawn(
         &mut scene,
         "Player visual",
         Transform {
-            scale: Vec3::new(0.59, 1.56, 0.59),
+            scale: Vec3::new(0.59, 1.77, 0.59),
             ..Default::default()
         },
     )?;
@@ -145,17 +128,8 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
     )?;
     scene.set_light(sun, LightComponent::directional())?;
 
-    let eye = PLAYER + CAMERA_OFFSET;
-    let view = Mat4::look_at_rh(eye, PLAYER + CAMERA_TARGET, Vec3::Y);
-    let camera = spawn(
-        &mut scene,
-        "Chase camera",
-        Transform {
-            position: eye,
-            rotation: Quat::from_mat3(&Mat3::from_mat4(view.inverse())).normalize(),
-            ..Default::default()
-        },
-    )?;
+    let (pose, script) = chase_camera::chase_camera(PLAYER_ID, PLAYER, None);
+    let camera = spawn(&mut scene, "Chase camera", pose)?;
     scene.set_camera(
         camera,
         CameraComponent {
@@ -165,7 +139,7 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
             ..Default::default()
         },
     )?;
-    scene.set_script(camera, ScriptComponent::new("scripts/camera_follow.luau"))?;
+    scene.set_script(camera, script)?;
 
     let mover = spawn(
         &mut scene,
@@ -193,6 +167,55 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
     )?;
     scene.set_script(mover, ScriptComponent::new("blueprints/mover.luau"))?;
 
+    // West/east ramps are imported; add a short staircase and a corridor
+    // just wider than the capsule for testing the standard controller.
+    for (name, position, scale, material_index) in [
+        (
+            "Lower step",
+            Vec3::new(0.0, 0.09, -3.7),
+            Vec3::new(1.5, 0.18, 0.8),
+            1,
+        ),
+        (
+            "Middle step",
+            Vec3::new(0.0, 0.18, -4.5),
+            Vec3::new(1.5, 0.36, 0.8),
+            2,
+        ),
+        (
+            "Upper step",
+            Vec3::new(0.0, 0.27, -5.3),
+            Vec3::new(1.5, 0.54, 0.8),
+            1,
+        ),
+        (
+            "Passage left",
+            Vec3::new(1.8, 0.9, -4.4),
+            Vec3::new(0.25, 1.8, 2.5),
+            3,
+        ),
+        (
+            "Passage right",
+            Vec3::new(2.9, 0.9, -4.4),
+            Vec3::new(0.25, 1.8, 2.5),
+            3,
+        ),
+    ] {
+        let entity = spawn(
+            &mut scene,
+            name,
+            Transform {
+                position,
+                scale,
+                ..Default::default()
+            },
+        )?;
+        let material = assets
+            .material_handle(&format!("models/demo_level.glb#mat{material_index}").parse()?)?;
+        scene.set_mesh(entity, MeshComponent::new(cube, material))?;
+        scene.set_collider(entity, ColliderComponent::default())?;
+    }
+
     let mut file = SceneFile::from_scene(
         &scene,
         &SerializeContext { assets: &assets },
@@ -203,8 +226,10 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
     let ids: HashMap<_, _> = file
         .entities
         .iter()
-        .zip(1_u128..)
+        .filter(|entity| entity.uuid != PLAYER_ID)
+        .zip((1_u128..).filter(|&id| id != PLAYER_ID.as_u128()))
         .map(|(entity, index)| (entity.uuid, Uuid::from_u128(index)))
+        .chain([(PLAYER_ID, PLAYER_ID)])
         .collect();
     for entity in &mut file.entities {
         entity.uuid = ids[&entity.uuid];

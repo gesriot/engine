@@ -1,27 +1,29 @@
--- Click Viewport in Play to route WASD and Space to this controller.
-local movement_acceleration = 28.0
-local jump_impulse = 6.0
-local foot_offset = 0.82
-local ground_probe = 0.16
+-- Semantic bindings live in project.ron. Click Viewport to capture them in Play.
+local speed = 4.0 -- m/s
+local jump_speed = 5.5 -- m/s
 
 return {
-    on_update = function(self, dt)
-        local x = (Input.is_key_down("D") and 1 or 0) - (Input.is_key_down("A") and 1 or 0)
-        local z = (Input.is_key_down("S") and 1 or 0) - (Input.is_key_down("W") and 1 or 0)
-        local length = math.sqrt(x * x + z * z)
-        if length > 0 then
-            local amount = movement_acceleration * dt / length
-            self.entity:apply_impulse(x * amount, 0, z * amount)
+    on_update = function(self, _dt)
+        local camera = self.state.move_camera
+        if not camera or not camera:is_valid() then
+            camera = Scene.find_by_name("Chase camera")
+            self.state.move_camera = camera
+        end
+        local yaw = 0
+        if camera then
+            local _, camera_yaw = camera:get_rotation_euler()
+            yaw = camera_yaw or 0
         end
 
-        if Input.is_key_just_pressed("Space") then
-            local px, py, pz = self.entity:get_world_position()
-            if px ~= nil then
-                local ground = Scene.raycast(px, py - foot_offset, pz, 0, -1, 0, ground_probe)
-                if ground then
-                    self.entity:apply_impulse(0, jump_impulse, 0)
-                end
-            end
+        local x = Input.axis("move_x")
+        local forward = Input.axis("move_y")
+        local length = math.max(1, math.sqrt(x * x + forward * forward))
+        local c, s = math.cos(yaw), math.sin(yaw)
+        -- Normalize diagonals but keep ratios and sub-unit analog motion.
+        self.entity:set_move_velocity(speed * (c * x - s * forward) / length,
+            speed * (-s * x - c * forward) / length)
+        if Input.action_just_pressed("jump") and self.entity:is_grounded() then
+            self.entity:jump(jump_speed)
         end
     end,
 }

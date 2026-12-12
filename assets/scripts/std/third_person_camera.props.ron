@@ -1,0 +1,8 @@
+{
+    "target": Entity(None),
+    "distance": Number(4.5),
+    "height": Number(0.5),
+    "sensitivity": Number(1.0),
+    "min_pitch": Number(-70.0),
+    "max_pitch": Number(45.0),
+}

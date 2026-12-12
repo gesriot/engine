@@ -256,10 +256,19 @@ impl Simulation {
                 );
             }
         });
+        let mut characters = BTreeMap::new();
+        scene.visit_character_controllers(|entity, _, _| {
+            if let Some(uuid) = scene.uuid(entity)
+                && let Some(motion) = self.physics().character_motion(entity)
+            {
+                characters.insert(uuid, motion);
+            }
+        });
         Ok(SceneSnapshot {
             scene: file,
             scripts,
             velocities,
+            characters,
             camera: self
                 .preferred_camera()
                 .or_else(|| scene.first_render_camera_uuid()),
@@ -385,6 +394,7 @@ fn authored_snapshot(scene: SceneFile) -> SceneSnapshot {
         scene,
         scripts: BTreeMap::new(),
         velocities: BTreeMap::new(),
+        characters: BTreeMap::new(),
         camera: None,
         accumulator_seconds: 0.0,
     }
@@ -440,6 +450,17 @@ fn prepare(
         }) {
             return Err(SimulationError::InvalidSnapshot(format!(
                 "invalid saved motion for body {uuid}"
+            )));
+        }
+    }
+    for (uuid, motion) in snapshot.characters {
+        if !context
+            .scene
+            .entity_by_uuid(uuid)
+            .is_some_and(|entity| context.physics.restore_character_motion(entity, motion))
+        {
+            return Err(SimulationError::InvalidSnapshot(format!(
+                "invalid saved motion for character {uuid}"
             )));
         }
     }

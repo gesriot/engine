@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use engine_scene::{SceneFile, Uuid};
+use engine_scene::{CharacterMotion, SceneFile, Uuid};
 use serde::{Deserialize, Serialize};
 
 use crate::{Facts, GameplayError};
@@ -38,6 +38,8 @@ pub struct SceneSnapshot {
     pub scene: SceneFile,
     pub scripts: BTreeMap<Uuid, ScriptState>,
     pub velocities: BTreeMap<Uuid, BodyVelocity>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub characters: BTreeMap<Uuid, CharacterMotion>,
     pub camera: Option<Uuid>,
     pub accumulator_seconds: f64,
 }
@@ -70,6 +72,14 @@ impl GameSnapshot {
                     scene: scene.clone(),
                     seconds: snapshot.accumulator_seconds,
                 });
+            }
+            for (&entity, &motion) in &snapshot.characters {
+                if !motion.is_finite() {
+                    return Err(GameplayError::NonFiniteVelocity {
+                        scene: scene.clone(),
+                        entity,
+                    });
+                }
             }
             for (&entity, velocity) in &snapshot.velocities {
                 if !velocity

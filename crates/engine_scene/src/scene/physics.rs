@@ -1,9 +1,9 @@
 use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::{
-    Children, ColliderComponent, Entity, GlobalTransform, Parent, PhysicsTeleport,
-    PreviousTransform, RenderGlobalTransform, RigidBodyComponent, SceneError, Transform,
-    TransformDirty,
+    CharacterController, Children, ColliderComponent, ColliderShape, Entity, GlobalTransform,
+    Parent, PhysicsTeleport, PreviousTransform, RenderGlobalTransform, RigidBodyComponent,
+    SceneError, Transform, TransformDirty,
 };
 
 use super::Scene;
@@ -36,10 +36,105 @@ impl Scene {
         self.check_entity(entity)?;
         if self.component::<RigidBodyComponent>(entity).is_some() {
             self.world
-                .remove::<(RigidBodyComponent, PreviousTransform, PhysicsTeleport)>(entity)
-                .expect("a rigid body is always stored with previous transform and teleport flag");
+                .remove_one::<RigidBodyComponent>(entity)
+                .expect("the checked entity has a rigid body");
+            if self.component::<CharacterController>(entity).is_none() {
+                self.remove_physics_history(entity);
+            }
         }
         Ok(())
+    }
+
+    pub fn set_character_controller(
+        &mut self,
+        entity: Entity,
+        character: CharacterController,
+    ) -> Result<(), SceneError> {
+        character.validate()?;
+        if self.component::<PreviousTransform>(entity).is_some() {
+            return self.set_component(entity, character);
+        }
+        let current = *self
+            .component::<Transform>(entity)
+            .ok_or(SceneError::NoSuchEntity(entity))?;
+        self.world
+            .insert(
+                entity,
+                (
+                    character,
+                    PreviousTransform(current),
+                    PhysicsTeleport(false),
+                ),
+            )
+            .map_err(|_| SceneError::NoSuchEntity(entity))
+    }
+
+    pub(crate) fn remove_character_controller(&mut self, entity: Entity) -> Result<(), SceneError> {
+        self.check_entity(entity)?;
+        if self.component::<CharacterController>(entity).is_some() {
+            self.world
+                .remove_one::<CharacterController>(entity)
+                .expect("the checked entity has a character controller");
+            if self.component::<RigidBodyComponent>(entity).is_none() {
+                self.remove_physics_history(entity);
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_physics_history(&mut self, entity: Entity) {
+        self.world
+            .remove::<(PreviousTransform, PhysicsTeleport)>(entity)
+            .expect("physics actors are always stored with previous transform and teleport flag");
+    }
+
+    /// Character capsules are world-up and have no parent transform.
+    pub fn visit_character_controllers(
+        &self,
+        mut visit: impl FnMut(Entity, &CharacterController, bool),
+    ) {
+        for (entity, controller, parent) in self
+            .world
+            .query::<(Entity, &CharacterController, Option<&Parent>)>()
+            .iter()
+        {
+            visit(entity, controller, parent.is_some());
+        }
+    }
+
+    pub fn visit_character_controllers_mut(
+        &mut self,
+        mut visit: impl FnMut(
+            Entity,
+            &CharacterController,
+            &mut Transform,
+            &mut PreviousTransform,
+            &mut PhysicsTeleport,
+            &mut TransformDirty,
+            bool,
+        ),
+    ) {
+        for (entity, controller, current, previous, teleport, dirty, parent) in
+            self.world.query_mut::<(
+                Entity,
+                &CharacterController,
+                &mut Transform,
+                &mut PreviousTransform,
+                &mut PhysicsTeleport,
+                &mut TransformDirty,
+                Option<&Parent>,
+            )>()
+        {
+            visit(
+                entity,
+                controller,
+                current,
+                previous,
+                teleport,
+                dirty,
+                parent.is_some(),
+            );
+        }
     }
 
     pub fn set_collider(
@@ -117,7 +212,9 @@ impl Scene {
     pub fn has_physics_body_ancestor(&self, entity: Entity) -> bool {
         let mut ancestor = self.parent(entity);
         while let Some(parent) = ancestor {
-            if self.component::<RigidBodyComponent>(parent).is_some() {
+            if self.component::<RigidBodyComponent>(parent).is_some()
+                || self.component::<CharacterController>(parent).is_some()
+            {
                 return true;
             }
             ancestor = self.parent(parent);
@@ -131,7 +228,7 @@ impl Scene {
         &self,
         mut visit: impl FnMut(Entity, RenderGlobalTransform, &ColliderComponent),
     ) {
-        for (entity, render, collider, parent, body) in self
+        for (entity, render, collider, parent, body, controller) in self
             .world
             .query::<(
                 Entity,
@@ -139,12 +236,40 @@ impl Scene {
                 &ColliderComponent,
                 Option<&Parent>,
                 Option<&RigidBodyComponent>,
+                Option<&CharacterController>,
             )>()
             .iter()
         {
-            if parent.is_none() || (body.is_none() && !self.has_physics_body_ancestor(entity)) {
+            if controller.is_none()
+                && (parent.is_none() || (body.is_none() && !self.has_physics_body_ancestor(entity)))
+            {
                 visit(entity, *render, collider);
             }
+        }
+        for (entity, render, controller, parent) in self
+            .world
+            .query::<(
+                Entity,
+                &RenderGlobalTransform,
+                &CharacterController,
+                Option<&Parent>,
+            )>()
+            .iter()
+        {
+            if parent.is_some() {
+                continue;
+            }
+            visit(
+                entity,
+                *render,
+                &ColliderComponent {
+                    shape: ColliderShape::Capsule {
+                        half_height: controller.capsule_half_height(),
+                        radius: controller.radius,
+                    },
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -167,6 +292,14 @@ impl Scene {
             return collider_pose_from_world(render.0);
         }
 
+        if self.component::<CharacterController>(entity).is_some() {
+            let position = render.0.w_axis.truncate();
+            return position.is_finite().then_some(Transform {
+                position,
+                ..Default::default()
+            });
+        }
+
         let local = *self.component::<Transform>(entity)?;
         if !rigid_local_is_finite(local) {
             return None;
@@ -187,16 +320,36 @@ impl Scene {
         Some(pose)
     }
 
+    fn visit_physics_history(
+        &mut self,
+        mut visit: impl FnMut(&Transform, &mut PreviousTransform, &mut PhysicsTeleport, bool, bool),
+    ) {
+        for (current, previous, teleport, dirty, parent, body, controller) in
+            self.world.query_mut::<(
+                &Transform,
+                &mut PreviousTransform,
+                &mut PhysicsTeleport,
+                &TransformDirty,
+                Option<&Parent>,
+                Option<&RigidBodyComponent>,
+                Option<&CharacterController>,
+            )>()
+        {
+            let moving_root = parent.is_none() && is_moving(body, controller);
+            visit(current, previous, teleport, moving_root, dirty.0);
+        }
+    }
+
     pub fn snapshot_physics_transforms(&mut self) {
-        self.visit_physics_bodies_mut(|_, body, local, previous, _, _, has_parent| {
-            if !has_parent && body.kind.is_moving() {
+        self.visit_physics_history(|local, previous, _, moving_root, _| {
+            if moving_root {
                 previous.0 = *local;
             }
         });
     }
 
     pub(crate) fn reset_physics_history(&mut self) {
-        self.visit_physics_bodies_mut(|_, _, local, previous, teleport, _, _| {
+        self.visit_physics_history(|local, previous, teleport, _, _| {
             previous.0 = *local;
             teleport.0 = false;
         });
@@ -209,13 +362,14 @@ impl Scene {
         if self.parent(entity).is_some() {
             return Ok(());
         }
-        if let Ok((body, local, previous, teleport)) = self.world.query_one_mut::<(
-            &RigidBodyComponent,
+        if let Ok((local, previous, teleport, body, controller)) = self.world.query_one_mut::<(
             &Transform,
             &mut PreviousTransform,
             &mut PhysicsTeleport,
+            Option<&RigidBodyComponent>,
+            Option<&CharacterController>,
         )>(entity)
-            && body.kind.is_moving()
+            && is_moving(body, controller)
         {
             previous.0 = *local;
             teleport.0 = true;
@@ -226,8 +380,8 @@ impl Scene {
     /// Freeze untouched interpolated branches; apply edits without stepping
     /// physics. Edited moving roots are teleported on the next Sync IN.
     pub fn prepare_paused_physics(&mut self) {
-        self.visit_physics_bodies_mut(|_, body, local, previous, teleport, dirty, has_parent| {
-            if dirty.0 && !has_parent && body.kind.is_moving() {
+        self.visit_physics_history(|local, previous, teleport, moving_root, dirty| {
+            if dirty && moving_root {
                 previous.0 = *local;
                 teleport.0 = true;
             }
@@ -269,15 +423,18 @@ impl Scene {
         };
         for index in 0..self.roots.len() {
             let entity = self.roots[index];
-            let Ok((body, current, previous, teleport)) = self.world.query_one_mut::<(
-                &RigidBodyComponent,
-                &Transform,
-                &PreviousTransform,
-                &PhysicsTeleport,
-            )>(entity) else {
+            let Ok((current, previous, teleport, body, controller)) =
+                self.world.query_one_mut::<(
+                    &Transform,
+                    &PreviousTransform,
+                    &PhysicsTeleport,
+                    Option<&RigidBodyComponent>,
+                    Option<&CharacterController>,
+                )>(entity)
+            else {
                 continue;
             };
-            if !body.kind.is_moving() {
+            if !is_moving(body, controller) {
                 continue;
             }
             let pose = if teleport.0 {
@@ -318,6 +475,10 @@ impl Scene {
             }
         }
     }
+}
+
+fn is_moving(body: Option<&RigidBodyComponent>, controller: Option<&CharacterController>) -> bool {
+    controller.is_some() || body.is_some_and(|body| body.kind.is_moving())
 }
 
 fn rigid_local_is_finite(local: Transform) -> bool {

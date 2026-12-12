@@ -1,5 +1,6 @@
 //! CPU scene model, hierarchy, component reflection, and versioned RON scenes.
 
+mod character_controller;
 mod components;
 mod error;
 mod gltf_scene;
@@ -10,6 +11,7 @@ mod scene;
 mod scene_file;
 mod script_props;
 
+pub use character_controller::{CharacterController, CharacterMotion};
 pub use components::{
     CameraComponent, Children, EnvironmentComponent, GlobalTransform, LightComponent, LightKind,
     MeshComponent, Parent, RenderGlobalTransform, Tag, Transform, TransformDirty,

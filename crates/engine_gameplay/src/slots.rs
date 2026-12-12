@@ -293,6 +293,7 @@ mod tests {
                     angular: [-4.25, 0.0, 2.0],
                 },
             )]),
+            characters: BTreeMap::new(),
             camera: Some(entity),
             accumulator_seconds: 0.003_123_456_789_01,
         };
