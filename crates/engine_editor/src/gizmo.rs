@@ -120,7 +120,7 @@ impl ViewportGizmo {
         };
         let target = Target {
             uuid,
-            revision: editor.asset_cache_revision(),
+            revision: editor.scene_revision(),
             mode: editor.mode(),
         };
         if self.target != Some(target) {
@@ -237,7 +237,7 @@ impl ViewportGizmo {
 
     fn finish_drag(&mut self, editor: &mut EditorState) -> Result<()> {
         if let Some(mut drag) = self.drag.take()
-            && drag.target.revision == editor.asset_cache_revision()
+            && drag.target.revision == editor.scene_revision()
             && drag.target.mode == EditorMode::Edit
             && editor.mode() == EditorMode::Edit
             && editor.scene().entity_by_uuid(drag.target.uuid).is_some()
@@ -472,7 +472,7 @@ mod tests {
             .expect("fixture entity is in the scene");
         let target = Target {
             uuid,
-            revision: editor.asset_cache_revision(),
+            revision: editor.scene_revision(),
             mode: editor.mode(),
         };
         let mut gizmo = ViewportGizmo::default();

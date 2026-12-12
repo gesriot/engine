@@ -1,0 +1,486 @@
+//! Project-only lifecycle work; the ordinary fixed-step loop stays independent
+//! of scene IO and does not allocate when there are no queued game commands.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use engine_assets::{AssetPath, AssetServer};
+use engine_core::{InputState, Key};
+use engine_gameplay::{BodyVelocity, Facts, GameSnapshot, SceneSnapshot, SlotStore, StateValue};
+use engine_project::Project;
+use engine_scene::{
+    ComponentRegistry, DeserializeContext, Scene, SceneFile, SerializeContext, Uuid,
+};
+use engine_scripting::{GameCommand, ScriptContext, ScriptRuntime};
+use glam::Vec3;
+
+use super::{FIXED_SECONDS, Simulation, SimulationError};
+
+pub(super) struct ProjectPlay {
+    start: AssetPath,
+    active: AssetPath,
+    // The live scene is in ScriptContext, not duplicated in this map.
+    visited: BTreeMap<AssetPath, SceneSnapshot>,
+    camera: Option<Uuid>,
+    pub(super) pending_spawn: Option<Uuid>,
+    revision: u64,
+    runtime_camera_required: bool,
+}
+
+struct PreparedScene {
+    context: ScriptContext,
+    scripts: Option<ScriptRuntime>,
+    accumulator: f64,
+    camera: Option<Uuid>,
+}
+
+impl Simulation {
+    pub fn for_project(scene: Scene, project: &Project, active: Option<AssetPath>) -> Self {
+        let slots = SlotStore::new(project.saves_dir(), project.id().to_owned());
+        Self::for_project_with_slots(scene, project, active, slots)
+    }
+
+    pub(crate) fn for_project_with_slots(
+        scene: Scene,
+        project: &Project,
+        active: Option<AssetPath>,
+        slots: SlotStore,
+    ) -> Self {
+        let mut simulation = Self::new(scene);
+        simulation.context_mut().game.store = Some(slots);
+        simulation.project = Some(ProjectPlay {
+            start: project.startup_scene().clone(),
+            active: active.unwrap_or_else(|| {
+                // An unsaved Edit scene must not alias a real authored file.
+                format!("__unsaved__/{}.ron", Uuid::new_v4())
+                    .parse()
+                    .expect("the synthetic scene address is a UUID-based relative asset path")
+            }),
+            visited: BTreeMap::new(),
+            camera: None,
+            pending_spawn: None,
+            revision: 0,
+            runtime_camera_required: false,
+        });
+        simulation
+    }
+
+    /// A standalone game needs a usable camera before replacing its world.
+    /// Editor Play can also simulate scenes with only the editor camera.
+    pub fn require_runtime_camera(&mut self) {
+        if let Some(project) = &mut self.project {
+            project.runtime_camera_required = true;
+        }
+    }
+
+    pub fn active_scene(&self) -> Option<&AssetPath> {
+        self.project.as_ref().map(|project| &project.active)
+    }
+
+    pub fn visited_scenes(&self) -> impl Iterator<Item = &AssetPath> {
+        self.project
+            .iter()
+            .flat_map(|project| std::iter::once(&project.active).chain(project.visited.keys()))
+    }
+
+    pub fn scene_revision(&self) -> u64 {
+        self.project.as_ref().map_or(0, |project| project.revision)
+    }
+
+    pub fn facts(&self) -> &Facts {
+        &self.context().game.facts
+    }
+
+    pub fn game_state_snapshot(&self) -> Result<StateValue, SimulationError> {
+        match &self.scripts {
+            Some(scripts) => Ok(scripts.capture_game_state()?),
+            None => Ok(empty_state()),
+        }
+    }
+
+    /// Used by the runtime when a slot restores a specific camera. With no
+    /// restored choice, ordinary hierarchy-order selection is unchanged.
+    pub fn preferred_camera(&self) -> Option<Uuid> {
+        let camera = self.project.as_ref()?.camera?;
+        self.scene().render_camera(camera).map(|_| camera)
+    }
+
+    pub fn tick_project_with_input(
+        &mut self,
+        raw_dt: Duration,
+        assets: &mut AssetServer,
+        input: &mut InputState<Key>,
+    ) -> Result<(), SimulationError> {
+        self.tick_with_input(raw_dt, assets, input)?;
+        self.finish_project_tick(assets);
+        Ok(())
+    }
+
+    fn finish_project_tick(&mut self, assets: &mut AssetServer) {
+        if self.context().game.commands.is_empty() {
+            return;
+        }
+        let mut commands = std::mem::take(&mut self.context_mut().game.commands);
+        for command in commands.drain(..) {
+            let operation = match &command {
+                GameCommand::Save { .. } => "Game.save",
+                GameCommand::Load { .. } => "Game.load",
+                GameCommand::ChangeScene { .. } => "Game.change_scene",
+                GameCommand::NewGame => "Game.new_game",
+            };
+            match self.apply_game_command(command, assets) {
+                // Once the world changes, the remaining requests belonged to
+                // scripts of the old scene and must not be replayed in the new one.
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(error) => {
+                    // This is a deferred content error, not a failed simulation.
+                    // Report it to terminal and editor Console without pausing.
+                    tracing::error!(operation, %error, detail = ?error, "Game request failed");
+                }
+            }
+        }
+        self.context_mut().game.commands = commands;
+    }
+
+    // The boolean signals that a successful command replaced the current world.
+    pub(super) fn apply_game_command(
+        &mut self,
+        command: GameCommand,
+        assets: &mut AssetServer,
+    ) -> Result<bool, SimulationError> {
+        match command {
+            GameCommand::Save { slot, label } => {
+                let snapshot = self.capture_game(assets)?;
+                self.store()?.save(&slot, label.as_deref(), &snapshot)?;
+                tracing::info!(%slot, scene = %snapshot.active_scene, "Game saved");
+                Ok(false)
+            }
+            GameCommand::Load { slot } => {
+                let snapshot = self.store()?.load(&slot)?;
+                let active = snapshot.active_scene.clone();
+                self.load_game(snapshot, assets)?;
+                tracing::info!(%slot, scene = %active, "Game loaded");
+                Ok(true)
+            }
+            GameCommand::ChangeScene { path, spawn } => {
+                self.change_scene(path, &spawn, assets)?;
+                Ok(true)
+            }
+            GameCommand::NewGame => {
+                let start = self.project()?.start.clone();
+                let scene = read_scene(&start, assets.root())?;
+                let prepared = prepare(authored_snapshot(scene), &empty_state(), assets)?;
+                self.check_runtime_camera(&prepared)?;
+                self.install(prepared, start, Facts::default(), None);
+                self.project_mut()?.visited.clear();
+                Ok(true)
+            }
+        }
+    }
+
+    fn store(&self) -> Result<&SlotStore, SimulationError> {
+        self.context()
+            .game
+            .store
+            .as_ref()
+            .ok_or(SimulationError::ProjectRequired)
+    }
+
+    fn project(&self) -> Result<&ProjectPlay, SimulationError> {
+        self.project
+            .as_ref()
+            .ok_or(SimulationError::ProjectRequired)
+    }
+
+    fn project_mut(&mut self) -> Result<&mut ProjectPlay, SimulationError> {
+        self.project
+            .as_mut()
+            .ok_or(SimulationError::ProjectRequired)
+    }
+
+    fn capture_game(&self, assets: &AssetServer) -> Result<GameSnapshot, SimulationError> {
+        let project = self.project()?;
+        let mut scenes = project
+            .visited
+            .iter()
+            .map(|(path, scene)| (path.to_string(), scene.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let active_scene = project.active.to_string();
+        scenes.insert(active_scene.clone(), self.capture_scene(assets)?);
+        Ok(GameSnapshot {
+            active_scene,
+            scenes,
+            facts: self.facts().clone(),
+            game_state: self.game_state_snapshot()?,
+        })
+    }
+
+    fn capture_scene(&self, assets: &AssetServer) -> Result<SceneSnapshot, SimulationError> {
+        let scene = self.scene();
+        let file = SceneFile::from_scene(
+            scene,
+            &SerializeContext { assets },
+            &ComponentRegistry::new(),
+        )?;
+        let scripts = match &self.scripts {
+            Some(scripts) => scripts.capture_script_states(scene)?,
+            None => BTreeMap::new(),
+        };
+        let mut velocities = BTreeMap::new();
+        scene.visit_physics_bodies(|entity, _, _, _| {
+            if let Some(uuid) = scene.uuid(entity)
+                && let Some((linear, angular)) = self.physics().dynamic_velocity(entity)
+            {
+                velocities.insert(
+                    uuid,
+                    BodyVelocity {
+                        linear: linear.to_array(),
+                        angular: angular.to_array(),
+                    },
+                );
+            }
+        });
+        Ok(SceneSnapshot {
+            scene: file,
+            scripts,
+            velocities,
+            camera: self
+                .preferred_camera()
+                .or_else(|| scene.first_render_camera_uuid()),
+            accumulator_seconds: self.accumulator,
+        })
+    }
+
+    fn change_scene(
+        &mut self,
+        target: AssetPath,
+        spawn: &str,
+        assets: &mut AssetServer,
+    ) -> Result<(), SimulationError> {
+        scene_path(&target)?;
+        let previous = self.project()?.active.clone();
+        let old = self.capture_scene(assets)?;
+        let next = if target == previous {
+            old.clone()
+        } else if let Some(snapshot) = self.project()?.visited.get(&target) {
+            snapshot.clone()
+        } else {
+            authored_snapshot(read_scene(&target, assets.root())?)
+        };
+        let game_state = self.game_state_snapshot()?;
+        let prepared = prepare(next, &game_state, assets)?;
+        self.check_runtime_camera(&prepared)?;
+        let arrival = prepared
+            .context
+            .scene
+            .find_unique_by_name(spawn)
+            .ok_or_else(|| SimulationError::SpawnPoint {
+                scene: target.clone(),
+                spawn: spawn.to_owned(),
+            })?;
+        // Do not publish any change until the replacement and the point are valid.
+        let facts = std::mem::take(&mut self.context_mut().game.facts);
+        if previous != target {
+            let project = self.project_mut()?;
+            project.visited.remove(&target);
+            project.visited.insert(previous, old);
+        }
+        self.install(prepared, target, facts, Some(arrival));
+        Ok(())
+    }
+
+    fn load_game(
+        &mut self,
+        snapshot: GameSnapshot,
+        assets: &mut AssetServer,
+    ) -> Result<(), SimulationError> {
+        self.project()?;
+        let active = parse_scene_path(&snapshot.active_scene)?;
+        let mut visible = None;
+        let mut visited = BTreeMap::new();
+        // A bad inactive scene is still a bad slot. Validate every inhabitant
+        // before swapping the live context, but run no inactive scripts/ticks.
+        for (path, scene) in snapshot.scenes {
+            let address = parse_scene_path(&path)?;
+            let prepared = prepare(scene.clone(), &snapshot.game_state, assets)?;
+            if address == active {
+                if visible.replace(prepared).is_some() {
+                    return Err(SimulationError::InvalidSnapshot(format!(
+                        "duplicate scene {address}"
+                    )));
+                }
+            } else if visited.insert(address, scene).is_some() {
+                return Err(SimulationError::InvalidSnapshot(format!(
+                    "duplicate scene {path}"
+                )));
+            }
+        }
+        let prepared = visible.ok_or_else(|| {
+            SimulationError::InvalidSnapshot(format!(
+                "active scene {active} is missing from the slot"
+            ))
+        })?;
+        self.check_runtime_camera(&prepared)?;
+        self.project_mut()?.visited = visited;
+        self.install(prepared, active, snapshot.facts, None);
+        Ok(())
+    }
+
+    fn check_runtime_camera(&self, prepared: &PreparedScene) -> Result<(), SimulationError> {
+        if self.project()?.runtime_camera_required
+            && prepared.context.scene.first_render_camera().is_none()
+        {
+            return Err(SimulationError::InvalidSnapshot(
+                "runtime scene has no CameraComponent".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        mut prepared: PreparedScene,
+        active: AssetPath,
+        facts: Facts,
+        spawn: Option<Uuid>,
+    ) {
+        prepared.context.game.store = self.context_mut().game.store.take();
+        prepared.context.game.facts = facts;
+        self.context = Some(prepared.context);
+        self.scripts = prepared.scripts;
+        self.accumulator = prepared.accumulator;
+        let project = self
+            .project
+            .as_mut()
+            .expect("only project commands install replacement scenes");
+        project.active = active;
+        project.camera = prepared.camera;
+        project.pending_spawn = spawn;
+        project.revision = project.revision.wrapping_add(1);
+    }
+}
+
+// Freshly authored scenes are not the same as resumed ones: no cached
+// per-script values, motion, camera override, or fractional fixed step.
+fn authored_snapshot(scene: SceneFile) -> SceneSnapshot {
+    SceneSnapshot {
+        scene,
+        scripts: BTreeMap::new(),
+        velocities: BTreeMap::new(),
+        camera: None,
+        accumulator_seconds: 0.0,
+    }
+}
+
+fn prepare(
+    snapshot: SceneSnapshot,
+    game_state: &StateValue,
+    assets: &mut AssetServer,
+) -> Result<PreparedScene, SimulationError> {
+    if !snapshot.accumulator_seconds.is_finite()
+        || !(0.0..FIXED_SECONDS).contains(&snapshot.accumulator_seconds)
+    {
+        return Err(SimulationError::InvalidSnapshot(
+            "invalid fixed-step remainder".into(),
+        ));
+    }
+    let scene = snapshot.scene.into_scene(
+        &mut DeserializeContext::new(assets),
+        &ComponentRegistry::new(),
+    )?;
+    if let Some(camera) = snapshot.camera.or_else(|| scene.first_render_camera_uuid()) {
+        let (pose, lens) = scene.render_camera(camera).ok_or_else(|| {
+            SimulationError::InvalidSnapshot(format!("missing saved camera {camera}"))
+        })?;
+        let axes = [pose.0.x_axis, pose.0.y_axis, pose.0.z_axis]
+            .map(|axis| axis.truncate().try_normalize());
+        let valid_pose = pose.0.is_finite()
+            && match axes {
+                [Some(x), Some(y), Some(z)] => x.dot(y.cross(z)).abs() > 1e-6,
+                _ => false,
+            };
+        if !valid_pose
+            || !lens.ev100.is_finite()
+            || !(lens.vertical_fov > 0.0 && lens.vertical_fov < std::f32::consts::PI)
+            || !lens.far.is_finite()
+            || !(lens.near > 0.0 && lens.near < lens.far)
+        {
+            return Err(SimulationError::InvalidSnapshot(format!(
+                "invalid pose or lens of camera {camera}"
+            )));
+        }
+    }
+    let mut context = ScriptContext::new(scene);
+    context.physics.sync_in(&mut context.scene, assets)?;
+    for (uuid, body) in snapshot.velocities {
+        if !context.scene.entity_by_uuid(uuid).is_some_and(|entity| {
+            context.physics.restore_dynamic_velocity(
+                entity,
+                Vec3::from_array(body.linear),
+                Vec3::from_array(body.angular),
+            )
+        }) {
+            return Err(SimulationError::InvalidSnapshot(format!(
+                "invalid saved motion for body {uuid}"
+            )));
+        }
+    }
+    let mut scripts = ScriptRuntime::new(assets.root())?;
+    scripts.restore_game_state(game_state)?;
+    scripts.restore_script_states(&context.scene, &snapshot.scripts)?;
+    Ok(PreparedScene {
+        context,
+        scripts: Some(scripts),
+        accumulator: snapshot.accumulator_seconds,
+        camera: snapshot.camera,
+    })
+}
+
+fn empty_state() -> StateValue {
+    StateValue::Table(Vec::new())
+}
+
+fn parse_scene_path(path: &str) -> Result<AssetPath, SimulationError> {
+    let address = path.parse::<AssetPath>()?;
+    scene_path(&address)?;
+    Ok(address)
+}
+
+fn scene_path(address: &AssetPath) -> Result<PathBuf, SimulationError> {
+    let text = address.to_string();
+    let path = PathBuf::from(&text);
+    if address.is_builtin()
+        || text.contains('#')
+        || !path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
+    {
+        return Err(SimulationError::BadScenePath(text));
+    }
+    Ok(path)
+}
+
+fn read_scene(address: &AssetPath, root: &Path) -> Result<SceneFile, SimulationError> {
+    let canonical_root = fs::canonicalize(root).map_err(|source| SimulationError::SceneAccess {
+        path: root.to_owned(),
+        source,
+    })?;
+    let path = canonical_root.join(scene_path(address)?);
+    let resolved = fs::canonicalize(&path).map_err(|source| SimulationError::SceneAccess {
+        path: path.clone(),
+        source,
+    })?;
+    if !resolved.starts_with(canonical_root) {
+        return Err(SimulationError::BadScenePath(address.to_string()));
+    }
+    Ok(SceneFile::read(&resolved)?)
+}
+
+#[cfg(test)]
+mod tests;

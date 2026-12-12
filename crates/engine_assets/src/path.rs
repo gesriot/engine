@@ -2,7 +2,7 @@ use std::{fmt, str::FromStr};
 
 use crate::AssetError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Builtin {
     Cube,
     Plane,
@@ -27,7 +27,7 @@ impl Builtin {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum PathKind {
     Relative { path: String, label: Option<String> },
     Builtin(Builtin),
@@ -35,7 +35,7 @@ enum PathKind {
 
 /// The canonical address of a built-in, file, or sub-asset. File separators
 /// are normalized to `/`; case and the opaque sub-asset label are preserved.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AssetPath(PathKind);
 
 impl AssetPath {

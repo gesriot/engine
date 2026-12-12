@@ -8,6 +8,9 @@ license.workspace = true
 [dependencies]
 engine_assets.workspace = true
 engine_core.workspace = true
+engine_gameplay.workspace = true
+engine_project.workspace = true
+glam.workspace = true
 engine_scene.workspace = true
 engine_physics.workspace = true
 engine_scripting.workspace = true
@@ -18,4 +21,3 @@ tracing.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
-glam.workspace = true

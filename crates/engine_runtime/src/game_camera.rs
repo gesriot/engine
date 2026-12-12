@@ -2,12 +2,21 @@ use std::f32::consts::PI;
 
 use anyhow::{Context, Result, ensure};
 use engine_render::ViewportCamera;
-use engine_scene::{CameraComponent, RenderGlobalTransform, Scene};
+use engine_scene::{CameraComponent, RenderGlobalTransform, Scene, Uuid};
 use glam::{Mat4, Vec3};
 
 pub(crate) fn active_camera(scene: &Scene, aspect: f32) -> Result<(ViewportCamera, f32)> {
-    let (pose, lens) = scene
-        .first_render_camera()
+    camera_with_preference(scene, aspect, None)
+}
+
+pub(crate) fn camera_with_preference(
+    scene: &Scene,
+    aspect: f32,
+    preference: Option<Uuid>,
+) -> Result<(ViewportCamera, f32)> {
+    let (pose, lens) = preference
+        .and_then(|uuid| scene.render_camera(uuid))
+        .or_else(|| scene.first_render_camera())
         .context("the scene has no CameraComponent; add a camera to run it")?;
     Ok((from_component(pose, lens, aspect)?, lens.ev100))
 }

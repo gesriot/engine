@@ -62,11 +62,12 @@ struct PlaySession {
 }
 
 pub(crate) struct EditorState {
-    project_name: String,
+    project: Option<Project>,
     editor_scene: Scene,
     runtime: Option<PlaySession>,
     scene_path: Option<AssetPath>,
     dirty: bool,
+    scene_revision: u64,
     asset_cache_revision: u64,
     pub(crate) assets: AssetServer,
     pub(crate) components: ComponentRegistry,
@@ -82,30 +83,32 @@ pub(crate) struct EditorState {
 }
 
 impl EditorState {
-    pub(crate) fn open_project(project: &Project, logs: LogBuffer) -> Result<Self> {
+    pub(crate) fn open_project(project: Project, logs: LogBuffer) -> Result<Self> {
         let path = project.startup_scene_path();
         let scene = SceneFile::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let mut state = Self::with_root(project.name(), project.assets_root(), logs)?;
+        let mut state = Self::with_root(project.assets_root(), logs)?;
         state
             .load_scene(project.startup_scene().clone(), scene)
             .with_context(|| format!("loading {}", path.display()))?;
+        state.project = Some(project);
         Ok(state)
     }
 
     #[cfg(test)]
     pub(crate) fn new(logs: LogBuffer) -> Result<Self> {
-        Self::with_root("Engine Editor", Path::new("assets"), logs)
+        Self::with_root(Path::new("assets"), logs)
     }
 
-    fn with_root(name: &str, root: &Path, logs: LogBuffer) -> Result<Self> {
+    fn with_root(root: &Path, logs: LogBuffer) -> Result<Self> {
         let asset_browser = AssetBrowser::new(root.to_path_buf());
         let assets = AssetServer::with_root(root)?;
         Ok(Self {
-            project_name: name.to_owned(),
+            project: None,
             editor_scene: Scene::new(),
             runtime: None,
             scene_path: None,
             dirty: false,
+            scene_revision: 0,
             asset_cache_revision: 0,
             assets,
             components: ComponentRegistry::new(),
@@ -130,9 +133,12 @@ impl EditorState {
     }
 
     pub(crate) fn scene(&self) -> &Scene {
-        self.runtime
-            .as_ref()
-            .map_or(&self.editor_scene, |session| session.simulation.scene())
+        self.simulation()
+            .map_or(&self.editor_scene, Simulation::scene)
+    }
+
+    pub(crate) fn simulation(&self) -> Option<&Simulation> {
+        self.runtime.as_ref().map(|session| &session.simulation)
     }
 
     pub(crate) fn scene_mut(&mut self) -> &mut Scene {
@@ -148,17 +154,26 @@ impl EditorState {
         gameplay_input: &mut InputState<Key>,
     ) -> Result<SimulationTimings> {
         if let Some(session) = &mut self.runtime {
-            if session.paused {
+            let revision = session.simulation.scene_revision();
+            let result = if session.paused {
                 session.simulation.tick_paused();
-            } else if let Err(error) =
+                Ok(())
+            } else {
                 session
                     .simulation
-                    .tick_with_input(raw_dt, &self.assets, gameplay_input)
-            {
+                    .tick_project_with_input(raw_dt, &mut self.assets, gameplay_input)
+            };
+            if result.is_err() {
                 session.paused = true;
-                return Err(error.into());
             }
-            Ok(session.simulation.timings())
+            let timings = session.simulation.timings();
+            if revision != session.simulation.scene_revision() {
+                self.advance_scene_revision();
+                self.reset_inspector();
+                self.reconcile_selection();
+            }
+            result?;
+            Ok(timings)
         } else {
             let start = Instant::now();
             self.editor_scene.propagate_transforms();
@@ -175,10 +190,15 @@ impl EditorState {
             session.paused = false;
         } else {
             let scene = self.editor_scene.clone_scene(&self.components)?;
+            let simulation = match &self.project {
+                Some(project) => Simulation::for_project(scene, project, self.scene_path.clone()),
+                None => Simulation::new(scene),
+            };
             self.runtime = Some(PlaySession {
-                simulation: Simulation::new(scene),
+                simulation,
                 paused: false,
             });
+            self.advance_scene_revision();
         }
         self.inspector_session = InspectorSession::default();
         Ok(())
@@ -193,7 +213,9 @@ impl EditorState {
     }
 
     pub(crate) fn stop(&mut self) {
-        self.runtime = None;
+        if self.runtime.take().is_some() {
+            self.advance_scene_revision();
+        }
         self.reset_inspector();
         self.reconcile_selection();
         // Stop does not clear the scene's user assets or edit-mode history.
@@ -209,9 +231,10 @@ impl EditorState {
 
     pub(crate) fn title(&self) -> String {
         let prefix = if self.dirty { "*" } else { "" };
+        let project_name = self.project.as_ref().map_or("Engine Editor", Project::name);
         match &self.scene_path {
-            Some(path) => format!("{prefix}{path} | {}", self.project_name),
-            None => format!("{prefix}Untitled | {}", self.project_name),
+            Some(path) => format!("{prefix}{path} | {project_name}"),
+            None => format!("{prefix}Untitled | {project_name}"),
         }
     }
 
@@ -291,12 +314,23 @@ impl EditorState {
         self.dirty = false;
         self.undo.clear();
         self.reset_inspector();
+        self.advance_scene_revision();
         // The window owns GPU resources and observes each successful reset.
         self.asset_cache_revision = self.asset_cache_revision.wrapping_add(1);
     }
 
     pub(crate) fn asset_cache_revision(&self) -> u64 {
         self.asset_cache_revision
+    }
+
+    pub(crate) fn scene_revision(&self) -> u64 {
+        self.scene_revision
+    }
+
+    fn advance_scene_revision(&mut self) {
+        // A world replacement invalidates picking/gizmo identities even if
+        // both worlds still use the same asset cache and UUIDs.
+        self.scene_revision = self.scene_revision.wrapping_add(1);
     }
 
     fn reset_inspector(&mut self) {
@@ -714,17 +748,112 @@ mod tests {
         )?;
         let project = Project::open(&root)?;
         let file = SceneFile::read(project.startup_scene_path())?;
-        let mut state = EditorState::open_project(&project, LogBuffer::new(8))?;
-        assert_eq!(state.scene_path(), Some(project.startup_scene()));
+        let initial_address = project.startup_scene().clone();
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        assert_eq!(state.scene_path(), Some(&initial_address));
         assert_eq!(state.scene().entity_count(), file.entities.len());
         assert!(!state.is_dirty());
-        assert_eq!(state.asset_browser.root(), project.assets_root());
-        assert_eq!(state.assets.root(), project.assets_root());
+        let relocated_assets = relocated_assets.canonicalize()?;
+        assert_eq!(state.asset_browser.root(), relocated_assets.as_path());
+        assert_eq!(state.assets.root(), relocated_assets.as_path());
         assert_eq!(state.title(), "scenes/main.ron | Harbor");
+        assert!(state.simulation().is_none());
         state.play()?;
-        assert_eq!(state.assets.root(), project.assets_root());
+        assert_eq!(state.assets.root(), relocated_assets.as_path());
+        assert_eq!(
+            state.simulation().and_then(Simulation::active_scene),
+            Some(&initial_address)
+        );
+        state.pause()?;
+        assert!(state.simulation().is_some());
         state.stop();
-        assert_eq!(state.scene_path(), Some(project.startup_scene()));
+        assert_eq!(state.scene_path(), Some(&initial_address));
+        assert!(state.simulation().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn stop_after_a_play_transition_restores_the_authored_scene() -> Result<()> {
+        use engine_gameplay::{Fact, StateValue};
+        use engine_scene::ScriptComponent;
+
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("Game State Test");
+        let project = Project::create(&root, "Game State Test", None)?;
+        let initial_address = project.startup_scene().clone();
+        let source_path = project.startup_scene_path().to_owned();
+        let source_bytes = std::fs::read(&source_path)?;
+        let assets_root = project.assets_root().to_owned();
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+
+        let mut interior = Scene::new();
+        let arrival = interior.spawn()?;
+        interior.set_tag(arrival, Tag("Arrival".into()))?;
+        SceneFile::from_scene(
+            &interior,
+            &SerializeContext {
+                assets: &state.assets,
+            },
+            &state.components,
+        )?
+        .write_atomic(&assets_root.join("scenes/interior.ron"))?;
+        std::fs::create_dir_all(assets_root.join("scripts"))?;
+        std::fs::write(
+            assets_root.join("scripts/visit.luau"),
+            r#"return { on_update = function()
+                State.set("visited_interior", true)
+                Game.state.inventory = { key = 1 }
+                Game.change_scene("scenes/interior.ron", "Arrival")
+            end }"#,
+        )?;
+
+        // This entity has never been written to the authored scene file.
+        state.create_entity(None, None)?;
+        let author_only = state.selected.context("the new entity is selected")?;
+        let author_entity = state.resolve(author_only)?;
+        state.scene_mut().set_script(
+            author_entity,
+            ScriptComponent {
+                path: "scripts/visit.luau".into(),
+            },
+        )?;
+
+        state.play()?;
+        let play_revision = state.scene_revision();
+        let asset_revision = state.asset_cache_revision();
+        state.update_scene(Duration::from_millis(17), &mut InputState::default())?;
+        assert_ne!(state.scene_revision(), play_revision);
+        assert_eq!(state.asset_cache_revision(), asset_revision);
+        let simulation = state.simulation().context("Play is active")?;
+        assert_eq!(
+            simulation.active_scene(),
+            Some(&"scenes/interior.ron".parse()?)
+        );
+        assert!(
+            simulation
+                .visited_scenes()
+                .any(|path| path == &initial_address)
+        );
+        assert_eq!(
+            simulation.facts().get("visited_interior")?,
+            Some(&Fact::Bool(true)),
+        );
+        let StateValue::Table(entries) = simulation.game_state_snapshot()? else {
+            anyhow::bail!("Game.state should be a table");
+        };
+        assert!(entries.iter().any(|(key, value)| {
+            matches!(key, StateValue::String(name) if name == "inventory")
+                && matches!(value, StateValue::Table(_))
+        }));
+        assert!(state.resolve(author_only).is_err());
+        assert_eq!(state.selected, None);
+
+        state.stop();
+        assert_eq!(state.mode(), EditorMode::Edit);
+        assert!(state.simulation().is_none());
+        assert_eq!(state.resolve(author_only)?, author_entity);
+        assert!(state.is_dirty());
+        assert_eq!(std::fs::read(source_path)?, source_bytes);
         Ok(())
     }
 

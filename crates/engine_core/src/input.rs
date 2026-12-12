@@ -50,6 +50,8 @@ pub enum Key {
     Ctrl,
     Escape,
     Enter,
+    F5,
+    F9,
 }
 
 impl Key {
@@ -80,6 +82,8 @@ impl Key {
             ("Escape", Escape),
             ("Esc", Escape),
             ("Enter", Enter),
+            ("F5", F5),
+            ("F9", F9),
         ];
         match name.as_bytes() {
             [letter] if letter.is_ascii_alphabetic() => {

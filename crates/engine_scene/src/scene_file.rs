@@ -15,14 +15,14 @@ const SCENE_FILE_VERSION: u32 = 1;
 
 /// Ordered, versioned representation of a scene. Entries are written in
 /// depth-first preorder; their order defines root and sibling order on load.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SceneFile {
     pub version: u32,
     pub entities: Vec<SerializedEntity>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SerializedEntity {
     pub uuid: Uuid,
@@ -150,7 +150,7 @@ impl SceneFile {
         Ok(())
     }
 
-    fn validate_version(&self) -> Result<(), SceneError> {
+    pub fn validate_version(&self) -> Result<(), SceneError> {
         if self.version != SCENE_FILE_VERSION {
             return Err(SceneError::UnsupportedSceneVersion(self.version));
         }

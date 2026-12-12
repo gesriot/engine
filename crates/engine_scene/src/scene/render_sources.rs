@@ -2,7 +2,9 @@ use std::{any::TypeId, cmp::Ordering};
 
 use hecs::Component;
 
-use crate::{CameraComponent, Entity, EnvironmentComponent, LightComponent, RenderGlobalTransform};
+use crate::{
+    CameraComponent, Entity, EnvironmentComponent, LightComponent, RenderGlobalTransform, Uuid,
+};
 
 use super::Scene;
 
@@ -31,6 +33,20 @@ impl Scene {
         let (&pose, &camera) = query
             .get()
             .expect("the cached live camera has a render pose and camera component");
+        Some((pose, camera))
+    }
+
+    pub fn first_render_camera_uuid(&self) -> Option<Uuid> {
+        self.uuid(self.render_source_order().first_camera?)
+    }
+
+    /// A camera addressed by its stable authored UUID, using the visible pose.
+    pub fn render_camera(&self, uuid: Uuid) -> Option<(RenderGlobalTransform, CameraComponent)> {
+        let entity = self.entity_by_uuid(uuid)?;
+        let mut query = self
+            .world
+            .query_one::<(&RenderGlobalTransform, &CameraComponent)>(entity);
+        let (&pose, &camera) = query.get().ok()?;
         Some((pose, camera))
     }
 

@@ -82,6 +82,16 @@ impl Scene {
             .min()
     }
 
+    /// Reject ambiguous authored names when resolving a spawn point.
+    pub fn find_unique_by_name(&self, name: &str) -> Option<Uuid> {
+        let mut query = self.world.query::<(&Uuid, &Tag)>();
+        let mut matches = query
+            .iter()
+            .filter_map(|(&uuid, tag)| (tag.0 == name).then_some(uuid));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
     /// Read the authoritative world position, never the interpolated render
     /// pose. Before propagation, any dirty ancestor invalidates the cache.
     pub fn world_position_now(&self, entity: Entity) -> Option<Vec3> {

@@ -1,6 +1,8 @@
 //! Headless game simulation shared by the editor and standalone runtime.
 
 #[cfg(test)]
+mod save_demo_tests;
+#[cfg(test)]
 mod script_tests;
 mod simulation;
 

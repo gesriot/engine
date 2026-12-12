@@ -1,7 +1,13 @@
-use std::time::{Duration, Instant};
+mod project_play;
 
-use engine_assets::AssetServer;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use engine_assets::{AssetError, AssetPath, AssetServer};
 use engine_core::{InputState, Key, MAX_FRAME_DELTA};
+use engine_gameplay::GameplayError;
 use engine_physics::{PhysicsError, PhysicsWorld};
 use engine_scene::{Scene, SceneError, Uuid};
 use engine_scripting::{ScriptContext, ScriptPhase, ScriptRuntime, ScriptingError};
@@ -19,6 +25,24 @@ pub enum SimulationError {
     Scene(#[from] SceneError),
     #[error(transparent)]
     ScriptRuntime(#[from] ScriptingError),
+    #[error(transparent)]
+    Gameplay(#[from] GameplayError),
+    #[error(transparent)]
+    AssetPath(#[from] AssetError),
+    #[error("this game operation needs a project")]
+    ProjectRequired,
+    #[error("invalid relative scene path under the asset root: {0}")]
+    BadScenePath(String),
+    #[error("cannot access scene path {path}")]
+    SceneAccess {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("spawn point {spawn:?} is missing or ambiguous in {scene}")]
+    SpawnPoint { scene: AssetPath, spawn: String },
+    #[error("invalid saved game: {0}")]
+    InvalidSnapshot(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +60,7 @@ pub struct Simulation {
     scripts: Option<ScriptRuntime>,
     accumulator: f64,
     timings: SimulationTimings,
+    project: Option<project_play::ProjectPlay>,
 }
 
 impl Simulation {
@@ -46,6 +71,7 @@ impl Simulation {
             scripts: None,
             accumulator: 0.0,
             timings: SimulationTimings::default(),
+            project: None,
         }
     }
 
@@ -111,6 +137,13 @@ impl Simulation {
             self.timings.luau += start.elapsed();
         }
         self.run_phase(ScriptPhase::Begin)?;
+        if let Some(spawn) = self
+            .project
+            .as_mut()
+            .and_then(|project| project.pending_spawn.take())
+        {
+            self.run_phase(ScriptPhase::SceneEnter(spawn))?;
+        }
         self.run_phase(ScriptPhase::Update(dt.as_secs_f32()))?;
 
         self.accumulator += dt.as_secs_f64();

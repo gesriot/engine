@@ -73,6 +73,8 @@ pub(crate) fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::ArrowRight => Key::ArrowRight,
         KeyCode::Space => Key::Space,
         KeyCode::Escape => Key::Escape,
+        KeyCode::F5 => Key::F5,
+        KeyCode::F9 => Key::F9,
         _ => return alias(code).map(|(_, key)| key),
     })
 }
@@ -96,6 +98,8 @@ mod tests {
             (KeyCode::ControlLeft, Key::Ctrl),
             (KeyCode::ControlRight, Key::Ctrl),
             (KeyCode::Escape, Key::Escape),
+            (KeyCode::F5, Key::F5),
+            (KeyCode::F9, Key::F9),
             (KeyCode::Enter, Key::Enter),
             (KeyCode::NumpadEnter, Key::Enter),
         ] {

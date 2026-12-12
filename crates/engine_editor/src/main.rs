@@ -7,6 +7,7 @@ mod console;
 mod dock;
 #[path = "../../shared/game_input.rs"]
 mod game_input;
+mod game_state;
 mod gizmo;
 mod hierarchy;
 mod inspector;
@@ -83,7 +84,7 @@ struct PickFrame {
     camera: EditorCamera,
     view_projection: Mat4,
     mode: EditorMode,
-    asset_revision: u64,
+    scene_revision: u64,
 }
 
 enum WindowFailure {
@@ -257,7 +258,7 @@ impl EditorWindow {
 
     fn pick_navigation_pivot(&self, state: &EditorState, aspect: f32, uv: Vec2) -> Option<Vec3> {
         let frame = self.last_pick_frame.filter(|frame| {
-            frame.mode == state.mode() && frame.asset_revision == state.asset_cache_revision()
+            frame.mode == state.mode() && frame.scene_revision == state.scene_revision()
         });
         // Start from the displayed image. If an earlier wheel event in this
         // redraw already moved the eye, cast from the new pose instead.
@@ -418,7 +419,7 @@ impl EditorWindow {
             && self.focused
             && let (Some(uv), Some(frame)) = (interaction.pick_uv, self.last_pick_frame)
             && frame.mode == state.mode()
-            && frame.asset_revision == state.asset_cache_revision()
+            && frame.scene_revision == state.scene_revision()
             && let Some(ray) = PickingRay::from_viewport(frame.view_projection, uv)
         {
             let selection = self
@@ -520,7 +521,7 @@ impl EditorWindow {
                 camera: self.camera,
                 view_projection,
                 mode: state.mode(),
-                asset_revision: state.asset_cache_revision(),
+                scene_revision: state.scene_revision(),
             });
             (self.renderer.stats(), self.renderer.cpu_timings())
         } else {
@@ -782,7 +783,7 @@ fn run() -> Result<()> {
         user_data_dir = %project.data_dir().display(),
         "Opening project"
     );
-    let state = EditorState::open_project(&project, log_buffer)?;
+    let state = EditorState::open_project(project, log_buffer)?;
     let gpu_loss = GpuLossSimulation::from_env();
     let parallel_culling_ready = match engine_render::initialize_culling_workers() {
         Ok(()) => true,

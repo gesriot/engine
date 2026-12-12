@@ -559,6 +559,42 @@ impl PhysicsWorld {
         true
     }
 
+    /// Read the independently simulated linear and angular velocities for
+    /// a Dynamic body. Fixed bodies have no motion; position-based kinematic
+    /// velocities are derived from the next authored/scripted pose by Rapier.
+    pub fn dynamic_velocity(&self, entity: Entity) -> Option<(Vec3, Vec3)> {
+        let state = self.body_states.get(&entity)?;
+        let body = self.bodies.get(state.handle)?;
+        body.is_dynamic()
+            .then(|| (from_vector(body.linvel()), from_vector(body.angvel())))
+    }
+
+    /// Restore motion after Sync IN creates fresh backend handles, without
+    /// trying to restore contacts or the sleep state of the previous solver.
+    pub fn restore_dynamic_velocity(
+        &mut self,
+        entity: Entity,
+        linear: Vec3,
+        angular: Vec3,
+    ) -> bool {
+        if !(linear.is_finite() && angular.is_finite()) {
+            return false;
+        }
+        let Some(state) = self.body_states.get(&entity) else {
+            return false;
+        };
+        let Some(body) = self
+            .bodies
+            .get_mut(state.handle)
+            .filter(|body| body.is_dynamic())
+        else {
+            return false;
+        };
+        body.set_linvel(vector(linear), true);
+        body.set_angvel(vector(angular), true);
+        true
+    }
+
     /// Test the current backend shapes, including mutations not yet flushed by
     /// a step into Rapier's broad phase. The reported distance is in meters.
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {

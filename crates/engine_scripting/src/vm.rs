@@ -1,20 +1,23 @@
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     path::Path,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use engine_assets::{AssetError, AssetPath};
+use engine_gameplay::{ScriptState, StateValue};
 use engine_physics::CollisionEvent;
-use engine_scene::{Entity, Uuid};
+use engine_scene::{Entity, Scene, ScriptComponent, Tag, Uuid};
 use mlua::{Function, Lua, Table, Value, VmState};
 
 use crate::{
     api::{EntityHandle, ScriptContext, install_api},
+    game::install_game_api,
     loader::ModuleLoader,
     source::parse_script_path,
+    state_value::{capture_value, restore_value},
 };
 
 const HOOK_BUDGET: Duration = Duration::from_millis(100);
@@ -31,12 +34,20 @@ pub enum ScriptingError {
     AssetPath(#[from] AssetError),
     #[error("script path must name a relative .luau file, with no sub-asset label")]
     NotScriptPath,
+    #[error("cannot save {owner} at {key}: {problem}")]
+    State {
+        owner: String,
+        key: String,
+        problem: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum ScriptPhase {
     /// Drain file notifications, reconcile attached scripts, and run start/reload hooks.
     Begin,
+    /// Notify active scripts of a successful transition before their first update.
+    SceneEnter(Uuid),
     Update(f32),
     Fixed(f32),
     Collisions,
@@ -47,6 +58,7 @@ pub enum ScriptPhase {
 #[derive(Clone, Copy)]
 enum Hook {
     Start,
+    SceneEnter(Uuid),
     Update(f32),
     Fixed(f32),
     LateUpdate(f32),
@@ -57,6 +69,7 @@ enum Hook {
 
 struct Hooks {
     start: Option<Function>,
+    scene_enter: Option<Function>,
     update: Option<Function>,
     fixed: Option<Function>,
     late_update: Option<Function>,
@@ -69,6 +82,7 @@ impl Hooks {
     fn from_table(table: Table) -> mlua::Result<Self> {
         Ok(Self {
             start: table.raw_get("on_start")?,
+            scene_enter: table.raw_get("on_scene_enter")?,
             update: table.raw_get("on_update")?,
             fixed: table.raw_get("on_fixed_update")?,
             late_update: table.raw_get("on_late_update")?,
@@ -81,6 +95,7 @@ impl Hooks {
     fn function(&self, hook: Hook) -> Option<&Function> {
         match hook {
             Hook::Start => self.start.as_ref(),
+            Hook::SceneEnter(_) => self.scene_enter.as_ref(),
             Hook::Update(_) => self.update.as_ref(),
             Hook::Fixed(_) => self.fixed.as_ref(),
             Hook::LateUpdate(_) => self.late_update.as_ref(),
@@ -183,6 +198,7 @@ struct Collision {
 
 pub struct ScriptRuntime {
     lua: Lua,
+    game_state: Table,
     deadline: Rc<Cell<Option<Instant>>>,
     loader: Rc<ModuleLoader>,
     requested_reload: HashSet<AssetPath>,
@@ -198,6 +214,7 @@ impl ScriptRuntime {
     pub fn new(assets_root: &Path) -> Result<Self, ScriptingError> {
         let lua = Lua::new();
         install_api(&lua)?;
+        let game_state = install_game_api(&lua)?;
         lua.set_app_data::<Option<ScriptContext>>(None);
         // Remove Luau's generic loaders. Each script environment receives its
         // own require bound to ModuleLoader, which reads through Sources.
@@ -215,6 +232,8 @@ impl ScriptRuntime {
             lua.globals().raw_set(name, Value::Nil)?;
         }
         lua.sandbox(true)?;
+        // The API is read-only; its one explicitly writable table is game data.
+        game_state.set_readonly(false);
 
         let deadline = Rc::new(Cell::new(None::<Instant>));
         let interrupt_deadline = Rc::clone(&deadline);
@@ -231,6 +250,7 @@ impl ScriptRuntime {
         });
         Ok(Self {
             lua,
+            game_state,
             deadline,
             loader: Rc::new(ModuleLoader::new(assets_root).map_err(ScriptingError::SourceRoot)?),
             requested_reload: HashSet::new(),
@@ -255,12 +275,114 @@ impl ScriptRuntime {
             .is_some_and(|instance| instance.faulted)
     }
 
+    /// Capture the contents of the shared, mutable game table.
+    pub fn capture_game_state(&self) -> Result<StateValue, ScriptingError> {
+        capture_value(
+            &self.lua,
+            Value::Table(self.game_state.clone()),
+            "Game.state",
+            "state",
+        )
+    }
+
+    /// Capture surviving instances after the scene command buffer was flushed.
+    pub fn capture_script_states(
+        &self,
+        scene: &Scene,
+    ) -> Result<BTreeMap<Uuid, ScriptState>, ScriptingError> {
+        let mut states = BTreeMap::new();
+        for &uuid in &self.active {
+            let instance = &self.instances[&uuid];
+            let Some(table) = &instance.self_table else {
+                continue;
+            };
+            let Some(entity) = scene.entity_by_uuid(uuid) else {
+                continue;
+            };
+            if !scene
+                .component::<ScriptComponent>(entity)
+                .is_some_and(|script| script.path == instance.raw_path)
+            {
+                continue;
+            }
+            let owner = match scene.component::<Tag>(entity) {
+                Some(tag) => format!("entity {:?} ({uuid})", tag.0),
+                None => format!("entity {uuid}"),
+            };
+            let state = capture_value(&self.lua, table.raw_get("state")?, &owner, "self.state")?;
+            states.insert(
+                uuid,
+                ScriptState {
+                    started: instance.started,
+                    state,
+                },
+            );
+        }
+        Ok(states)
+    }
+
+    /// Replace game data without changing the outer table's identity.
+    pub fn restore_game_state(&self, state: &StateValue) -> Result<(), ScriptingError> {
+        let restored = match restore_value(&self.lua, state)? {
+            Value::Table(table) => Some(table),
+            Value::Nil => None,
+            _ => return Err(mlua::Error::runtime("saved Game.state must be a table").into()),
+        };
+        self.game_state.set_readonly(false);
+        self.game_state.set_metatable(None)?;
+        self.game_state.clear()?;
+        if let Some(restored) = restored {
+            for pair in restored.pairs::<Value, Value>() {
+                let (key, value) = pair?;
+                self.game_state.raw_set(key, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Initialize fresh per-scene instances and restore saved data without
+    /// calling Luau. Their first Begin loads modules and starts only instances
+    /// whose snapshots were not already started.
+    pub fn restore_script_states(
+        &mut self,
+        scene: &Scene,
+        states: &BTreeMap<Uuid, ScriptState>,
+    ) -> Result<(), ScriptingError> {
+        // Convert all state before modifying any existing VM instances.
+        let restored = states
+            .iter()
+            .map(|(&uuid, saved)| {
+                if scene
+                    .entity_by_uuid(uuid)
+                    .and_then(|entity| scene.component::<ScriptComponent>(entity))
+                    .is_none_or(|script| parse_script_path(&script.path).is_err())
+                {
+                    return Err(mlua::Error::runtime(format!(
+                        "saved script state has no valid script on entity {uuid}",
+                    )));
+                }
+                Ok((uuid, saved.started, restore_value(&self.lua, &saved.state)?))
+            })
+            .collect::<mlua::Result<Vec<_>>>()?;
+        self.instances.clear();
+        self.reconcile(scene);
+        for (uuid, started, value) in restored {
+            if let Some(instance) = self.instances.get_mut(&uuid)
+                && let Some(table) = &instance.self_table
+            {
+                table.raw_set("state", value)?;
+                instance.started = started;
+            }
+        }
+        Ok(())
+    }
+
     /// Move the existing context into the VM only for the given phase. This is
     /// the sole bridge for installed Rust API functions; no scoped callbacks or
     /// per-hook scene clones are used. The caller flushes the returned context
     /// before starting the next phase.
     pub fn run_phase(&mut self, mut context: ScriptContext, phase: ScriptPhase) -> ScriptContext {
-        let scripts_changed = matches!(phase, ScriptPhase::Begin) && self.reconcile(&context);
+        let scripts_changed = matches!(phase, ScriptPhase::Begin) && self.reconcile(&context.scene);
         if matches!(phase, ScriptPhase::LateUpdate(_)) {
             context.begin_late_update();
         }
@@ -275,6 +397,7 @@ impl ScriptRuntime {
         );
         match phase {
             ScriptPhase::Begin => self.start_and_reload(scripts_changed),
+            ScriptPhase::SceneEnter(spawn) => self.update_all(Hook::SceneEnter(spawn)),
             ScriptPhase::Update(dt) => self.update_all(Hook::Update(dt)),
             ScriptPhase::Fixed(dt) => self.update_all(Hook::Fixed(dt)),
             ScriptPhase::Collisions => self.dispatch_collisions(),
@@ -287,28 +410,26 @@ impl ScriptRuntime {
             .expect("the script phase inserted its context before dispatch")
     }
 
-    fn reconcile(&mut self, context: &ScriptContext) -> bool {
+    fn reconcile(&mut self, scene: &Scene) -> bool {
         let mut scripts_changed = false;
         self.active.clear();
-        context
-            .scene
-            .visit_scripts(&mut self.hierarchy_stack, |uuid, script| {
-                match self.instances.entry(uuid) {
-                    Entry::Occupied(mut entry) => {
-                        let instance = entry.get_mut();
-                        if instance.raw_path != script.path {
-                            *instance = Instance::new(&self.lua, uuid, &script.path);
-                            scripts_changed = true;
-                        }
-                        instance.seen = true;
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(Instance::new(&self.lua, uuid, &script.path));
+        scene.visit_scripts(&mut self.hierarchy_stack, |uuid, script| {
+            match self.instances.entry(uuid) {
+                Entry::Occupied(mut entry) => {
+                    let instance = entry.get_mut();
+                    if instance.raw_path != script.path {
+                        *instance = Instance::new(&self.lua, uuid, &script.path);
                         scripts_changed = true;
                     }
+                    instance.seen = true;
                 }
-                self.active.push(uuid);
-            });
+                Entry::Vacant(entry) => {
+                    entry.insert(Instance::new(&self.lua, uuid, &script.path));
+                    scripts_changed = true;
+                }
+            }
+            self.active.push(uuid);
+        });
         self.instances
             .retain(|_, instance| std::mem::take(&mut instance.seen));
         scripts_changed
@@ -507,7 +628,7 @@ fn invoke(
         Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
             function.call::<()>((table.clone(), dt))
         }
-        Hook::Enter(other) | Hook::Exit(other) => lua
+        Hook::Enter(other) | Hook::Exit(other) | Hook::SceneEnter(other) => lua
             .create_userdata(EntityHandle(other))
             .and_then(|other| function.call::<()>((table.clone(), other))),
     };
@@ -607,6 +728,135 @@ mod tests {
         assert_eq!(state(&runtime, b)?.to_pointer(), b_state.to_pointer());
         assert_eq!(a_state.raw_get::<i32>("sequence")?, 11);
         assert_eq!(b_state.raw_get::<i32>("sequence")?, 12);
+        Ok(())
+    }
+
+    #[test]
+    fn scene_enter_receives_spawn_and_state_round_trips_before_hooks() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        write(
+            temporary.path(),
+            "entry.luau",
+            r#"
+            local game = Game.state
+            return {
+                on_start = function(self)
+                    State.add("starts", 1)
+                    self.state.saved_entity = self.entity
+                    game.items = { [true] = "Меч", [2] = "shield" }
+                end,
+                on_scene_enter = function(self, spawn)
+                    assert(spawn:is_valid())
+                    State.set("entered", true)
+                    game.spawn = spawn
+                end,
+                on_update = function(self)
+                    assert(State.get("entered"))
+                    assert(self.state.saved_entity == self.entity)
+                    assert(game.items[true] == "Меч" and game.items[2] == "shield")
+                    assert(game.spawn:is_valid())
+                    State.set("updated", true)
+                end,
+            }
+        "#,
+        )?;
+        let mut scene = Scene::new();
+        let spawn = scene.spawn()?;
+        let spawn = scene
+            .uuid(spawn)
+            .ok_or_else(|| anyhow::anyhow!("missing spawn UUID"))?;
+        let script = attach_script(&mut scene, "entry.luau")?;
+        let mut runtime = ScriptRuntime::new(temporary.path())?;
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(context.game.facts.get("entered")?.is_none());
+        let context = runtime.run_phase(context, ScriptPhase::SceneEnter(spawn));
+        assert!(!runtime.is_faulted(script));
+        let states = runtime.capture_script_states(&context.scene)?;
+        let game = runtime.capture_game_state()?;
+        assert!(states[&script].started);
+
+        let mut restored = ScriptRuntime::new(temporary.path())?;
+        let table_identity = restored.game_state.to_pointer();
+        restored.restore_game_state(&game)?;
+        restored.restore_script_states(&context.scene, &states)?;
+        assert_eq!(restored.game_state.to_pointer(), table_identity);
+        assert_eq!(restored.capture_game_state()?, game);
+        assert_eq!(restored.capture_script_states(&context.scene)?, states);
+
+        let duplicate = StateValue::Table(vec![
+            (StateValue::String("key".into()), StateValue::Bool(true)),
+            (StateValue::String("key".into()), StateValue::Bool(false)),
+        ]);
+        assert!(restored.restore_game_state(&duplicate).is_err());
+        assert_eq!(restored.capture_game_state()?, game);
+        let context = restored.run_phase(context, ScriptPhase::Begin);
+        let context = restored.run_phase(context, ScriptPhase::Update(0.01));
+        assert!(!restored.is_faulted(script));
+        assert_eq!(
+            context.game.facts.get("starts")?,
+            Some(&engine_gameplay::Fact::Number(1.0))
+        );
+        assert_eq!(
+            context.game.facts.get("updated")?,
+            Some(&engine_gameplay::Fact::Bool(true))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn save_rejects_nonportable_state_with_owner_and_key_path() -> anyhow::Result<()> {
+        struct UnknownUserdata;
+        impl mlua::UserData for UnknownUserdata {}
+
+        let temporary = tempfile::tempdir()?;
+        write(
+            temporary.path(),
+            "bad.luau",
+            r#"
+            return { on_start = function(self)
+                self.state.inventory = { callbacks = { function() end } }
+            end }
+        "#,
+        )?;
+        let mut scene = Scene::new();
+        let script = attach_script(&mut scene, "bad.luau")?;
+        let entity = scene
+            .entity_by_uuid(script)
+            .ok_or_else(|| anyhow::anyhow!("missing scripted entity"))?;
+        scene.set_tag(entity, Tag("Merchant".into()))?;
+        let mut runtime = ScriptRuntime::new(temporary.path())?;
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        let error = runtime
+            .capture_script_states(&context.scene)
+            .expect_err("functions are not portable script state")
+            .to_string();
+        assert!(error.contains("Merchant") && error.contains(&script.to_string()));
+        assert!(
+            error.contains(r#"self.state["inventory"]["callbacks"][1]"#),
+            "{error}"
+        );
+
+        runtime
+            .game_state
+            .raw_set("unexpected", runtime.lua.create_userdata(UnknownUserdata)?)?;
+        let error = runtime
+            .capture_game_state()
+            .expect_err("unsupported userdata must not be silently omitted")
+            .to_string();
+        assert!(
+            error.contains("Game.state") && error.contains(r#"["unexpected"]"#),
+            "{error}"
+        );
+        runtime.game_state.clear()?;
+        runtime.game_state.raw_set("cycle", &runtime.game_state)?;
+        let error = runtime
+            .capture_game_state()
+            .expect_err("cyclic tables cannot be saved")
+            .to_string();
+        assert!(
+            error.contains("cyclic table") && error.contains(r#"["cycle"]"#),
+            "{error}"
+        );
         Ok(())
     }
 

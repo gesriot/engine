@@ -24,7 +24,7 @@ use engine_render::{
     GpuContext, GpuContextOptions, GpuTimestampProfiler, PbrFrame, PbrRenderer, ViewportSettings,
     WindowSurface, initialize_culling_workers,
 };
-use engine_scene::{ComponentRegistry, DeserializeContext, Scene, SceneFile};
+use engine_scene::{ComponentRegistry, DeserializeContext, Scene, SceneFile, Uuid};
 use glam::Vec2;
 use winit::{
     application::ApplicationHandler,
@@ -52,6 +52,13 @@ impl GameWorld {
         }
     }
 
+    fn preferred_camera(&self) -> Option<Uuid> {
+        match self {
+            Self::Game(simulation) => simulation.preferred_camera(),
+            Self::Stress(_) => None,
+        }
+    }
+
     fn is_stress(&self) -> bool {
         matches!(self, Self::Stress(_))
     }
@@ -59,13 +66,13 @@ impl GameWorld {
     fn tick(
         &mut self,
         raw_dt: Duration,
-        assets: &AssetServer,
+        assets: &mut AssetServer,
         input: &mut InputState<Key>,
     ) -> Result<SimulationTimings> {
         match self {
             Self::Game(simulation) => {
                 simulation
-                    .tick_with_input(raw_dt, assets, input)
+                    .tick_project_with_input(raw_dt, assets, input)
                     .context("advancing the game simulation")?;
                 Ok(simulation.timings())
             }
@@ -215,7 +222,7 @@ impl GameWindow {
     fn redraw(
         &mut self,
         world: &mut GameWorld,
-        assets: &AssetServer,
+        assets: &mut AssetServer,
         profiling: bool,
         time_gpu_frame: bool,
     ) -> Result<Option<FrameSample>> {
@@ -240,8 +247,11 @@ impl GameWindow {
         time.update(begin);
         let simulation = world.tick(time.raw_delta(), assets, &mut self.input)?;
         let [width, height] = surface_frame.size();
-        let (camera, ev100) =
-            game_camera::active_camera(world.scene(), width as f32 / height as f32)?;
+        let (camera, ev100) = game_camera::camera_with_preference(
+            world.scene(),
+            width as f32 / height as f32,
+            world.preferred_camera(),
+        )?;
         let mut settings = ViewportSettings {
             ev100,
             grid: false,
@@ -452,7 +462,7 @@ impl ApplicationHandler for RuntimeApp {
                     .is_some_and(Profile::time_next_gpu_frame);
                 match window.redraw(
                     &mut self.world,
-                    &self.assets,
+                    &mut self.assets,
                     self.profile.is_some(),
                     time_gpu_frame,
                 ) {
@@ -539,7 +549,20 @@ fn load_world(project: &Project, options: &Options) -> Result<(AssetServer, Game
                 &ComponentRegistry::new(),
             )
             .with_context(|| format!("loading scene {}", scene_path.display()))?;
-        let simulation = Simulation::new(scene);
+        let active = std::fs::canonicalize(&scene_path)
+            .ok()
+            .zip(std::fs::canonicalize(assets_root).ok())
+            .and_then(|(scene, root)| scene.strip_prefix(root).ok()?.to_str()?.parse().ok())
+            .or_else(|| {
+                // The legacy --assets launch can keep the old positional path
+                // outside the asset root. Save its live scene, not that path.
+                options.assets.as_ref().and_then(|_| {
+                    let name = scene_path.file_name()?.to_str()?;
+                    format!("scenes/{name}").parse().ok()
+                })
+            });
+        let mut simulation = Simulation::for_project(scene, project, active);
+        simulation.require_runtime_camera();
         game_camera::active_camera(simulation.scene(), 1.0)
             .with_context(|| format!("starting scene {}", scene_path.display()))?;
         GameWorld::Game(Box::new(simulation))

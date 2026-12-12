@@ -12,6 +12,7 @@ use crate::{
     asset_browser::AssetAction,
     blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
+    game_state,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::{Hierarchy, HierarchyAction},
     inspector,
@@ -29,6 +30,7 @@ enum Tab {
     Assets,
     Blueprint,
     Stats,
+    GameState,
 }
 
 impl Tab {
@@ -41,6 +43,7 @@ impl Tab {
             Self::Assets => "Asset Browser",
             Self::Blueprint => "Blueprint",
             Self::Stats => "Stats",
+            Self::GameState => "Game State",
         }
     }
 }
@@ -256,7 +259,13 @@ impl Default for EditorDock {
         let [top, _] = tree.split_below(
             NodeIndex::root(),
             0.74,
-            vec![Tab::Console, Tab::Assets, Tab::Blueprint, Tab::Stats],
+            vec![
+                Tab::Console,
+                Tab::Assets,
+                Tab::Blueprint,
+                Tab::Stats,
+                Tab::GameState,
+            ],
         );
         let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
         tree.split_right(center, 0.75, vec![Tab::Inspector]);
@@ -454,6 +463,7 @@ impl TabViewer for Viewer<'_> {
             }
             Tab::Console => return self.editor.console.show(ui, &self.editor.logs),
             Tab::Stats => return self.stats_panel.show(ui),
+            Tab::GameState => return game_state::show(ui, self.editor.simulation()),
             Tab::Assets => {
                 let request = match self.editor.asset_browser.show(ui) {
                     Some(AssetAction::Import(path)) => {

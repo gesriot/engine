@@ -8,7 +8,10 @@ use mlua::{
     AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
 };
 
-use crate::commands::{CommandBuffer, Mutation, PhysicsChange, PoseChange};
+use crate::{
+    commands::{CommandBuffer, Mutation, PhysicsChange, PoseChange},
+    game::GameApi,
+};
 
 /// Data made available through Lua app_data while a script phase runs.
 /// The VM never stores references to the scene between calls.
@@ -18,6 +21,7 @@ pub struct ScriptContext {
     pub input: InputState<Key>,
     pub current_script: Option<Uuid>,
     pub fixed_hook: bool,
+    pub game: GameApi,
     commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
 }
@@ -30,6 +34,7 @@ impl ScriptContext {
             input: InputState::default(),
             current_script: None,
             fixed_hook: false,
+            game: GameApi::default(),
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
         }
@@ -330,7 +335,7 @@ fn no_context() -> mlua::Error {
     mlua::Error::RuntimeError("script context is not available outside a script phase".into())
 }
 
-fn read_context<T>(
+pub(crate) fn read_context<T>(
     lua: &Lua,
     read: impl FnOnce(&ScriptContext) -> mlua::Result<T>,
 ) -> mlua::Result<T> {
@@ -341,7 +346,7 @@ fn read_context<T>(
     read(ctx.as_ref().ok_or_else(no_context)?)
 }
 
-fn with_context<T>(
+pub(crate) fn with_context<T>(
     lua: &Lua,
     update: impl FnOnce(&mut ScriptContext) -> mlua::Result<T>,
 ) -> mlua::Result<T> {

@@ -63,6 +63,19 @@ cargo run --locked -p engine_assets --example write_material_spheres
 cargo run --locked -p engine_game --example write_hdr_test
 ```
 
+### Save and scene-transition demo
+
+Open `scenes/save_demo.ron` in the editor and enter Play, or run
+`cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
+Use E near a door or the item, F5 to save, and F9 to load. In Play, the
+**Game State** tab shows the active/visited scenes, facts and script state.
+Play and runtime use the same project slots; the startup log points to the
+user-data directory, with slots under `saves/`.
+
+**Saves contain full snapshots of visited scenes.** Editing an authoring
+scene later does not update that scene inside an existing save. Unvisited
+scenes still load from their current authored files.
+
 For the V1 rendering stress workload, run `cargo run --release -p engine_runtime -- --stress 50000 --frames 600`. See [BENCHMARKS.md](BENCHMARKS.md) for the CPU workload, measurement details, and results.
 
 ### Checks

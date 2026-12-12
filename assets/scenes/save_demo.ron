@@ -1,0 +1,458 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-0000000003e8",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat0",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Street floor",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.15,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        13.0,
+                        0.3,
+                        12.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003e9",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Street door",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.0,
+                        -1.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        2.0,
+                        0.16,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003ea",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Door frame",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.05,
+                        -1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.18,
+                        2.1,
+                        0.16,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003eb",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Door knob",
+                "Transform": {
+                    "position": [
+                        0.32,
+                        1.0,
+                        -1.29,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.08,
+                        0.08,
+                        0.08,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003ec",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Street cube 1",
+                "Transform": {
+                    "position": [
+                        -1.7,
+                        1.35,
+                        0.35,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.75,
+                        0.75,
+                        0.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003ed",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Street cube 2",
+                "Transform": {
+                    "position": [
+                        1.45,
+                        2.3,
+                        -0.15,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.75,
+                        0.75,
+                        0.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003ee",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat6",
+                    "mesh": "builtin://cube",
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 0.0,
+                    "lock_rotations": false,
+                    "mass": 1.0,
+                },
+                "Tag": "Street cube 3",
+                "Transform": {
+                    "position": [
+                        2.5,
+                        1.55,
+                        -0.85,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.75,
+                        0.75,
+                        0.75,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003ef",
+            parent: None,
+            components: {
+                "Tag": "Arrival",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.0,
+                        0.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f0",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.0,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_height": 0.5,
+                        "kind": "Capsule",
+                        "radius": 0.3,
+                    },
+                },
+                "RigidBodyComponent": {
+                    "angular_damping": 0.0,
+                    "kind": {
+                        "kind": "Dynamic",
+                    },
+                    "linear_damping": 4.0,
+                    "lock_rotations": true,
+                    "mass": 1.0,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/save_demo_player.luau",
+                },
+                "Tag": "Player",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.0,
+                        3.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f1",
+            parent: Some("00000000-0000-0000-0000-0000000003f0"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Player visual",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.59,
+                        1.56,
+                        0.59,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f2",
+            parent: None,
+            components: {
+                "CameraComponent": {
+                    "ev100": 9.7,
+                    "far": 80.0,
+                    "near": 0.1,
+                    "vertical_fov": 1.0471976,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/camera_follow.luau",
+                },
+                "Tag": "Chase camera",
+                "Transform": {
+                    "position": [
+                        4.4,
+                        6.4,
+                        9.8,
+                    ],
+                    "rotation": [
+                        -0.23284131,
+                        0.26245126,
+                        0.06541765,
+                        0.9341439,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f3",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "intensity": 10000.0,
+                    "kind": {
+                        "kind": "Directional",
+                    },
+                },
+                "Tag": "Sun",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        -0.4217191,
+                        0.2952034,
+                        0.0,
+                        0.8573261,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)
