@@ -1,5 +1,5 @@
-//! Standalone native game window. It uses the same simulation and renderer
-//! as Editor Play Mode, but tone maps directly into the window surface.
+// Standalone native game window. It uses the same simulation and renderer
+// as Editor Play Mode, but tone maps directly into the window surface.
 
 mod cli;
 #[path = "../../shared/game_camera.rs"]
@@ -11,6 +11,7 @@ mod game_ui;
 #[cfg(test)]
 mod game_ui_blending;
 mod live_stats;
+mod package;
 mod profile;
 mod stress;
 
@@ -840,16 +841,27 @@ fn load_world(project: &Project, options: &Options) -> Result<(AssetServer, Game
 }
 
 fn run() -> Result<()> {
-    let Some(options) = Options::parse(env::args_os().skip(1)).context(cli::USAGE)? else {
+    let Some(options) = Options::parse(
+        package::project_arguments()?
+            .into_iter()
+            .chain(env::args_os().skip(1)),
+    )
+    .context(cli::USAGE)?
+    else {
         println!("{}", cli::USAGE);
         return Ok(());
     };
-    let _log_buffer = logging::install(0).context("initializing logging")?;
+    if !package::EXPORTED {
+        logging::install(0).context("initializing console logging")?;
+    }
     let project = match &options.project {
         Some(root) => Project::open(root),
         None => Project::open_demo(),
     }
     .context("opening the runtime project")?;
+    if package::EXPORTED {
+        logging::install_file(package::open_log(&project)?).context("initializing file logging")?;
+    }
     tracing::info!(
         project_root = %project.root().display(),
         user_data_dir = %project.data_dir().display(),
@@ -880,6 +892,9 @@ fn run() -> Result<()> {
             navigation_problems.is_empty(),
             "Project navigation validation failed"
         );
+        if package::EXPORTED {
+            tracing::info!("Project check passed: {}", project.name());
+        }
         println!("Project check passed: {}", project.name());
         return Ok(());
     }
@@ -921,6 +936,9 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if package::EXPORTED {
+                tracing::error!(error = %format_args!("{error:#}"), "Runtime failed");
+            }
             eprintln!("engine_runtime: {error:#}");
             ExitCode::FAILURE
         }

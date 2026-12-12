@@ -1,13 +1,14 @@
-//! Tracing to stdout and a bounded, versioned in-memory history for the editor console.
+//! Tracing to stdout or a file, and a bounded in-memory history for the editor console.
 
 use std::{
     collections::VecDeque,
     fmt::{self, Write},
+    fs::File,
     sync::{Arc, Mutex, PoisonError},
 };
 use tracing::{Event, Level, Subscriber, field};
 use tracing_subscriber::{
-    Layer, layer::Context, prelude::*, registry::LookupSpan, util::TryInitError,
+    Layer, fmt::MakeWriter, layer::Context, prelude::*, registry::LookupSpan, util::TryInitError,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,11 +129,22 @@ where
 }
 
 pub fn install(capacity: usize) -> Result<LogBuffer, TryInitError> {
+    install_with_writer(capacity, std::io::stdout)
+}
+
+pub fn install_file(file: File) -> Result<LogBuffer, TryInitError> {
+    install_with_writer(0, file)
+}
+
+fn install_with_writer(
+    capacity: usize,
+    writer: impl for<'a> MakeWriter<'a> + Send + Sync + 'static,
+) -> Result<LogBuffer, TryInitError> {
     let buffer = LogBuffer::new(capacity);
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
-                .with_writer(std::io::stdout)
+                .with_writer(writer)
                 .with_ansi(false)
                 .with_filter(tracing_subscriber::filter::LevelFilter::INFO),
         )

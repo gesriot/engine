@@ -4,6 +4,17 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+default-run = "engine_runtime"
+
+[features]
+export-launcher = []
+
+[[bin]]
+name = "engine_runtime_export"
+path = "src/exported.rs"
+required-features = ["export-launcher"]
+test = false
+bench = false
 
 [dependencies]
 engine_localization.workspace = true

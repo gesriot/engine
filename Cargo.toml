@@ -15,6 +15,7 @@ members = [
     "crates/engine_ui_egui",
     "crates/engine_editor",
     "crates/engine_runtime",
+    "xtask",
 ]
 resolver = "3"
 
