@@ -468,6 +468,98 @@
             uuid: "00000000-0000-0000-0000-0000000007dc",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Book stand",
+                "Transform": {
+                    "position": [
+                        1.7,
+                        0.25,
+                        -1.8,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.65,
+                        0.5,
+                        0.55,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000007dd",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "Interactable": {
+                    "hint": "save-demo-read-hint",
+                    "range": 1.7,
+                    "verb": "save-demo-read",
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat6",
+                    "mesh": "builtin://cube",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/save_demo_book.luau",
+                },
+                "Tag": "Eloquence book",
+                "Transform": {
+                    "position": [
+                        1.7,
+                        0.55,
+                        -1.8,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.34,
+                        0.1,
+                        0.26,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000007de",
+            parent: None,
+            components: {
                 "LightComponent": {
                     "color": [
                         1.0,
@@ -501,7 +593,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000007dd",
+            uuid: "00000000-0000-0000-0000-0000000007df",
             parent: None,
             components: {
                 "ScriptComponent": {

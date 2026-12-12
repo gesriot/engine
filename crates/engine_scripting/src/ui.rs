@@ -175,6 +175,30 @@ impl UserData for PanelHandle {
             },
         );
         methods.add_method(
+            "text_area",
+            |lua,
+             this,
+             (id, value, rows, hint): (String, String, Option<usize>, Option<String>)| {
+                let event = this.widget(
+                    lua,
+                    |event| Widget::TextArea {
+                        id: id.clone(),
+                        value: match event {
+                            Some(UiEvent::Text(text)) => text,
+                            _ => value.clone(),
+                        },
+                        rows: rows.unwrap_or(8),
+                        hint: hint.unwrap_or_default(),
+                    },
+                    Some(&id),
+                )?;
+                Ok(match event {
+                    Some(UiEvent::Text(text)) => text,
+                    _ => value,
+                })
+            },
+        );
+        methods.add_method(
             "image",
             |lua, this, (path, width, height): (String, f32, f32)| {
                 let path: AssetPath = path.parse().map_err(mlua::Error::external)?;
@@ -268,6 +292,38 @@ mod tests {
         assert!(frame.events.is_empty());
         assert!(matches!(&frame.finish().panels()[0].widgets()[1],
             Widget::Input { value, .. } if value == "Житель"));
+        Ok(())
+    }
+
+    #[test]
+    fn text_area_returns_and_renders_multiline_events_without_truncating() -> anyhow::Result<()> {
+        let lua = Lua::new();
+        let value = "Ж\n".repeat(21_845) + "\n";
+        assert_eq!(value.len(), 65_536);
+        let mut events = UiEvents::default();
+        events.insert(
+            engine_ui::WidgetId {
+                owner: OWNER,
+                panel: "book".into(),
+                widget: "notes".into(),
+            },
+            UiEvent::Text(value.clone()),
+        );
+        lua.set_app_data(UiFrame::new(events));
+        lua.globals().set("ui", UiHandle::begin(&lua, OWNER)?)?;
+        let text: String = lua
+            .load(r#"return ui:panel("book", "center"):text_area("notes", "", 4, "Write")"#)
+            .eval()?;
+        UiHandle::end(&lua, true);
+        let frame = lua
+            .remove_app_data::<UiFrame>()
+            .ok_or_else(|| anyhow::anyhow!("expected UI frame"))?;
+        assert_eq!(text, value);
+        assert!(frame.events.is_empty());
+        assert!(matches!(
+            &frame.finish().panels()[0].widgets()[0],
+            Widget::TextArea { value, rows: 4, hint, .. } if value == &text && hint == "Write"
+        ));
         Ok(())
     }
 

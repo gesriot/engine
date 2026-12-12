@@ -69,6 +69,39 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
         } else {
             assert!(fountain.is_none());
         }
+        if path == save_demo::STREET {
+            for (name, faction) in [("Town guard", "guard"), ("Town citizen", "citizen")] {
+                let entity = scene
+                    .find_by_name(name)
+                    .and_then(|uuid| scene.entity_by_uuid(uuid))
+                    .with_context(|| format!("missing {name}"))?;
+                let script = scene
+                    .component::<ScriptComponent>(entity)
+                    .context("missing townsfolk script")?;
+                assert_eq!(
+                    script.props.get("faction"),
+                    Some(&ScriptPropValue::String(faction.into())),
+                );
+                assert_eq!(
+                    script.props.get("dialogue"),
+                    Some(&ScriptPropValue::Asset(
+                        "dialogues/townsfolk.dialogue.ron".into()
+                    )),
+                );
+                let mesh = scene
+                    .component::<engine_scene::MeshComponent>(entity)
+                    .context("missing townsfolk capsule")?;
+                assert_eq!(
+                    assets
+                        .mesh_path(mesh.mesh)
+                        .map(ToString::to_string)
+                        .as_deref(),
+                    Some("models/dialogue_capsule.glb#mesh0.0"),
+                );
+            }
+        } else {
+            assert!(scene.find_by_name("Eloquence book").is_some());
+        }
         for name in ["Player", "Arrival", door, "Door frame"] {
             assert!(
                 scene.find_by_name(name).is_some(),

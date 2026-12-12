@@ -49,6 +49,8 @@ pub enum UiError {
     Number(&'static str),
     #[error("slider minimum must be less than its maximum")]
     SliderRange,
+    #[error("text area needs between 1 and 64 visible rows")]
+    TextAreaRows,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -68,6 +70,13 @@ pub enum Widget {
     Input {
         id: String,
         value: String,
+        hint: String,
+    },
+    /// Multiline UTF-8 editor with a fixed number of visible rows.
+    TextArea {
+        id: String,
+        value: String,
+        rows: usize,
         hint: String,
     },
     Image {
@@ -93,7 +102,10 @@ pub enum Widget {
 impl Widget {
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::Button { id, .. } | Self::Input { id, .. } | Self::Slider { id, .. } => Some(id),
+            Self::Button { id, .. }
+            | Self::Input { id, .. }
+            | Self::TextArea { id, .. }
+            | Self::Slider { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -103,6 +115,9 @@ impl Widget {
             Self::Image { width, height, .. } => {
                 check_size(*width, "image width")?;
                 check_size(*height, "image height")?;
+            }
+            Self::TextArea { rows, .. } if !(1..=64).contains(rows) => {
+                return Err(UiError::TextAreaRows);
             }
             Self::Progress { value, .. } => check_number(*value, "progress")?,
             Self::Slider {
@@ -329,6 +344,15 @@ mod tests {
                 label: None
             }),
             Err(UiError::Number("progress"))
+        );
+        assert_eq!(
+            panel.add(Widget::TextArea {
+                id: "notes".into(),
+                value: String::new(),
+                rows: 0,
+                hint: String::new(),
+            }),
+            Err(UiError::TextAreaRows)
         );
         assert_eq!(
             panel.add(Widget::Slider {

@@ -294,6 +294,36 @@ fn show_widget<'a>(
                 return Some((id, UiEvent::Text(value)));
             }
         }
+        Widget::TextArea {
+            id,
+            value,
+            rows,
+            hint,
+        } => {
+            let mut value = value.clone();
+            let widget_id = ui.id().with(id);
+            let line_height = ui.text_style_height(&egui::TextStyle::Body);
+            let visible_height = (line_height * *rows as f32 + 8.0).min(ui.available_height());
+            let response = egui::ScrollArea::vertical()
+                .id_salt(("text-area-scroll", id))
+                .max_height(visible_height)
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(&mut value)
+                            .id(widget_id)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(*rows)
+                            .lock_focus(true)
+                            .hint_text(hint),
+                    )
+                })
+                .inner;
+            if response.changed() {
+                return Some((id, UiEvent::Text(value)));
+            }
+        }
         Widget::Image {
             path,
             width,

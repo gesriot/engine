@@ -5,9 +5,9 @@ use engine_assets::AssetServer;
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     AudioListener, AudioSource, CameraComponent, CharacterController, ColliderComponent,
-    ComponentRegistry, Entity, Interactable, Interactor, LightComponent, MeshComponent,
-    RigidBodyComponent, Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag,
-    Transform, Uuid,
+    ColliderShape, ComponentRegistry, Entity, Interactable, Interactor, LightComponent,
+    MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent, ScriptPropValue,
+    SerializeContext, Tag, Transform, Uuid,
 };
 use glam::{Quat, Vec3};
 
@@ -206,6 +206,81 @@ impl Demo<'_> {
         Ok(())
     }
 
+    fn townsfolk(
+        &mut self,
+        tag: &str,
+        name_key: &str,
+        faction: &str,
+        x: f32,
+        material: usize,
+    ) -> Result<()> {
+        let entity = self.entity(
+            tag,
+            Transform {
+                position: Vec3::new(x, 0.75, 1.5),
+                ..Default::default()
+            },
+        )?;
+        self.mesh(entity, "models/dialogue_capsule.glb#mesh0.0", material)?;
+        self.scene.set_collider(
+            entity,
+            ColliderComponent {
+                shape: ColliderShape::Capsule {
+                    half_height: 0.45,
+                    radius: 0.30,
+                },
+                ..Default::default()
+            },
+        )?;
+        self.scene.set_interactable(
+            entity,
+            Interactable {
+                verb: "save-demo-talk".into(),
+                hint: "save-demo-talk-hint".into(),
+                range: 2.2,
+            },
+        )?;
+        let mut script = ScriptComponent::new("scripts/save_demo_townsfolk.luau");
+        script
+            .props
+            .insert("name".into(), ScriptPropValue::String(name_key.into()));
+        script
+            .props
+            .insert("faction".into(), ScriptPropValue::String(faction.into()));
+        script.props.insert(
+            "dialogue".into(),
+            ScriptPropValue::Asset("dialogues/townsfolk.dialogue.ron".into()),
+        );
+        self.scene.set_script(entity, script)?;
+        Ok(())
+    }
+
+    fn study_book(&mut self) -> Result<()> {
+        self.collider_block(
+            "Book stand",
+            Vec3::new(1.7, 0.25, -1.8),
+            Vec3::new(0.65, 0.5, 0.55),
+            2,
+        )?;
+        let book = self.collider_block(
+            "Eloquence book",
+            Vec3::new(1.7, 0.55, -1.8),
+            Vec3::new(0.34, 0.10, 0.26),
+            6,
+        )?;
+        self.scene.set_interactable(
+            book,
+            Interactable {
+                verb: "save-demo-read".into(),
+                hint: "save-demo-read-hint".into(),
+                range: 1.7,
+            },
+        )?;
+        self.scene
+            .set_script(book, ScriptComponent::new("scripts/save_demo_book.luau"))?;
+        Ok(())
+    }
+
     fn finish(mut self, music: &str) -> Result<SceneFile> {
         let sun = self.entity(
             "Sun",
@@ -259,6 +334,8 @@ fn street(assets: &AssetServer) -> Result<SceneFile> {
     }
     demo.actor_and_camera(Vec3::new(0.0, 1.0, 3.0), Vec3::new(0.0, 1.0, 0.5), None)?;
     demo.fountain()?;
+    demo.townsfolk("Town guard", "save-demo-guard-name", "guard", -2.0, 4)?;
+    demo.townsfolk("Town citizen", "save-demo-citizen-name", "citizen", 2.1, 6)?;
     demo.finish("street")
 }
 
@@ -325,11 +402,13 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
     // on_late_update. Keep that first frame in front of the closed door too.
     pose.position -= pose.rotation * Vec3::Z * (WANTED_ARM - INITIAL_ARM);
     demo.scene.set_transform(camera, pose)?;
+    demo.study_book()?;
     demo.finish("house")
 }
 
 pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 2]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&"models/demo_level.glb".parse()?)?;
+    assets.load_gltf_scene(&"models/dialogue_capsule.glb".parse()?)?;
     Ok([(STREET, street(&assets)?), (HOUSE, house(&assets)?)])
 }

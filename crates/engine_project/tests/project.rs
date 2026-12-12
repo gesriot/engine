@@ -368,7 +368,19 @@ fn new_and_demo_projects_ship_with_the_standard_actions() -> anyhow::Result<()> 
     assert_eq!(project.actions(), &engine_core::ActionMap::default());
     let manifest = fs::read_to_string(dir.path().join("project.ron"))?;
     assert!(manifest.contains("actions:"));
-    assert_eq!(Project::open_demo()?.actions(), project.actions());
+    let demo = Project::open_demo()?;
+    assert_eq!(demo.actions().axes(), project.actions().axes());
+    assert_eq!(
+        demo.actions().buttons().len(),
+        project.actions().buttons().len() + 1
+    );
+    for (name, buttons) in project.actions().buttons() {
+        assert_eq!(demo.actions().buttons().get(name), Some(buttons));
+    }
+    assert_eq!(
+        demo.actions().buttons().get("journal").map(Vec::as_slice),
+        Some(&[engine_core::ButtonBinding::Key(engine_core::Key::Tab)][..]),
+    );
     Ok(())
 }
 

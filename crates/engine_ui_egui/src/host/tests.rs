@@ -312,3 +312,79 @@ fn release_only_slider_reports_one_value_after_the_drag() -> anyhow::Result<()> 
     );
     Ok(())
 }
+
+#[test]
+fn text_area_keeps_keyboard_focus_for_enter_cyrillic_and_tab() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let make = |value: &str| -> anyhow::Result<UiModel> {
+        let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Center, Some(250.0), false)?;
+        panel.add(Widget::TextArea {
+            id: "notes".into(),
+            value: value.to_owned(),
+            hint: "Notebook".into(),
+            rows: 4,
+        })?;
+        let mut model = UiModel::default();
+        model.add(panel)?;
+        Ok(model)
+    };
+    let mut model = make("")?;
+    let mut host = UiHost::new(dir.path());
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+    let field = panel_rect(&host)?.min + vec2(50.0, 27.0);
+    for events in [
+        vec![Event::PointerMoved(field), pointer(field, true)],
+        vec![pointer(field, false)],
+    ] {
+        let _ = present(&mut host, raw(events, 1.0), &model, 1.0, true);
+    }
+    let press = |key| Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let mut edited = present(
+        &mut host,
+        raw(
+            vec![
+                Event::Text("Жетон".into()),
+                press(egui::Key::Enter),
+                Event::Text("На мельнице".into()),
+            ],
+            1.0,
+        ),
+        &model,
+        1.0,
+        true,
+    );
+    assert!(
+        edited.capture.keyboard,
+        "Enter must not return input to the game"
+    );
+    let expected = "Жетон\nНа мельнице";
+    assert_eq!(
+        edited.events.take(&key("notes")),
+        Some(UiEvent::Text(expected.into()))
+    );
+    model = make(expected)?;
+    let mut tab = present(
+        &mut host,
+        raw(vec![press(egui::Key::Tab)], 1.0),
+        &model,
+        1.0,
+        true,
+    );
+    assert!(
+        tab.capture.keyboard,
+        "Tab must not trigger the notes action"
+    );
+    assert_eq!(
+        tab.events.take(&key("notes")),
+        Some(UiEvent::Text(format!("{expected}\t")))
+    );
+    Ok(())
+}

@@ -6,11 +6,13 @@
     asset_root: "assets",
     languages: ["en", "ru"],
     default_language: "en",
+    dialogue_rules: Some("scripts/dialogue_rules.luau"),
     actions: (
         buttons: {
             "jump": [Key("Space")],
             "interact": [Key("E")],
             "menu": [Key("Escape")],
+            "journal": [Key("Tab")],
         },
         axes: {
             "move_x": Keys(negative: "A", positive: "D"),

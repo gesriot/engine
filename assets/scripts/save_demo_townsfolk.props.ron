@@ -1,0 +1,5 @@
+{
+    "name": String("save-demo-citizen-name"),
+    "faction": String("citizen"),
+    "dialogue": Asset("dialogues/townsfolk.dialogue.ron"),
+}

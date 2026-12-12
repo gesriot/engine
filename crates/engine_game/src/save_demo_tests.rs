@@ -418,3 +418,255 @@ fn escape_resumes_save_demo_but_only_cancels_during_rebind() -> Result<()> {
     assert!(!demo.simulation.presentation().paused);
     Ok(())
 }
+
+#[test]
+fn shipped_dialogue_repeats_separately_and_restores_an_edited_journal() -> Result<()> {
+    use engine_scripting::GameUiMode;
+    use engine_ui::{Panel, UiEvent, Widget};
+
+    let _demo = DEMO_TEST
+        .lock()
+        .expect("demo test lock must not be poisoned");
+    let project = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
+    let temp = tempfile::tempdir()?;
+    let store = SlotStore::new(temp.path().into(), project.id().into());
+
+    fn is_dialogue(panel: &Panel) -> bool {
+        panel.id.starts_with("dialogue:")
+    }
+
+    fn send(demo: &mut DemoRun, panel: &str, widget: &str, event: UiEvent) -> Result<()> {
+        let model = &demo.simulation.presentation().model;
+        let panel = model
+            .panels()
+            .iter()
+            .find(|candidate| {
+                candidate.id == panel || (panel == "dialogue" && is_dialogue(candidate))
+            })
+            .with_context(|| format!("demo did not render {panel}"))?;
+        anyhow::ensure!(
+            panel
+                .widgets()
+                .iter()
+                .any(|entry| entry.id() == Some(widget)),
+            "demo did not render {}::{widget}",
+            panel.id,
+        );
+        let id = panel.widget_id(widget);
+        demo.simulation.presentation_mut().events.insert(id, event);
+        demo.tick()?;
+        // A dialogue command becomes visible on the next UI frame.
+        demo.tick()
+    }
+
+    fn has_choice(demo: &DemoRun, id: &str) -> bool {
+        demo.simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .filter(|panel| is_dialogue(panel))
+            .flat_map(|panel| panel.widgets())
+            .any(|widget| widget.id() == Some(id))
+    }
+
+    fn text_contains(demo: &DemoRun, needle: &str) -> bool {
+        demo.simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .filter(|panel| is_dialogue(panel))
+            .flat_map(|panel| panel.widgets())
+            .any(|widget| matches!(widget, Widget::Text(value) if value.contains(needle)))
+    }
+
+    fn journal_fields(demo: &DemoRun) -> Result<Vec<(String, String)>> {
+        Ok(demo
+            .simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .find(|panel| panel.id == "journal")
+            .context("journal panel not found")?
+            .widgets()
+            .iter()
+            .filter_map(|widget| match widget {
+                Widget::TextArea { id, value, .. } if id.starts_with("entry-") => {
+                    Some((id.clone(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect())
+    }
+
+    fn journal_has_status(demo: &DemoRun, status: &str, russian: &str) -> bool {
+        demo.simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .filter(|panel| panel.id == "journal")
+            .flat_map(|panel| panel.widgets())
+            .any(|widget| {
+                matches!(widget, Widget::Button { id, label }
+                if id == "group-token" && (label.contains(status) || label.contains(russian)))
+            })
+    }
+
+    let click = |demo: &mut DemoRun, id| send(demo, "dialogue", id, UiEvent::Click);
+    let talk = |demo: &mut DemoRun, target| {
+        demo.use_target(target)?;
+        demo.tick()?;
+        assert_eq!(demo.simulation.presentation().mode, GameUiMode::Menu);
+        click(demo, "next")
+    };
+    let edited_note = "Ж\n".repeat(21_845) + "\n";
+    assert_eq!(edited_note.len(), 65_536);
+
+    let mut before_save = DemoRun::start(&project, store.clone())?;
+    before_save.tick()?;
+    talk(&mut before_save, "Town guard")?;
+    assert!(has_choice(&before_save, "choice-guard"));
+    click(&mut before_save, "choice-affairs")?;
+    click(&mut before_save, "choice-token")?;
+    assert!(text_contains(&before_save, "pedestal") || text_contains(&before_save, "подставке"));
+
+    assert!(
+        before_save
+            .simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .any(|panel| panel.id == "journal-badge"),
+        "an automatic game entry should be unread before opening the journal",
+    );
+    before_save.tap(Key::Tab)?;
+    let fields = journal_fields(&before_save)?;
+    let [(entry, original)] = fields.as_slice() else {
+        anyhow::bail!("expected exactly one game entry");
+    };
+    assert!(!original.contains("pedestal") && !original.contains("подставке"));
+    assert!(journal_has_status(&before_save, "Active", "Активно"));
+    send(
+        &mut before_save,
+        "journal",
+        entry,
+        UiEvent::Text(edited_note.clone()),
+    )?;
+    let player = before_save.position("Player")?.xz();
+    before_save.input.press(Key::W);
+    for _ in 0..10 {
+        before_save.tick()?;
+    }
+    before_save.input.release(Key::W);
+    // Allow the solver's micrometre-scale contact correction, not movement.
+    assert!(before_save.position("Player")?.xz().distance(player) < 1e-4);
+    click(&mut before_save, "save_dialogue")?;
+    let saved = store.load("quick")?;
+    assert_eq!(
+        saved.game_state,
+        StateValue::Table(Vec::new()),
+        "edited journal entries live in the journal, not Game.state",
+    );
+    drop(before_save);
+
+    let mut demo = DemoRun::start(&project, store)?;
+    demo.tap(Key::F9)?;
+    demo.tick()?;
+    assert_eq!(demo.simulation.game_state_snapshot()?, saved.game_state);
+    assert!(text_contains(&demo, "pedestal") || text_contains(&demo, "подставке"));
+    assert!(has_choice(&demo, "next"));
+    assert_eq!(
+        journal_fields(&demo)?,
+        vec![(entry.clone(), edited_note)],
+        "slot must restore the same ID and exact 64 KiB of text",
+    );
+    let entry_id = entry
+        .strip_prefix("entry-")
+        .context("journal entry widget prefix")?;
+    send(
+        &mut demo,
+        "journal",
+        &format!("revert-{entry_id}"),
+        UiEvent::Click,
+    )?;
+    assert_eq!(journal_fields(&demo)?, fields);
+    let own_note = "Своя заметка\nв две строки";
+    send(
+        &mut demo,
+        "journal",
+        "new-note",
+        UiEvent::Text(own_note.into()),
+    )?;
+    send(&mut demo, "journal", "add-note", UiEvent::Click)?;
+    let entries = journal_fields(&demo)?;
+    let own_id = entries
+        .iter()
+        .find(|(_, value)| value == own_note)
+        .and_then(|(id, _)| id.strip_prefix("entry-"))
+        .context("personal entry id")?;
+    send(
+        &mut demo,
+        "journal",
+        &format!("remove-{own_id}"),
+        UiEvent::Click,
+    )?;
+    assert_eq!(journal_fields(&demo)?, fields);
+    send(&mut demo, "journal", "close-journal", UiEvent::Click)?;
+    assert!(
+        !demo
+            .simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .any(|panel| panel.id == "journal-badge")
+    );
+    click(&mut demo, "next")?;
+    click(&mut demo, "choice-token")?;
+    click(&mut demo, "choice-repeat")?;
+    assert!(text_contains(&demo, "40: failure") || text_contains(&demo, "40: провал"));
+    click(&mut demo, "next")?;
+    assert!(!has_choice(&demo, "choice-token"));
+    click(&mut demo, "choice-back")?;
+    click(&mut demo, "choice-relations")?;
+    assert!(text_contains(&demo, "40"));
+    demo.tap(Key::Escape)?;
+    demo.tick()?;
+
+    demo.cross_door("Street door", HOUSE)?;
+    demo.use_target("House item")?;
+    demo.use_target("Eloquence book")?;
+    assert_eq!(
+        demo.simulation.facts().get("player.eloquence")?,
+        Some(&Fact::Number(50.0)),
+    );
+    demo.use_target("Eloquence book")?;
+    assert_eq!(
+        demo.simulation.facts().get("player.eloquence")?,
+        Some(&Fact::Number(50.0)),
+        "reading the book twice must not raise the fact again",
+    );
+    demo.cross_door("House door", STREET)?;
+    talk(&mut demo, "Town citizen")?;
+    assert!(!has_choice(&demo, "choice-guard"));
+    click(&mut demo, "choice-affairs")?;
+    click(&mut demo, "choice-token")?;
+    click(&mut demo, "next")?;
+    click(&mut demo, "choice-token")?;
+    click(&mut demo, "choice-repeat")?;
+    assert!(text_contains(&demo, "40: success") || text_contains(&demo, "40: успех"));
+    demo.tap(Key::Tab)?;
+    let final_fields = journal_fields(&demo)?;
+    assert_eq!(
+        final_fields.len(),
+        2,
+        "one hint plus the pickup, no repeated hint"
+    );
+    assert_eq!(&final_fields[0], &fields[0]);
+    assert!(journal_has_status(&demo, "Done", "Завершено"));
+    Ok(())
+}

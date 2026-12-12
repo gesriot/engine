@@ -1,0 +1,13 @@
+(
+    version: 1,
+    facts: {
+        "player.eloquence": Number(30.0),
+        "house.eloquence_book_read": Bool(false),
+    },
+    journal: {
+        "token": (title: "journal-token-title"),
+    },
+    speaker: {
+        "disposition": Number(50.0),
+    },
+)
