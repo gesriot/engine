@@ -9,6 +9,7 @@ mod gltf_scene;
 mod interaction;
 mod navigation;
 mod physics_components;
+mod post_process;
 mod prefab;
 mod registry;
 mod scene;
@@ -30,6 +31,7 @@ pub use physics_components::{
     BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,
     RigidBodyComponent, RigidBodyKind,
 };
+pub use post_process::{Bloom, ColorGrading, Fog, PostProcess};
 pub use prefab::{PrefabAsset, PrefabInstance, PrefabNode, PrefabOverride, prefab_node_uuid};
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
 pub use scene::{RenderMeshColumns, Scene};

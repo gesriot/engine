@@ -20,6 +20,12 @@ pub enum SceneError {
     UnmappedAssetHandle(&'static str),
     #[error("environment intensity must be finite and nonnegative, got {0}")]
     InvalidEnvironmentIntensity(f32),
+    #[error("post_process.{field} must be finite and in {min}..={max}")]
+    InvalidPostProcess {
+        field: &'static str,
+        min: f32,
+        max: f32,
+    },
     #[error("invalid animation parameter: {0}")]
     InvalidAnimation(&'static str),
     #[error("entity {0:?} has no resolved animator")]

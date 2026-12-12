@@ -639,6 +639,64 @@ fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
 }
 
 #[test]
+fn lua_post_process_is_restored_with_the_scene_snapshot() -> Result<()> {
+    use engine_scene::{Bloom, ColorGrading, Fog, PostProcess};
+
+    let mut f = Fixture::new()?;
+    let script = f.assets.root().join("scripts/post-process-test.luau");
+    fs::create_dir_all(script.parent().context("script fixture parent")?)?;
+    fs::write(
+        script,
+        r#"
+        return {
+            on_start = function(self)
+                self.entity:set_post_process({bloom = { intensity = 0.5 }, fog = { start = 10 }})
+                self.entity:set_post_process({grading = {temperature = -0.25}, bloom = {knee = 0.25}})
+                Game.save("look")
+            end,
+        }
+        "#,
+    )?;
+    let mut scene = Scene::new();
+    let camera = tagged(&mut scene, "Camera")?;
+    scene.set_camera(camera, Default::default())?;
+    scene.set_script(
+        camera,
+        engine_scene::ScriptComponent::new("scripts/post-process-test.luau"),
+    )?;
+    let uuid = scene.uuid(camera).context("camera UUID")?;
+    let mut simulation = f.simulation(scene);
+    simulation.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    assert!(!simulation.is_script_faulted(uuid));
+    let wanted = PostProcess {
+        bloom: Some(Bloom {
+            intensity: 0.5,
+            knee: 0.25,
+            ..Default::default()
+        }),
+        fog: Some(Fog {
+            start: 10.0,
+            ..Default::default()
+        }),
+        grading: Some(ColorGrading {
+            temperature: -0.25,
+            ..Default::default()
+        }),
+    };
+    assert_eq!(simulation.scene().post_process(camera), Some(wanted));
+    simulation.scene_mut().remove_post_process(camera)?;
+    assert_eq!(simulation.scene().post_process(camera), None);
+
+    simulation.apply_game_command(load("look"), &mut f.assets)?;
+    let restored = simulation
+        .scene()
+        .entity_by_uuid(uuid)
+        .context("restored camera")?;
+    assert_eq!(simulation.scene().post_process(restored), Some(wanted));
+    Ok(())
+}
+
+#[test]
 fn silent_game_saves_and_restores_requested_music() -> Result<()> {
     let mut f = Fixture::new()?;
     let script = f.assets.root().join("scripts/music-test.luau");

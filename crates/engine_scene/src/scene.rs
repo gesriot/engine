@@ -20,8 +20,8 @@ use hecs::{Component, Ref, World};
 
 use crate::{
     CameraComponent, Children, ComponentRegistry, Entity, EnvironmentComponent, GlobalTransform,
-    LightComponent, MeshComponent, Parent, RenderGlobalTransform, SceneError, ScriptComponent, Tag,
-    Transform, TransformDirty, Uuid,
+    LightComponent, MeshComponent, Parent, PostProcess, RenderGlobalTransform, SceneError,
+    ScriptComponent, Tag, Transform, TransformDirty, Uuid,
 };
 use render_sources::RenderSourceOrder;
 use transform_propagation::TransformQueries;
@@ -155,6 +155,23 @@ impl Scene {
         camera: CameraComponent,
     ) -> Result<(), SceneError> {
         self.set_component(entity, camera)
+    }
+
+    pub fn post_process(&self, entity: Entity) -> Option<PostProcess> {
+        self.component::<PostProcess>(entity).map(|config| *config)
+    }
+
+    pub fn set_post_process(
+        &mut self,
+        entity: Entity,
+        config: PostProcess,
+    ) -> Result<(), SceneError> {
+        config.validate()?;
+        self.set_component(entity, config)
+    }
+
+    pub fn remove_post_process(&mut self, entity: Entity) -> Result<(), SceneError> {
+        self.remove_component::<PostProcess>(entity)
     }
 
     pub fn set_light(&mut self, entity: Entity, light: LightComponent) -> Result<(), SceneError> {

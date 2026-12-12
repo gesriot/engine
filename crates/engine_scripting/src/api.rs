@@ -291,6 +291,7 @@ impl UserData for EntityHandle {
             })
         });
         crate::animation_api::install(methods);
+        crate::post_process_api::install(methods);
         crate::resident::install(methods);
         methods.add_method("play_sound", |lua, handle, args| {
             crate::audio_api::play_entity(lua, handle.0, args)
@@ -547,6 +548,55 @@ mod tests {
         install_api(&lua)?;
         lua.set_app_data(Some(context));
         Ok(lua)
+    }
+
+    #[test]
+    fn lua_post_process_patches_sections_atomically_and_can_disable_them() -> Result<()> {
+        let mut context = ScriptContext::new(Scene::new());
+        let entity = context.scene.spawn()?;
+        context.scene.set_camera(entity, Default::default())?;
+        context.scene.set_tag(entity, Tag("Camera".into()))?;
+        let lua = api_lua(context)?;
+        lua.load(
+            r#"
+            local camera = Scene.find_by_name("Camera")
+            assert(camera:post_process() == nil)
+            camera:set_post_process({
+                bloom = {threshold = 1.5, intensity = 0.125},
+                grading = {temperature = -0.5},
+                fog = {color = {0.25, 0.5, 0.75}, start = 25},
+            })
+            camera:set_post_process({bloom = {radius = 3}, fog = {color = {[2] = 0.625}}})
+            local value = camera:post_process()
+            assert(value.bloom.radius == 3 and value.bloom.threshold == 1.5)
+            assert(value.bloom.intensity == 0.125 and value.bloom.knee == 0.5)
+            assert(value.grading.temperature == -0.5 and value.grading.saturation == 1)
+            assert(value.fog.start == 25 and value.fog.color[2] == 0.625 and value.fog.color[3] == 0.75)
+            -- The returned values do not alias the scene.
+            value.bloom.intensity = 0
+            assert(camera:post_process().bloom.intensity == 0.125)
+            local function bad(patch, field)
+                local ok, err = pcall(function() camera:set_post_process(patch) end)
+                assert(not ok and string.find(tostring(err), field, 1, true))
+                assert(camera:post_process().bloom.intensity == 0.125)
+            end
+            bad({bloom = {intensity = 6}, fog = {density = -1}}, "fog.density")
+            bad({bloom = {threshold = math.huge}}, "bloom.threshold")
+            bad({grading = {saturation = 0 / 0}}, "grading.saturation")
+            bad({grading = {tint = "0.5"}}, "grading.tint")
+            bad({fog = {color = {[0] = 1}}}, "fog.color")
+            bad({bloom = {unknown = 1}}, "bloom.unknown")
+            bad({fog = true}, "post_process.fog")
+            bad({unsupported = {}}, "post_process.unsupported")
+            camera:set_post_process({fog = false, grading = false})
+            local remaining = camera:post_process()
+            assert(remaining.fog == nil and remaining.grading == nil and remaining.bloom.radius == 3)
+            camera:set_post_process(nil)
+            assert(camera:post_process() == nil)
+            "#,
+        )
+        .exec()?;
+        Ok(())
     }
 
     #[test]

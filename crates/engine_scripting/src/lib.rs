@@ -14,6 +14,7 @@ mod interaction;
 mod journal;
 mod loader;
 mod localization_api;
+mod post_process_api;
 mod presentation;
 mod props;
 mod resident;

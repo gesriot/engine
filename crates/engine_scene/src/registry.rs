@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
     ColliderComponent, ColliderShape, Entity, EnvironmentComponent, Interactable, Interactor,
-    LightComponent, MeshComponent, Resident, RigidBodyComponent, Scene, SceneError,
+    LightComponent, MeshComponent, PostProcess, Resident, RigidBodyComponent, Scene, SceneError,
     ScriptComponent, Tag, Transform, Waypoint,
 };
 
@@ -289,6 +289,15 @@ impl ComponentEntry {
         }
     }
 
+    fn post_process() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_post_process(entity, value.clone().into_rust::<PostProcess>()?)
+            },
+            ..Self::plain::<PostProcess>("PostProcess")
+        }
+    }
+
     fn audio_source() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -320,7 +329,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 18],
+    entries: [ComponentEntry; 19],
 }
 
 impl Default for ComponentRegistry {
@@ -336,6 +345,7 @@ impl ComponentRegistry {
                 ComponentEntry::plain::<Tag>("Tag"),
                 ComponentEntry::plain::<Transform>("Transform"),
                 ComponentEntry::plain::<CameraComponent>("CameraComponent"),
+                ComponentEntry::post_process(),
                 ComponentEntry::mesh(),
                 ComponentEntry::plain::<LightComponent>("LightComponent"),
                 ComponentEntry::environment(),
@@ -642,6 +652,7 @@ mod tests {
                 "Tag",
                 "Transform",
                 "CameraComponent",
+                "PostProcess",
                 "MeshComponent",
                 "LightComponent",
                 "EnvironmentComponent",
@@ -694,6 +705,15 @@ mod tests {
         scene.set_tag(src, tag.clone())?;
         scene.set_transform(src, transform)?;
         scene.set_camera(src, camera)?;
+        let post = PostProcess {
+            bloom: Some(crate::Bloom::default()),
+            fog: None,
+            grading: Some(crate::ColorGrading {
+                temperature: -0.5,
+                ..Default::default()
+            }),
+        };
+        scene.set_post_process(src, post)?;
         scene.set_light(src, light)?;
         scene.set_mesh(src, mesh.clone())?;
         let environment = EnvironmentComponent::new(assets.procedural_sky(), 800.0);
@@ -765,6 +785,7 @@ mod tests {
             scene.component::<MeshComponent>(dst).as_deref(),
             Some(&mesh)
         );
+        assert_eq!(scene.post_process(dst), Some(post));
         assert!(assets.mesh(mesh.mesh).is_some() && assets.material(mesh.material).is_some());
         assert!(
             scene

@@ -4,8 +4,8 @@ use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioSource, BoneAttachment, CameraComponent, CharacterController, ColliderComponent,
     ColliderShape, EnvironmentComponent, Interactable, Interactor, LightComponent, LightKind,
-    MeshComponent, Resident, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform,
-    Uuid, Waypoint,
+    MeshComponent, PostProcess, Resident, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag,
+    Transform, Uuid, Waypoint,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -13,6 +13,7 @@ use crate::state::EditorState;
 
 mod animation;
 mod navigation;
+mod post_process;
 mod script_props;
 
 #[derive(Clone, Copy)]
@@ -22,7 +23,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 18],
+    entries: [InspectorEntry; 19],
 }
 
 impl Default for InspectorRegistry {
@@ -40,6 +41,10 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "CameraComponent",
                     draw: draw_camera,
+                },
+                InspectorEntry {
+                    name: "PostProcess",
+                    draw: post_process::draw,
                 },
                 InspectorEntry {
                     name: "MeshComponent",
@@ -220,6 +225,7 @@ enum Update {
     Collider(ColliderComponent),
     ColliderPath(ColliderComponent, String),
     Camera(CameraComponent),
+    PostProcess(PostProcess),
     Light(LightComponent),
     Mesh(ron::Value),
     Environment(ron::Value),
@@ -256,6 +262,9 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         let mut add = None;
         ui.menu_button("Add Component", |ui| {
             for &name in &names {
+                if name == "PostProcess" && state.scene().component::<CameraComponent>(entity).is_none() {
+                    continue;
+                }
                 if state
                     .components
                     .get(name)
@@ -314,6 +323,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                         }
                     }
                     Update::Camera(value) => state.scene_mut().set_camera(entity, value)?,
+                    Update::PostProcess(value) => state.scene_mut().set_post_process(entity, value)?,
                     Update::Light(value) => state.scene_mut().set_light(entity, value)?,
                     Update::Mesh(value) | Update::Environment(value) => {
                         state.deserialize(uuid, entry.name, &value)?
