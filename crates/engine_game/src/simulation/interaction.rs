@@ -1,6 +1,7 @@
 use engine_physics::PhysicsWorld;
 use engine_scene::{Entity, Interactor, Scene, Uuid};
 use engine_scripting::InteractionTarget;
+use glam::Vec3;
 
 // Tolerate a centimeter of overlap with the actor's forward plane.
 const FORWARD_TOLERANCE_METERS: f32 = 0.01;
@@ -15,6 +16,11 @@ pub(super) fn choose_target(
     let aim = scene.interaction_aim(actor, config, active_camera)?;
     let origin = aim.w_axis.truncate();
     let forward = (-aim.z_axis.truncate()).try_normalize()?;
+    // Pitch is relevant to the camera cone below, but "behind" means the
+    // opposite horizontal half-plane as seen from the actor.
+    let horizontal_forward = Vec3::new(forward.x, 0.0, forward.z);
+    let horizontal_forward =
+        (horizontal_forward.length_squared() > 1e-8).then(|| horizontal_forward.normalize());
     let min_cos = (0.5 * config.cone_degrees.to_radians()).cos();
 
     // Rank by physical reach, then stable UUID. The aim source can sit outside
@@ -30,7 +36,9 @@ pub(super) fn choose_target(
         let relative_to_actor = position - actor_position;
         // A trailing camera can see targets between itself and the actor.
         // They are in the view cone but are not in front of the actor.
-        if relative_to_actor.dot(forward) < -FORWARD_TOLERANCE_METERS {
+        if horizontal_forward
+            .is_some_and(|direction| relative_to_actor.dot(direction) < -FORWARD_TOLERANCE_METERS)
+        {
             return;
         }
         let reach = relative_to_actor.length();

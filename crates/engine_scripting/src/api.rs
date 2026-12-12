@@ -24,6 +24,7 @@ pub struct ScriptContext {
     pub(crate) warned_actions: HashSet<String>,
     pub current_script: Option<Uuid>,
     pub fixed_hook: bool,
+    pub(crate) ui_hook: bool,
     pub game: GameApi,
     pub presentation: crate::GamePresentation,
     pub interaction: Option<crate::InteractionTarget>,
@@ -42,12 +43,25 @@ impl ScriptContext {
             warned_actions: HashSet::new(),
             current_script: None,
             fixed_hook: false,
+            ui_hook: false,
             game: GameApi::default(),
             presentation: crate::GamePresentation::default(),
             interaction: None,
             prefab_root: None,
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn script_input(&self) -> &InputState<Key> {
+        static NEUTRAL: std::sync::LazyLock<InputState<Key>> =
+            std::sync::LazyLock::new(InputState::default);
+        if self.ui_hook
+            || (!self.presentation.paused && self.presentation.mode == crate::GameUiMode::Game)
+        {
+            &self.input
+        } else {
+            &NEUTRAL
         }
     }
 
@@ -333,7 +347,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, name: mlua::String| {
             let name = name.to_str()?;
             let key = key(&name)?;
-            read_context(lua, |ctx| Ok(ctx.input.is_down(key)))
+            read_context(lua, |ctx| Ok(ctx.script_input().is_down(key)))
         })?,
     )?;
     input.set(
@@ -341,14 +355,14 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, name: mlua::String| {
             let name = name.to_str()?;
             let key = key(&name)?;
-            read_context(lua, |ctx| Ok(ctx.input.just_pressed(key)))
+            read_context(lua, |ctx| Ok(ctx.script_input().just_pressed(key)))
         })?,
     )?;
     input.set(
         "get_mouse_delta",
         lua.create_function(|lua, ()| {
             read_context(lua, |ctx| {
-                let delta = ctx.input.mouse_delta();
+                let delta = ctx.script_input().mouse_delta();
                 Ok((delta.x, delta.y))
             })
         })?,

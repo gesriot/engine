@@ -202,9 +202,10 @@ impl UserData for PanelHandle {
         methods.add_method("list", |lua, this, entries: Vec<String>| {
             this.add(lua, Widget::List(entries))
         });
+        type SliderArgs = (String, String, f32, f32, f32, Option<bool>);
         methods.add_method(
             "slider",
-            |lua, this, (id, label, value, min, max): (String, String, f32, f32, f32)| {
+            |lua, this, (id, label, value, min, max, commit_on_release): SliderArgs| {
                 let event = this.widget(
                     lua,
                     |event| Widget::Slider {
@@ -216,6 +217,7 @@ impl UserData for PanelHandle {
                         },
                         min,
                         max,
+                        commit_on_release: commit_on_release.unwrap_or(false),
                     },
                     Some(&id),
                 )?;

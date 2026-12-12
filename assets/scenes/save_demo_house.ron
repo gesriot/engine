@@ -131,6 +131,19 @@
             uuid: "00000000-0000-0000-0000-0000000007d3",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "Interactable": {
                     "hint": "save-demo-open-door-hint",
                     "range": 1.8,
@@ -176,8 +189,21 @@
         ),
         (
             uuid: "00000000-0000-0000-0000-0000000007d4",
-            parent: None,
+            parent: Some("00000000-0000-0000-0000-0000000007d3"),
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat3",
                     "mesh": "builtin://cube",
@@ -186,8 +212,8 @@
                 "Transform": {
                     "position": [
                         0.0,
-                        1.05,
-                        3.7,
+                        0.024999976,
+                        -0.6249994,
                     ],
                     "rotation": [
                         0.0,
@@ -196,9 +222,9 @@
                         1.0,
                     ],
                     "scale": [
-                        1.18,
-                        2.1,
-                        0.16,
+                        1.2421052,
+                        1.05,
+                        1.0,
                     ],
                 },
             },
@@ -420,8 +446,8 @@
                 "Transform": {
                     "position": [
                         0.0,
-                        2.4234543,
-                        4.53717,
+                        1.9788281,
+                        3.3155694,
                     ],
                     "rotation": [
                         -0.17364818,

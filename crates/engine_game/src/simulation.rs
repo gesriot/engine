@@ -187,11 +187,6 @@ impl Simulation {
             self.scripts = Some(ScriptRuntime::new(assets.read().root())?);
             self.timings.luau += start.elapsed();
         }
-        if self.presentation().paused
-            || self.presentation().mode == engine_scripting::GameUiMode::Menu
-        {
-            self.context_mut().input.reset();
-        }
         self.run_phase(ScriptPhase::Begin, assets)?;
         if self.presentation().paused || self.presentation().quit {
             return self.tick_ui(assets);
@@ -217,10 +212,11 @@ impl Simulation {
         self.refresh_interaction();
         if let Some(selected) = self.interaction_target() {
             let context = self.context();
-            if context
-                .actions
-                .action_just_pressed(&context.input, "interact")
-                .unwrap_or(false)
+            if context.presentation.mode == engine_scripting::GameUiMode::Game
+                && context
+                    .actions
+                    .action_just_pressed(&context.input, "interact")
+                    .unwrap_or(false)
             {
                 self.run_phase(ScriptPhase::Interact(selected), assets)?;
             }

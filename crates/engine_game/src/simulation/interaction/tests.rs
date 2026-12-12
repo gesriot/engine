@@ -222,3 +222,29 @@ fn initial_substep_frame_already_checks_occlusion() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn steep_camera_pitch_does_not_reject_high_targets_in_front_of_actor() -> Result<()> {
+    let mut scene = Scene::new();
+    let actor = at(&mut scene, 1, Vec3::ZERO)?;
+    scene.set_interactor(actor, Interactor::default())?;
+    let camera = at(&mut scene, 2, Vec3::ZERO)?;
+    let rotation = Quat::from_rotation_x(-70.0_f32.to_radians());
+    scene.set_transform(
+        camera,
+        Transform {
+            position: rotation * Vec3::Z * 4.0,
+            rotation,
+            ..Default::default()
+        },
+    )?;
+    scene.set_camera(camera, CameraComponent::default())?;
+    let target = at(&mut scene, 3, Vec3::new(0.0, 0.8, -0.2))?;
+    scene.set_interactable(target, Interactable::default())?;
+    let config = scene.first_interactor().context("camera actor")?;
+    assert_eq!(
+        choose_target(&scene, &PhysicsWorld::new(), None, config).map(|selected| selected.target),
+        scene.uuid(target)
+    );
+    Ok(())
+}

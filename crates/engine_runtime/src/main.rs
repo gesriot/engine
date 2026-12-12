@@ -8,6 +8,8 @@ mod game_camera;
 mod game_input;
 #[path = "../../shared/game_ui.rs"]
 mod game_ui;
+#[cfg(test)]
+mod game_ui_blending;
 mod profile;
 mod stress;
 
@@ -75,6 +77,11 @@ impl GameWorld {
             Self::Game(game) => Some(game),
             Self::Stress(_) => None,
         }
+    }
+
+    fn menu_visible(&self) -> bool {
+        self.game()
+            .is_some_and(|game| game.presentation().mode == GameUiMode::Menu)
     }
 
     fn is_stress(&self) -> bool {
@@ -162,6 +169,7 @@ impl GameWindow {
             surface_format,
             GpuContextOptions {
                 timestamp_queries: gpu_sample_capacity > 0,
+                gamma_overlay: !stress,
             },
         ))
         .context("initializing the runtime GPU and surface")?;
@@ -183,8 +191,15 @@ impl GameWindow {
             }
         };
         let focused = window.has_focus();
-        let ui = (!stress)
-            .then(|| game_ui::GameUi::new(&window, event_loop, &gpu, surface.format(), asset_root));
+        let ui = (!stress).then(|| {
+            game_ui::GameUi::new(
+                &window,
+                event_loop,
+                &gpu,
+                surface.format().remove_srgb_suffix(),
+                asset_root,
+            )
+        });
         Ok(Self {
             surface,
             renderer,
@@ -227,8 +242,12 @@ impl GameWindow {
         );
     }
 
-    fn accepts_gameplay(&self) -> bool {
-        self.cursor.captured() && !self.ui.as_ref().is_some_and(game_ui::GameUi::keyboard)
+    fn accepts_script_input(&self, menu_visible: bool) -> bool {
+        self.focused
+            && self.drawable()
+            && !self.fallback_menu
+            && (self.cursor.captured() || menu_visible)
+            && !self.ui.as_ref().is_some_and(game_ui::GameUi::keyboard)
     }
 
     fn release_input(&mut self) {
@@ -247,8 +266,8 @@ impl GameWindow {
         self.pending_acquire = Duration::ZERO;
     }
 
-    fn key_event(&mut self, code: KeyCode, state: ElementState, repeat: bool) {
-        if !self.accepts_gameplay() {
+    fn key_event(&mut self, code: KeyCode, state: ElementState, repeat: bool, menu_visible: bool) {
+        if !self.accepts_script_input(menu_visible) {
             return;
         }
         match state {
@@ -272,7 +291,7 @@ impl GameWindow {
         self.keys.end_frame();
     }
 
-    fn mouse_event(&mut self, button: MouseButton, state: ElementState) {
+    fn mouse_event(&mut self, button: MouseButton, state: ElementState, menu_visible: bool) {
         if !self.focused || !self.drawable() {
             return;
         }
@@ -282,7 +301,7 @@ impl GameWindow {
             self.capture(true);
             return;
         }
-        if !self.accepts_gameplay() {
+        if !self.accepts_script_input(menu_visible) {
             return;
         }
         let button = game_input::map_mouse(button);
@@ -387,12 +406,13 @@ impl GameWindow {
             self.gpu_timestamps = None;
         }
         if let (Some(ui), Some(game)) = (&mut self.ui, world.game_mut()) {
+            let gamma_view = surface_frame.gamma_overlay_view();
             ui.draw(
                 game_ui::Overlay {
                     window: &self.window,
                     event_loop,
                     gpu: &self.gpu,
-                    view: surface_frame.view(),
+                    view: gamma_view.as_ref().unwrap_or_else(|| surface_frame.view()),
                     size: [width, height],
                     origin_pixels: egui::Vec2::ZERO,
                     encoder: &mut encoder,
@@ -602,13 +622,15 @@ impl ApplicationHandler for RuntimeApp {
                 ..
             } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    window.key_event(code, event.state, event.repeat);
+                    window.key_event(code, event.state, event.repeat, self.world.menu_visible());
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if !self.world.is_stress() => {
-                window.mouse_event(button, state);
+                window.mouse_event(button, state, self.world.menu_visible());
             }
-            WindowEvent::MouseWheel { delta, .. } if window.accepts_gameplay() => {
+            WindowEvent::MouseWheel { delta, .. }
+                if window.accepts_script_input(self.world.menu_visible()) =>
+            {
                 window
                     .input
                     .add_mouse_wheel(game_input::wheel_lines(delta, window.window.scale_factor()));
@@ -673,9 +695,7 @@ impl ApplicationHandler for RuntimeApp {
         event: DeviceEvent,
     ) {
         if let Some(window) = &mut self.window
-            && window.accepts_gameplay()
-            && window.focused
-            && window.drawable()
+            && window.accepts_script_input(self.world.menu_visible())
             && let DeviceEvent::MouseMotion { delta } = event
         {
             window

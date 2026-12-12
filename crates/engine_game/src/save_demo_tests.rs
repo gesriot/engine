@@ -1,4 +1,4 @@
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path, sync::Mutex, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::{AssetPath, AssetServer};
@@ -16,6 +16,10 @@ const STREET: &str = "scenes/save_demo.ron";
 const HOUSE: &str = "scenes/save_demo_house.ron";
 const TICK: Duration = Duration::from_nanos(16_666_667);
 
+// Both demos execute the same Lua log callsites. Keep scoped tracing
+// capture isolated from the other demo run's concurrent registration.
+static DEMO_TEST: Mutex<()> = Mutex::new(());
+
 struct DemoRun {
     simulation: Simulation,
     assets: AssetServer,
@@ -24,14 +28,18 @@ struct DemoRun {
 
 impl DemoRun {
     fn start(project: &Project, store: SlotStore) -> Result<Self> {
+        Self::start_at(project, store, STREET)
+    }
+
+    fn start_at(project: &Project, store: SlotStore, path: &str) -> Result<Self> {
         let mut assets = AssetServer::with_root(project.assets_root())?;
-        let street: AssetPath = STREET.parse()?;
-        let scene = SceneFile::read(&assets.root().join(STREET))?.into_scene(
+        let scene_path: AssetPath = path.parse()?;
+        let scene = SceneFile::read(&assets.root().join(path))?.into_scene(
             &mut DeserializeContext::new(&mut assets),
             &ComponentRegistry::new(),
         )?;
         Ok(Self {
-            simulation: Simulation::for_project_with_slots(scene, project, Some(street), store),
+            simulation: Simulation::for_project_with_slots(scene, project, Some(scene_path), store),
             assets,
             input: InputState::default(),
         })
@@ -123,10 +131,56 @@ impl DemoRun {
         self.use_target(door)?;
         self.check_scene(destination)?;
         self.tick()?;
+        self.check_arrival()
+    }
+
+    fn check_arrival(&self) -> Result<()> {
         let player = self.position("Player")?;
         let marker = self.position("Arrival")?;
         assert!(player.xz().distance(marker.xz()) < 1e-4);
         assert!((player.y - marker.y).abs() < 0.02);
+        Ok(())
+    }
+
+    fn check_player_visible(&self) -> Result<()> {
+        let player = self.entity("Player")?;
+        let camera = self
+            .scene()
+            .first_render_camera()
+            .context("demo chase camera is missing")?
+            .0;
+        let camera_position = camera.0.w_axis.truncate();
+        let render_position = self
+            .scene()
+            .component::<engine_scene::RenderGlobalTransform>(player)
+            .context("player render transform is missing")?
+            .0
+            .w_axis
+            .truncate();
+        let door_front = self.position("House door")?.z - 0.08;
+        assert!(
+            camera_position.z < door_front,
+            "chase camera starts behind the house door: z = {} vs {door_front}",
+            camera_position.z
+        );
+        let to_player = render_position - camera_position;
+        let forward = -camera.0.z_axis.truncate();
+        assert!(
+            forward.dot(to_player.normalize()) > 0.9,
+            "camera must face the player"
+        );
+        assert!(
+            self.simulation
+                .physics()
+                .raycast_where(
+                    camera_position,
+                    to_player,
+                    to_player.length(),
+                    |entity, _| { entity != player }
+                )
+                .is_none(),
+            "an authored collider blocks the view of the player"
+        );
         Ok(())
     }
 
@@ -152,6 +206,9 @@ impl DemoRun {
 
 #[test]
 fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Result<()> {
+    let _demo = DEMO_TEST
+        .lock()
+        .expect("demo test lock must not be poisoned");
     let logs = LogBuffer::new(256);
     let _subscriber =
         tracing::subscriber::set_default(tracing_subscriber::registry().with(logs.clone()));
@@ -164,11 +221,24 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
         .map(|path| fs::read(project.assets_root().join(path)))
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
+    // The chase camera must show the player both when the house is the
+    // initial scene and on the first rendered frame after entering its door.
+    let mut direct_house = DemoRun::start_at(&project, store.clone(), HOUSE)?;
+    direct_house.check_player_visible()?;
+    direct_house.tick()?;
+    direct_house.check_player_visible()?;
+    drop(direct_house);
+
     let mut first_run = DemoRun::start(&project, store.clone())?;
     first_run.tick()?;
     let changed_cube = Vec3::new(-2.8, 0.8, 0.25);
     first_run.move_body("Street cube 1", changed_cube)?;
-    first_run.cross_door("Street door", HOUSE)?;
+    first_run.use_target("Street door")?;
+    first_run.check_scene(HOUSE)?;
+    first_run.check_player_visible()?;
+    first_run.tick()?;
+    first_run.check_arrival()?;
+    first_run.check_player_visible()?;
     first_run.use_target("House item")?;
     first_run.check_inventory()?;
 
@@ -229,6 +299,9 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
 fn save_demo_pause_menu_accepts_cyrillic_and_saves_with_physics_frozen() -> Result<()> {
     use engine_ui::UiEvent;
 
+    let _demo = DEMO_TEST
+        .lock()
+        .expect("demo test lock must not be poisoned");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let project = Project::open(root)?;
     let temp = tempfile::tempdir()?;
@@ -281,5 +354,49 @@ fn save_demo_pause_menu_accepts_cyrillic_and_saves_with_physics_frozen() -> Resu
         demo.tick()?;
     }
     assert!(demo.position("Street cube 1")?.y < paused_position.y);
+    Ok(())
+}
+
+#[test]
+fn escape_resumes_save_demo_but_only_cancels_during_rebind() -> Result<()> {
+    use engine_core::ButtonBinding;
+    use engine_ui::UiEvent;
+
+    let project = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
+    let temp = tempfile::tempdir()?;
+    let store = SlotStore::new(temp.path().into(), project.id().into());
+    let mut demo = DemoRun::start(&project, store)?;
+    demo.tick()?;
+    demo.tap(Key::Escape)?;
+    assert!(demo.simulation.presentation().paused);
+
+    let rebind = demo
+        .simulation
+        .presentation()
+        .model
+        .panels()
+        .iter()
+        .find(|panel| panel.id == "pause")
+        .context("game pause menu was not built")?
+        .widget_id("bind_jump");
+    demo.simulation
+        .presentation_mut()
+        .events
+        .insert(rebind, UiEvent::Click);
+    demo.tick()?;
+    // The host intercepts this press rather than forwarding it to the input snapshot.
+    assert!(
+        demo.simulation
+            .capture_player_binding(ButtonBinding::Key(Key::Escape))
+    );
+    demo.tick()?;
+    assert!(demo.simulation.presentation().paused);
+    assert!(
+        !demo
+            .simulation
+            .capture_player_binding(ButtonBinding::Key(Key::Escape))
+    );
+    demo.tap(Key::Escape)?;
+    assert!(!demo.simulation.presentation().paused);
     Ok(())
 }

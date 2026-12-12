@@ -126,8 +126,13 @@ impl PlayerSettings {
                 (file, effective)
             }
             Err(error) => {
-                tracing::warn!(path = %dunce::simplified(&path).display(), %error,
-                    cause = ?error, "using project settings defaults");
+                if !matches!(
+                    &error,
+                    SettingsError::Io { source, .. } if source.kind() == io::ErrorKind::NotFound
+                ) {
+                    tracing::warn!(path = %dunce::simplified(&path).display(), %error,
+                        cause = ?error, "using project settings defaults");
+                }
                 (
                     SettingsFile::default(),
                     EffectiveSettings {

@@ -30,7 +30,7 @@ fn read_action<T: Default>(
 ) -> mlua::Result<T> {
     let name = name.to_str()?;
     with_context(lua, |ctx: &mut ScriptContext| {
-        if let Some(value) = query(&ctx.actions, &ctx.input, &name) {
+        if let Some(value) = query(&ctx.actions, ctx.script_input(), &name) {
             return Ok(value);
         }
         if !ctx.warned_actions.contains(&*name) {

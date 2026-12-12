@@ -1,27 +1,24 @@
 use std::{
-    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     path::Path,
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 use engine_assets::{AssetError, AssetPath};
 use engine_gameplay::{ScriptState, StateValue};
 use engine_physics::CollisionEvent;
 use engine_scene::{Entity, Scene, ScriptComponent, ScriptPropValue, Tag, Uuid};
-use mlua::{Function, Lua, Table, Value, VmState};
+use mlua::{Function, Lua, Table, Value};
 
 use crate::{
     api::{EntityHandle, ScriptContext, install_api},
+    budget::ExecutionBudget,
     game::install_game_api,
     loader::ModuleLoader,
     props::{ScriptPropSchema, ScriptSelf, make_writers, parse_schema, sidecar_path},
     source::parse_script_path,
     state_value::{capture_value, restore_value},
 };
-
-const HOOK_BUDGET: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScriptingError {
@@ -143,13 +140,7 @@ struct Module {
 }
 
 impl Module {
-    fn refresh(
-        &mut self,
-        lua: &Lua,
-        deadline: &Cell<Option<Instant>>,
-        loader: &Rc<ModuleLoader>,
-        path: &AssetPath,
-    ) {
+    fn refresh(&mut self, lua: &Lua, loader: &Rc<ModuleLoader>, path: &AssetPath) {
         let props_path = self.props_path.get_or_insert_with(|| sidecar_path(path));
         let source = loader.read_sidecar(props_path);
         if self.props_fingerprint.replace(source.fingerprint) != Some(source.fingerprint) {
@@ -171,11 +162,7 @@ impl Module {
         }
         self.source_revision = Some(revision);
         self.version = self.version.wrapping_add(1);
-        deadline.set(Some(Instant::now() + HOOK_BUDGET));
-        // Nested require calls inherit this deadline, rather than getting
-        // another 100 ms per file.
         let result = loader.load(lua, path);
-        deadline.set(None);
         self.hooks = Some(
             result
                 .and_then(|value| match value {
@@ -254,7 +241,7 @@ pub struct ScriptRuntime {
     game_state: Table,
     reject_props: Function,
     write_self: Function,
-    deadline: Rc<Cell<Option<Instant>>>,
+    budget: Rc<ExecutionBudget>,
     loader: Rc<ModuleLoader>,
     requested_reload: HashSet<AssetPath>,
     modules: HashMap<AssetPath, Module>,
@@ -293,26 +280,17 @@ impl ScriptRuntime {
         // The API is read-only; its one explicitly writable table is game data.
         game_state.set_readonly(false);
 
-        let deadline = Rc::new(Cell::new(None::<Instant>));
-        let interrupt_deadline = Rc::clone(&deadline);
-        lua.set_interrupt(move |_| {
-            if interrupt_deadline
-                .get()
-                .is_some_and(|limit| Instant::now() >= limit)
-            {
-                return Err(mlua::Error::runtime(
-                    "Luau script exceeded the 100 ms time budget",
-                ));
-            }
-            Ok(VmState::Continue)
-        });
+        let budget = Rc::new(ExecutionBudget::new());
+        budget.install_interrupt(&lua);
+        let loader = ModuleLoader::new(assets_root, Rc::clone(&budget))
+            .map_err(ScriptingError::SourceRoot)?;
         Ok(Self {
             lua,
             game_state,
             reject_props,
             write_self,
-            deadline,
-            loader: Rc::new(ModuleLoader::new(assets_root).map_err(ScriptingError::SourceRoot)?),
+            budget,
+            loader: Rc::new(loader),
             requested_reload: HashSet::new(),
             modules: HashMap::new(),
             instances: HashMap::new(),
@@ -458,6 +436,7 @@ impl ScriptRuntime {
     /// per-hook scene clones are used. The caller flushes the returned context
     /// before starting the next phase.
     pub fn run_phase(&mut self, mut context: ScriptContext, phase: ScriptPhase) -> ScriptContext {
+        context.ui_hook = matches!(phase, ScriptPhase::Ui);
         let scripts_changed = matches!(phase, ScriptPhase::Begin) && self.reconcile(&context.scene);
         if matches!(phase, ScriptPhase::LateUpdate(_)) {
             context.begin_late_update();
@@ -482,7 +461,7 @@ impl ScriptRuntime {
             ScriptPhase::SceneEnter(spawn) => self.update_all(Hook::SceneEnter(spawn)),
             ScriptPhase::Interact(selected) => dispatch(
                 &self.lua,
-                &self.deadline,
+                &self.budget,
                 &self.modules,
                 &mut self.instances,
                 selected.target,
@@ -576,7 +555,7 @@ impl ScriptRuntime {
             }
             module.last_seen = Some(epoch);
             if module.hooks.is_none() || files_changed {
-                module.refresh(&self.lua, &self.deadline, &self.loader, path);
+                module.refresh(&self.lua, &self.loader, path);
             }
         }
         self.requested_reload.clear();
@@ -636,24 +615,10 @@ impl ScriptRuntime {
             };
             if !instance.started {
                 instance.started = true;
-                invoke(
-                    &self.lua,
-                    &self.deadline,
-                    instance,
-                    uuid,
-                    hooks,
-                    Hook::Start,
-                );
+                invoke(&self.lua, &self.budget, instance, uuid, hooks, Hook::Start);
             }
             if reload && !instance.faulted {
-                invoke(
-                    &self.lua,
-                    &self.deadline,
-                    instance,
-                    uuid,
-                    hooks,
-                    Hook::Reload,
-                );
+                invoke(&self.lua, &self.budget, instance, uuid, hooks, Hook::Reload);
             }
         }
     }
@@ -662,7 +627,7 @@ impl ScriptRuntime {
         for &uuid in &self.active {
             dispatch(
                 &self.lua,
-                &self.deadline,
+                &self.budget,
                 &self.modules,
                 &mut self.instances,
                 uuid,
@@ -696,7 +661,7 @@ impl ScriptRuntime {
                 };
                 dispatch(
                     &self.lua,
-                    &self.deadline,
+                    &self.budget,
                     &self.modules,
                     &mut self.instances,
                     uuid,
@@ -709,7 +674,7 @@ impl ScriptRuntime {
 
 fn dispatch(
     lua: &Lua,
-    deadline: &Cell<Option<Instant>>,
+    budget: &ExecutionBudget,
     modules: &HashMap<AssetPath, Module>,
     instances: &mut HashMap<Uuid, Instance>,
     uuid: Uuid,
@@ -729,12 +694,12 @@ fn dispatch(
     else {
         return;
     };
-    invoke(lua, deadline, instance, uuid, hooks, hook);
+    invoke(lua, budget, instance, uuid, hooks, hook);
 }
 
 fn invoke(
     lua: &Lua,
-    deadline: &Cell<Option<Instant>>,
+    budget: &ExecutionBudget,
     instance: &mut Instance,
     uuid: Uuid,
     hooks: &Hooks,
@@ -756,25 +721,23 @@ fn invoke(
         context.current_script = Some(uuid);
         context.fixed_hook = matches!(hook, Hook::Fixed(_));
     }
-    deadline.set(Some(Instant::now() + HOOK_BUDGET));
     let result = match hook {
-        Hook::Start | Hook::Reload => function.call::<()>(table.public.clone()),
+        Hook::Start | Hook::Reload => budget.run_hook(|| function.call::<()>(table.public.clone())),
         Hook::Ui => crate::ui::UiHandle::begin(lua, uuid).and_then(|ui| {
-            let result = function.call::<()>((table.public.clone(), ui));
+            let result = budget.run_hook(|| function.call::<()>((table.public.clone(), ui)));
             crate::ui::UiHandle::end(lua, result.is_ok());
             result
         }),
         Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
-            function.call::<()>((table.public.clone(), dt))
+            budget.run_hook(|| function.call::<()>((table.public.clone(), dt)))
         }
         Hook::Enter(other)
         | Hook::Exit(other)
         | Hook::SceneEnter(other)
-        | Hook::Interact(other) => lua
-            .create_userdata(EntityHandle(other))
-            .and_then(|other| function.call::<()>((table.public.clone(), other))),
+        | Hook::Interact(other) => lua.create_userdata(EntityHandle(other)).and_then(|other| {
+            budget.run_hook(|| function.call::<()>((table.public.clone(), other)))
+        }),
     };
-    deadline.set(None);
     {
         let mut slot = lua
             .app_data_mut::<Option<ScriptContext>>()
@@ -792,7 +755,10 @@ fn invoke(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
 
     use engine_scene::{Scene, ScriptComponent};
 
@@ -1001,30 +967,77 @@ mod tests {
     #[test]
     fn module_evaluation_obeys_budget_and_does_not_poison_the_vm() -> anyhow::Result<()> {
         let temporary = tempfile::tempdir()?;
-        fs::write(temporary.path().join("hang.luau"), b"while true do end")?;
+        fs::write(
+            temporary.path().join("hang.luau"),
+            b"advance_clock(); for i = 1, 10 do local _ = i end; error('module ran past deadline')",
+        )?;
         fs::write(temporary.path().join("fine.luau"), b"return {}")?;
         let runtime = ScriptRuntime::new(temporary.path())?;
-        let path = "hang.luau".parse()?;
-        let start = Instant::now();
+        let budget = Rc::clone(&runtime.budget);
+        let globals = runtime.lua.globals();
+        globals.set_readonly(false);
+        globals.set(
+            "advance_clock",
+            runtime.lua.create_function(move |_, ()| {
+                budget.advance(Duration::from_secs(2));
+                Ok(())
+            })?,
+        )?;
+        globals.set_readonly(true);
         let mut module = Module::default();
-        module.refresh(&runtime.lua, &runtime.deadline, &runtime.loader, &path);
+        module.refresh(&runtime.lua, &runtime.loader, &"hang.luau".parse()?);
         let failure = module.hooks.expect("refresh records the outcome");
         assert!(
             failure
                 .err()
-                .is_some_and(|error| error.to_string().contains("100 ms time budget")),
-            "module top-level loop must be interrupted"
+                .is_some_and(|error| error.to_string().contains("2 s time budget")),
+            "module top-level execution must be interrupted"
         );
-        assert!(start.elapsed() < Duration::from_secs(3));
-        assert!(runtime.deadline.get().is_none());
+        runtime.budget.check()?;
         let mut fine = Module::default();
-        fine.refresh(
-            &runtime.lua,
-            &runtime.deadline,
-            &runtime.loader,
-            &"fine.luau".parse()?,
-        );
+        fine.refresh(&runtime.lua, &runtime.loader, &"fine.luau".parse()?);
         fine.hooks.expect("refresh records the outcome")?;
+        Ok(())
+    }
+
+    #[test]
+    fn require_inside_hook_uses_its_module_budget_and_then_restores_the_hook() -> anyhow::Result<()>
+    {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(root, "data/cache.luau", "advance_clock(300); return 42")?;
+        write(
+            root,
+            "scripts/actor.luau",
+            r#"
+                return { on_update = function(self)
+                    advance_clock(75)
+                    self.state.value = require("data/cache")
+                    advance_clock(20)
+                    self.state.completed = true
+                end }
+            "#,
+        )?;
+        let mut scene = Scene::new();
+        let actor = attach_script(&mut scene, "scripts/actor.luau")?;
+        let mut runtime = ScriptRuntime::new(root)?;
+        let budget = Rc::clone(&runtime.budget);
+        let globals = runtime.lua.globals();
+        globals.set_readonly(false);
+        globals.set(
+            "advance_clock",
+            runtime.lua.create_function(move |_, millis: u64| {
+                budget.advance(Duration::from_millis(millis));
+                Ok(())
+            })?,
+        )?;
+        globals.set_readonly(true);
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        let _context = runtime.run_phase(context, ScriptPhase::Update(1.0 / 60.0));
+        assert!(!runtime.is_faulted(actor));
+        let table = state(&runtime, actor)?;
+        assert_eq!(table.get::<u32>("value")?, 42);
+        assert!(table.get::<bool>("completed")?);
         Ok(())
     }
 

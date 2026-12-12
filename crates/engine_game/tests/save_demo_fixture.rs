@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_scene::{ComponentRegistry, DeserializeContext, SceneFile};
+use engine_scene::{ColliderComponent, ComponentRegistry, DeserializeContext, SceneFile};
 
 #[path = "../examples/support/save_demo.rs"]
 mod save_demo;
@@ -34,10 +34,20 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
         scene
             .first_render_camera()
             .context("missing chase camera")?;
-        for name in ["Player", "Arrival", door] {
+        for name in ["Player", "Arrival", door, "Door frame"] {
             assert!(
                 scene.find_by_name(name).is_some(),
                 "missing {name} in {path}"
+            );
+        }
+        for name in [door, "Door frame"] {
+            let entity = scene
+                .find_by_name(name)
+                .and_then(|uuid| scene.entity_by_uuid(uuid))
+                .with_context(|| format!("missing {name} in {path}"))?;
+            assert!(
+                scene.component::<ColliderComponent>(entity).is_some(),
+                "{name} has no collider in {path}"
             );
         }
     }

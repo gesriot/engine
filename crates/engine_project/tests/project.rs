@@ -6,12 +6,13 @@ use engine_assets::AssetServer;
 use engine_project::{Project, ProjectError};
 use engine_scene::{ComponentRegistry, DeserializeContext, LightKind, SceneFile};
 
-const TARGETS: [&str; 10] = [
+const TARGETS: [&str; 11] = [
     "project.ron",
     "assets/scenes/main.ron",
     "locales/en/main.ftl",
     "locales/ru/main.ftl",
     ".gitignore",
+    ".gitattributes",
     "ui.ron",
     "fonts/NotoSans-GameUI.ttf",
     "fonts/NotoSansMath-GameUI.ttf",
@@ -65,6 +66,10 @@ fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> 
     assert_eq!(
         fs::read_to_string(root.join(".gitignore"))?,
         "*.recovered.ron\n"
+    );
+    assert_eq!(
+        fs::read(root.join(".gitattributes"))?,
+        include_bytes!("../../../.gitattributes"),
     );
     for language in ["en", "ru"] {
         let text = fs::read_to_string(root.join("locales").join(language).join("main.ftl"))?;

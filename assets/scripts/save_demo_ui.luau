@@ -53,7 +53,7 @@ local function menu(ui)
         Loc.set_language("ru")
     end
     local scale = Settings.ui_scale()
-    local edited_scale = panel:slider("scale", Loc.t("save-demo-ui-scale"), scale, 0.5, 2.5)
+    local edited_scale = panel:slider("scale", Loc.t("save-demo-ui-scale"), scale, 0.5, 2.5, true)
     if edited_scale ~= scale then
         Settings.set_ui_scale(edited_scale)
     end
@@ -83,6 +83,9 @@ return {
         end
     end,
     on_ui = function(_self, ui)
+        if Game.is_paused() and Settings.rebinding() == nil and Input.action_just_pressed("menu") then
+            set_paused(false)
+        end
         if Game.is_paused() then
             menu(ui)
         else

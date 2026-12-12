@@ -67,6 +67,8 @@ pub struct GpuContextOptions {
     /// Enable render-pass timestamp queries when the adapter supports them.
     /// This does not require timestamp writes inside passes or encoders.
     pub timestamp_queries: bool,
+    /// Expose the non-sRGB format of a native sRGB image for gamma UI blending.
+    pub gamma_overlay: bool,
 }
 
 /// Owns the device independently of any individual swapchain.
@@ -124,6 +126,20 @@ impl WindowFrame {
 
     pub fn format(&self) -> wgpu::TextureFormat {
         self.texture.texture.format()
+    }
+
+    /// A raw view of the same encoded bytes. Requires `gamma_overlay` when
+    /// creating the surface. An already non-sRGB frame needs no second view.
+    pub fn gamma_overlay_view(&self) -> Option<wgpu::TextureView> {
+        self.format().is_srgb().then(|| {
+            self.texture
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("gamma game UI surface view"),
+                    format: Some(self.format().remove_srgb_suffix()),
+                    ..Default::default()
+                })
+        })
     }
 
     pub fn size(&self) -> [u32; 2] {
@@ -211,6 +227,25 @@ impl GpuContext {
             caps.formats.contains(&config.format),
             "chosen window surface format is not supported"
         );
+
+        if options.gamma_overlay && config.format.is_srgb() {
+            let raw_format = config.format.remove_srgb_suffix();
+            if adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
+            {
+                config.view_formats.push(raw_format);
+            } else {
+                // Some older swapchains cannot expose both views. The
+                // tonemapper already outputs encoded bytes to a UNORM target.
+                ensure!(
+                    caps.formats.contains(&raw_format),
+                    "surface does not provide a non-sRGB game UI view"
+                );
+                config.format = raw_format;
+            }
+        }
 
         let info = adapter.get_info();
         tracing::info!(
@@ -367,6 +402,7 @@ where
                     "recreated surface no longer supports the chosen framebuffer format"
                 );
                 config.format = self.config.format;
+                config.view_formats.clone_from(&self.config.view_formats);
                 if caps.present_modes.contains(&self.config.present_mode) {
                     config.present_mode = self.config.present_mode;
                 }

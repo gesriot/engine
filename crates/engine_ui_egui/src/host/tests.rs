@@ -261,3 +261,54 @@ fn tall_center_panel_fits_a_small_scaled_viewport_and_its_last_button_is_reachab
     assert_eq!(click.events.take(&key("b15")), Some(UiEvent::Click));
     Ok(())
 }
+
+#[test]
+fn release_only_slider_reports_one_value_after_the_drag() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut model = UiModel::default();
+    let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Center, Some(260.0), false)?;
+    panel.add(Widget::Slider {
+        id: "scale".into(),
+        label: "Scale".into(),
+        value: 1.0,
+        min: 0.5,
+        max: 2.5,
+        commit_on_release: true,
+    })?;
+    model.add(panel)?;
+    let mut host = UiHost::new(temp.path());
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+    let extent = panel_rect(&host)?;
+    let start = extent.min + vec2(40.0, 26.0);
+    let end = start + vec2(67.0, 0.0);
+    for events in [
+        vec![Event::PointerMoved(start), pointer(start, true)],
+        vec![Event::PointerMoved(end)],
+        Vec::new(),
+    ] {
+        let dragging = present(&mut host, raw(events, 1.0), &model, 1.0, true);
+        assert!(
+            dragging.events.is_empty(),
+            "updates wait for the button release"
+        );
+    }
+    let mut released = present(
+        &mut host,
+        raw(vec![pointer(end, false)], 1.0),
+        &model,
+        1.0,
+        true,
+    );
+    assert!(
+        matches!(released.events.take(&key("scale")), Some(UiEvent::Number(value)) if value > 1.5),
+        "staged value should commit at the final position {end:?} of {extent:?}",
+    );
+    assert!(
+        present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true)
+            .events
+            .is_empty()
+    );
+    Ok(())
+}

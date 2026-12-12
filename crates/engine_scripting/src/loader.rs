@@ -13,6 +13,7 @@ use mlua::{ChunkMode, ErrorContext, Lua, Value};
 
 use crate::{
     ScriptingError,
+    budget::ExecutionBudget,
     source::{SourceRevision, Sources, parse_module_path},
 };
 
@@ -40,13 +41,15 @@ struct Cache {
 
 pub(crate) struct ModuleLoader {
     sources: RefCell<Sources>,
+    budget: Rc<ExecutionBudget>,
     cache: RefCell<Cache>,
 }
 
 impl ModuleLoader {
-    pub(crate) fn new(root: &Path) -> io::Result<Self> {
+    pub(crate) fn new(root: &Path, budget: Rc<ExecutionBudget>) -> io::Result<Self> {
         Ok(Self {
             sources: RefCell::new(Sources::new(root)?),
+            budget,
             cache: RefCell::default(),
         })
     }
@@ -108,6 +111,7 @@ impl ModuleLoader {
     }
 
     pub(crate) fn load(self: &Rc<Self>, lua: &Lua, path: &AssetPath) -> mlua::Result<Value> {
+        self.budget.check()?;
         {
             let mut cache = self.cache.borrow_mut();
             if let Some(i) = cache.loading.iter().position(|p| p == path) {
@@ -132,12 +136,12 @@ impl ModuleLoader {
             }
             cache.loading.push(path.clone());
         }
-        let source = self.sources.borrow().read(path);
+        let source = self.budget.suspend(|| self.sources.borrow().read(path));
         let value = source
             .bytes
             .map_err(|error| mlua::Error::external(ScriptingError::from(error)))
             .with_context(|_| format!("could not read Luau source {path}"))
-            .and_then(|bytes| self.evaluate(lua, path, &bytes));
+            .and_then(|bytes| self.budget.run_module(|| self.evaluate(lua, path, &bytes)));
 
         let mut cache = self.cache.borrow_mut();
         let previous = cache.loading.pop();
@@ -179,6 +183,9 @@ impl ModuleLoader {
                     .with_context(|_| format!("{caller} could not require {path}"))
             })?,
         )?;
+        // Compilation and top-level execution share the module budget. The
+        // VM can interrupt only Lua execution; native compilation is checked
+        // at the first interrupt or when the evaluation returns.
         lua.load(bytes)
             .set_mode(ChunkMode::Text)
             .set_name(format!("@{path}"))

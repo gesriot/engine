@@ -191,7 +191,7 @@ impl EditorWindow {
             &window,
             event_loop,
             &gpu,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Rgba8Unorm,
             asset_root,
         );
         Ok(Self {
@@ -408,8 +408,15 @@ impl EditorWindow {
         );
     }
 
-    fn accepts_gameplay(&self) -> bool {
-        self.gameplay_cursor.captured() && !self.game_ui.keyboard()
+    fn accepts_script_input(&self, state: &EditorState) -> bool {
+        self.focused
+            && self.play_focused
+            && state.mode() == EditorMode::Play
+            && !self.game_ui.keyboard()
+            && (self.gameplay_cursor.captured()
+                || state
+                    .simulation()
+                    .is_some_and(|sim| sim.presentation().mode == GameUiMode::Menu))
     }
 
     fn redraw(
@@ -661,7 +668,7 @@ impl EditorWindow {
                         window: &self.window,
                         event_loop,
                         gpu: &self.gpu,
-                        view: self.viewport.srgb_overlay(),
+                        view: self.viewport.color_view(),
                         size: [width, height],
                         origin_pixels: rect.min.to_vec2() * self.egui_ctx.pixels_per_point(),
                         encoder: &mut encoder,
@@ -979,7 +986,7 @@ impl ApplicationHandler for EditorApp {
                         ElementState::Pressed => {
                             window.keys.press(key);
                             if let Some(logical) = logical
-                                && window.accepts_gameplay()
+                                && window.accepts_script_input(&self.state)
                                 && !event.repeat
                             {
                                 window.gameplay_input.press(logical);
@@ -997,7 +1004,11 @@ impl ApplicationHandler for EditorApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if window.accepts_gameplay() {
+                if window.accepts_script_input(&self.state)
+                    && (window.gameplay_cursor.captured()
+                        || viewport_pointer
+                        || state == ElementState::Released)
+                {
                     let button = game_input::map_mouse(button);
                     if state == ElementState::Pressed {
                         window.gameplay_input.press_mouse(button);
@@ -1008,7 +1019,10 @@ impl ApplicationHandler for EditorApp {
                     window.stop_flight();
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } if window.accepts_gameplay() => {
+            WindowEvent::MouseWheel { delta, .. }
+                if window.accepts_script_input(&self.state)
+                    && (window.gameplay_cursor.captured() || viewport_pointer) =>
+            {
                 window
                     .gameplay_input
                     .add_mouse_wheel(game_input::wheel_lines(delta, window.window.scale_factor()));
@@ -1036,7 +1050,14 @@ impl ApplicationHandler for EditorApp {
             let motion = Vec2::new(delta.0 as f32, delta.1 as f32);
             if window.flying {
                 window.motion += motion;
-            } else if window.accepts_gameplay() {
+            } else if window.accepts_script_input(&self.state)
+                && (window.gameplay_cursor.captured()
+                    || window.viewport_rect.zip(window.pointer_pixels).is_some_and(
+                        |(rect, pointer)| {
+                            rect.contains(pointer / window.egui_ctx.pixels_per_point())
+                        },
+                    ))
+            {
                 window.gameplay_input.add_mouse_delta(motion);
             }
         }

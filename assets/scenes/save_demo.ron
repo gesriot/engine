@@ -47,6 +47,19 @@
             uuid: "00000000-0000-0000-0000-0000000003e9",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "Interactable": {
                     "hint": "save-demo-open-door-hint",
                     "range": 1.8,
@@ -92,8 +105,21 @@
         ),
         (
             uuid: "00000000-0000-0000-0000-0000000003ea",
-            parent: None,
+            parent: Some("00000000-0000-0000-0000-0000000003e9"),
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat3",
                     "mesh": "builtin://cube",
@@ -102,8 +128,8 @@
                 "Transform": {
                     "position": [
                         0.0,
-                        1.05,
-                        -1.5,
+                        0.024999976,
+                        -0.6250002,
                     ],
                     "rotation": [
                         0.0,
@@ -112,9 +138,9 @@
                         1.0,
                     ],
                     "scale": [
-                        1.18,
-                        2.1,
-                        0.16,
+                        1.2421052,
+                        1.05,
+                        1.0,
                     ],
                 },
             },

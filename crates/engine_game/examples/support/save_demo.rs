@@ -80,14 +80,9 @@ impl Demo<'_> {
         destination: &str,
         route: &str,
     ) -> Result<()> {
-        // The visible door is an interaction marker, not a blocker. Its tint
-        // and gold knob distinguish it from the dynamic cubes and walls.
-        let door = self.block(
-            name,
-            Vec3::new(0.0, 1.0, z),
-            Vec3::new(0.95, 2.0, 0.16),
-            material,
-        )?;
+        let door_position = Vec3::new(0.0, 1.0, z);
+        let door_scale = Vec3::new(0.95, 2.0, 0.16);
+        let door = self.collider_block(name, door_position, door_scale, material)?;
         self.scene.set_interactable(
             door,
             Interactable {
@@ -105,12 +100,16 @@ impl Demo<'_> {
             .props
             .insert("route".into(), ScriptPropValue::String(route.into()));
         self.scene.set_script(door, script)?;
-        self.block(
+        // The frame stops the chase camera too. It belongs to the door's
+        // subtree so that hitting it still counts as line of sight to the
+        // door, including from the interior side where the frame is closer.
+        let frame = self.collider_block(
             "Door frame",
-            Vec3::new(0.0, 1.05, z - 0.1),
-            Vec3::new(1.18, 2.1, 0.16),
+            (Vec3::new(0.0, 1.05, z - 0.1) - door_position) / door_scale,
+            Vec3::new(1.18, 2.1, 0.16) / door_scale,
             3,
         )?;
+        self.scene.set_parent(frame, Some(door))?;
         self.block(
             "Door knob",
             Vec3::new(0.32, 1.0, z + 0.11),
@@ -125,7 +124,7 @@ impl Demo<'_> {
         start: Vec3,
         arrival: Vec3,
         distance: Option<f32>,
-    ) -> Result<()> {
+    ) -> Result<Entity> {
         self.entity(
             "Arrival",
             Transform {
@@ -171,7 +170,7 @@ impl Demo<'_> {
             },
         )?;
         self.scene.set_script(camera, script)?;
-        Ok(())
+        Ok(camera)
     }
 
     fn finish(mut self) -> Result<SceneFile> {
@@ -277,7 +276,17 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
     demo.scene
         .set_script(item, ScriptComponent::new("scripts/save_demo_token.luau"))?;
     let arrival = Vec3::new(0.0, 1.0, 2.0);
-    demo.actor_and_camera(arrival, arrival, Some(2.7))?;
+    const WANTED_ARM: f32 = 2.7;
+    const INITIAL_ARM: f32 = 1.4;
+    let camera = demo.actor_and_camera(arrival, arrival, Some(WANTED_ARM))?;
+    let mut pose = *demo
+        .scene
+        .component::<Transform>(camera)
+        .expect("a newly authored camera has a transform");
+    // A transition can render this authored pose before the camera's first
+    // on_late_update. Keep that first frame in front of the closed door too.
+    pose.position -= pose.rotation * Vec3::Z * (WANTED_ARM - INITIAL_ARM);
+    demo.scene.set_transform(camera, pose)?;
     demo.finish()
 }
 

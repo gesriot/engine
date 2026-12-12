@@ -120,7 +120,7 @@ impl UiHost {
         scale: f32,
         accepts_input: bool,
     ) -> UiOutput {
-        let keyboard_before = self.context.egui_wants_keyboard_input();
+        let keyboard_before = self.context.text_edit_focused();
         let pointer_before = self.context.egui_is_using_pointer();
         if !accepts_input || !raw.focused {
             self.clear_focus();
@@ -179,8 +179,7 @@ impl UiHost {
         // click elsewhere), but its input still must not leak into the game.
         let capture = UiCapture {
             pointer: accepts_input && (pointer_before || self.context.egui_wants_pointer_input()),
-            keyboard: accepts_input
-                && (keyboard_before || self.context.egui_wants_keyboard_input()),
+            keyboard: accepts_input && (keyboard_before || self.context.text_edit_focused()),
         };
         UiOutput {
             output,
@@ -338,20 +337,55 @@ fn show_widget<'a>(
             value,
             min,
             max,
+            commit_on_release,
         } => {
-            let mut value = *value;
-            if ui
+            let event = ui
                 .push_id(id, |ui| {
-                    ui.add(egui::Slider::new(&mut value, *min..=*max).text(label))
+                    slider(ui, label, *value, *min..=*max, *commit_on_release)
                 })
-                .inner
-                .changed()
-            {
+                .inner;
+            if let Some(value) = event {
                 return Some((id, UiEvent::Number(value)));
             }
         }
     }
     None
+}
+
+fn slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    original: f32,
+    range: std::ops::RangeInclusive<f32>,
+    commit_on_release: bool,
+) -> Option<f32> {
+    let mut value = original;
+    if !commit_on_release {
+        let response = ui.add(egui::Slider::new(&mut value, range).text(label));
+        return response.changed().then_some(value);
+    }
+
+    // Keep the preview in this widget's host context. Lua sees only the
+    // committed value, so the UI scale and its hit boxes stay put while dragging.
+    let draft_id = ui.id().with("drag-preview");
+    let pointer_interacting =
+        ui.input(|input| input.pointer.primary_down() || input.pointer.any_released());
+    if pointer_interacting && let Some(draft) = ui.data(|data| data.get_temp::<f32>(draft_id)) {
+        value = draft;
+    }
+    let response = ui.add(
+        egui::Slider::new(&mut value, range)
+            .show_value(false)
+            .text(label),
+    );
+    ui.label(format!("{value:.2}"));
+    if response.is_pointer_button_down_on() {
+        ui.data_mut(|data| data.insert_temp(draft_id, value));
+        return None;
+    }
+    ui.data_mut(|data| data.remove::<f32>(draft_id));
+    ((response.changed() || response.clicked() || response.drag_stopped()) && value != original)
+        .then_some(value)
 }
 
 fn color([r, g, b, a]: [u8; 4]) -> Color32 {

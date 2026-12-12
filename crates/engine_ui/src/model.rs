@@ -86,6 +86,7 @@ pub enum Widget {
         value: f32,
         min: f32,
         max: f32,
+        commit_on_release: bool,
     },
 }
 
@@ -335,7 +336,8 @@ mod tests {
                 label: "".into(),
                 value: 1.0,
                 min: 2.0,
-                max: 1.0
+                max: 1.0,
+                commit_on_release: false,
             }),
             Err(UiError::SliderRange)
         );

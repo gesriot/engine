@@ -29,6 +29,7 @@ const STARTER_ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../../../fonts/README.md"),
     ),
     (".gitignore", b"*.recovered.ron\n"),
+    (".gitattributes", include_bytes!("../../../.gitattributes")),
 ];
 const DIRECTORIES: &[&str] = &[
     "assets",

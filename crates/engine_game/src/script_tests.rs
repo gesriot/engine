@@ -954,7 +954,11 @@ fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
     drive(&mut input);
     sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
     assert_eq!(position(&sim, actor)?, Vec3::ZERO);
-    assert!(!input.is_down(Key::W));
+    // The host retains the held Menu keys for UI but discards all of them
+    // when transferring back to Game, rather than resuming stale movement.
+    assert!(input.is_down(Key::W));
+    assert!(!input.just_pressed(Key::W));
+    input.reset();
     sim.presentation_mut().mode = engine_scripting::GameUiMode::Game;
     sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
     assert_eq!(position(&sim, actor)?, Vec3::ZERO);
@@ -999,5 +1003,46 @@ fn pause_requested_in_a_fixed_hook_does_not_queue_more_steps_for_resume() -> Res
     assert_eq!(position(&sim, actor)?, Vec3::new(1.0, 1.0, 0.0));
     sim.tick(FIXED_FRAME, &fixture.assets)?;
     assert_eq!(position(&sim, actor)?, Vec3::new(2.0, 2.0, 0.0));
+    Ok(())
+}
+
+#[test]
+fn menu_input_is_visible_only_to_ui_even_when_simulation_continues() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let actor = scene.spawn()?;
+    let script = fixture.attach(
+        &mut scene,
+        actor,
+        "menu_input",
+        r#"return {
+            on_update = function(self)
+                assert(not Input.action_just_pressed("menu"))
+                assert(not Input.is_key_down("Escape"))
+                assert(Input.axis("move_y") == 0)
+                self.entity:translate(1, 0, 0)
+            end,
+            on_fixed_update = function(self)
+                assert(not Input.action_pressed("menu"))
+                assert(Input.axis("move_y") == 0)
+                self.entity:translate(0, 1, 0)
+            end,
+            on_ui = function(self, ui)
+                assert(Input.action_just_pressed("menu"))
+                assert(Input.is_key_down("Escape"))
+                assert(Input.axis("move_y") == 1)
+                ui:panel("menu", "center"):text("menu action received")
+            end,
+        }"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.presentation_mut().mode = engine_scripting::GameUiMode::Menu;
+    let mut input = InputState::default();
+    input.press(Key::Escape);
+    input.press(Key::W);
+    sim.tick_with_input(FIXED_FRAME, &fixture.assets, &mut input)?;
+    assert!(!sim.is_script_faulted(script));
+    assert_eq!(position(&sim, actor)?, Vec3::new(1.0, 1.0, 0.0));
+    assert!(!sim.presentation().model.is_empty());
     Ok(())
 }

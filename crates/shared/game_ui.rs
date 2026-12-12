@@ -35,14 +35,7 @@ impl GameUi {
         Self {
             host,
             native,
-            renderer: egui_wgpu::Renderer::new(
-                &gpu.device,
-                format,
-                egui_wgpu::RendererOptions {
-                    dithering: false,
-                    ..Default::default()
-                },
-            ),
+            renderer: overlay_renderer(&gpu.device, format),
             keyboard: false,
         }
     }
@@ -113,51 +106,82 @@ impl GameUi {
         self.native.handle_platform_output_with_event_loop(
             window,
             event_loop,
-            output.platform_output,
+            std::mem::take(&mut output.platform_output),
         );
+        paint_overlay(
+            &gpu.device,
+            &gpu.queue,
+            encoder,
+            view,
+            size,
+            (&mut self.renderer, self.host.context()),
+            output,
+        );
+    }
+}
 
-        for (id, deltas) in output.textures_delta.set.drain() {
-            for delta in deltas {
-                self.renderer
-                    .update_texture(&gpu.device, &gpu.queue, id, &delta);
-            }
+pub(crate) fn overlay_renderer(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> egui_wgpu::Renderer {
+    debug_assert!(
+        !format.is_srgb(),
+        "egui coverage is composited in gamma space"
+    );
+    egui_wgpu::Renderer::new(
+        device,
+        format,
+        egui_wgpu::RendererOptions {
+            dithering: false,
+            ..Default::default()
+        },
+    )
+}
+
+pub(crate) fn paint_overlay(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    size: [u32; 2],
+    (renderer, context): (&mut egui_wgpu::Renderer, &egui::Context),
+    mut output: egui::FullOutput,
+) {
+    for (id, deltas) in output.textures_delta.set.drain() {
+        for delta in deltas {
+            renderer.update_texture(device, queue, id, &delta);
         }
-        if !output.shapes.is_empty() {
-            let screen = egui_wgpu::ScreenDescriptor {
-                size_in_pixels: size,
-                pixels_per_point: output.pixels_per_point,
-            };
-            let jobs = self
-                .host
-                .context()
-                .tessellate(output.shapes, screen.pixels_per_point);
-            let callbacks =
-                self.renderer
-                    .update_buffers(&gpu.device, &gpu.queue, encoder, &jobs, &screen);
-            debug_assert!(
-                callbacks.is_empty(),
-                "game widgets do not register paint callbacks"
-            );
-            let mut pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Game UI after tonemapping"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                })
-                .forget_lifetime();
-            self.renderer.render(&mut pass, &jobs, &screen);
-        }
-        for id in output.textures_delta.free.drain() {
-            self.renderer.free_texture(&id);
-        }
+    }
+    if !output.shapes.is_empty() {
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: size,
+            pixels_per_point: output.pixels_per_point,
+        };
+        let jobs = context.tessellate(output.shapes, screen.pixels_per_point);
+        let callbacks = renderer.update_buffers(device, queue, encoder, &jobs, &screen);
+        debug_assert!(
+            callbacks.is_empty(),
+            "game widgets do not register paint callbacks"
+        );
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Game UI after tonemapping"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &jobs, &screen);
+    }
+    for id in output.textures_delta.free.drain() {
+        renderer.free_texture(&id);
     }
 }
 

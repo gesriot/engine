@@ -2,6 +2,7 @@
 
 mod api;
 mod blueprint;
+mod budget;
 mod commands;
 mod game;
 mod input_actions;
