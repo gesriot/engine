@@ -201,6 +201,12 @@ impl EditorState {
         } else {
             let start = Instant::now();
             self.editor_scene.propagate_transforms();
+            self.editor_scene.update_animation_poses(
+                &self.assets,
+                raw_dt.min(engine_core::MAX_FRAME_DELTA).as_secs_f32(),
+                false,
+            );
+            self.editor_scene.apply_bone_attachments();
             Ok(SimulationTimings {
                 hierarchy: start.elapsed(),
                 ..Default::default()
@@ -349,6 +355,9 @@ impl EditorState {
     }
 
     fn install_scene(&mut self, scene: Scene, path: Option<AssetPath>) {
+        // Loading a scene replaces the AssetServer; the old model handles
+        // must never be resolved through the new server's indices.
+        self.asset_browser.clear_model_selection_cache();
         self.editor_scene = scene;
         self.scene_path = path;
         self.selected = None;
@@ -796,6 +805,93 @@ mod tests {
             rotation: Quat::from_rotation_x(0.31),
             scale: Vec3::new(0.75, 1.25, 0.5),
         }
+    }
+
+    #[test]
+    fn edit_mode_previews_the_selected_clip_without_editing_the_scene() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let asset_path: AssetPath = "arm.glb".parse()?;
+        std::fs::write(
+            root.path().join("arm.glb"),
+            crate::asset_browser::skinned_arm_fixture::skinned_arm_glb(),
+        )?;
+        let mut state = EditorState::with_root(root.path(), LogBuffer::new(8))?;
+        let model = state.assets.load_gltf_model(&asset_path)?;
+        let entity = state.scene_mut().spawn()?;
+        let uuid = state.scene().uuid(entity).context("fixture entity UUID")?;
+        let mut animator = engine_scene::Animator::new(model, 0, 0);
+        animator.clip = "bend".into();
+        state.scene_mut().set_animator(entity, animator)?;
+        let authored = state.serialize(uuid, "Animator")?;
+        let frame = Duration::from_millis(80);
+        let sample = |state: &EditorState| -> Result<Mat4> {
+            let pose = state
+                .scene()
+                .render_skin_pose(entity)
+                .context("preview skin pose")?;
+            pose.palette().get(1).copied().context("preview elbow")
+        };
+        let mut input = InputState::default();
+        state.update_scene(frame, &mut input)?;
+        let first = sample(&state)?;
+        state.update_scene(frame, &mut input)?;
+        assert_eq!(
+            sample(&state)?,
+            first,
+            "Edit holds at the clip's first frame"
+        );
+
+        state.scene_mut().set_animation_preview(entity, true)?;
+        state.update_scene(frame, &mut input)?;
+        state.update_scene(frame, &mut input)?;
+        assert_ne!(sample(&state)?, first);
+        assert_eq!(state.mode(), EditorMode::Edit);
+        assert!(!state.title().starts_with('*'));
+        assert_eq!(state.serialize(uuid, "Animator")?, authored);
+
+        state.scene_mut().set_animation_preview(entity, false)?;
+        state.update_scene(frame, &mut input)?;
+        assert_eq!(sample(&state)?, first);
+        Ok(())
+    }
+
+    #[test]
+    fn authored_bone_attachment_offset_edit_round_trips_through_undo_redo() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let owner = state.scene_mut().spawn()?;
+        let owner = state.scene().uuid(owner).context("owner UUID")?;
+        let prop = state.scene_mut().spawn()?;
+        let uuid = state.scene().uuid(prop).context("prop UUID")?;
+        let before = engine_scene::BoneAttachment {
+            owner,
+            bone: "Elbow".into(),
+            ..Default::default()
+        };
+        state
+            .scene_mut()
+            .set_bone_attachment(prop, before.clone())?;
+        state.begin_edit(uuid, "BoneAttachment")?;
+        let mut after = before.clone();
+        after.offset.position = Vec3::new(0.0, 0.1, 0.2);
+        state.scene_mut().set_bone_attachment(prop, after.clone())?;
+        state.finish_edit()?;
+        state.undo_or_redo(false)?;
+        assert_eq!(
+            state
+                .scene()
+                .component::<engine_scene::BoneAttachment>(prop)
+                .as_deref(),
+            Some(&before)
+        );
+        state.undo_or_redo(true)?;
+        assert_eq!(
+            state
+                .scene()
+                .component::<engine_scene::BoneAttachment>(prop)
+                .as_deref(),
+            Some(&after)
+        );
+        Ok(())
     }
 
     #[test]

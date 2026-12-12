@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use engine_assets::AssetPath;
+use engine_assets::{AnimationClip, AssetError, AssetPath, AssetServer, GltfModel, Handle};
 
 use crate::{blueprint, dialogue, hierarchy::HierarchyDrag};
 
@@ -42,6 +42,7 @@ pub(crate) struct AssetBrowser {
     directory: PathBuf,
     listing: io::Result<DirectoryListing>,
     selected: Option<AssetPath>,
+    selected_model: Option<Result<Option<Handle<GltfModel>>, String>>,
 }
 
 impl AssetBrowser {
@@ -51,6 +52,7 @@ impl AssetBrowser {
             directory: PathBuf::new(),
             listing: Ok(DirectoryListing::default()),
             selected: None,
+            selected_model: None,
         };
         browser.refresh();
         browser
@@ -64,7 +66,11 @@ impl AssetBrowser {
         self.selected.as_ref()
     }
 
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> Option<AssetAction> {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        assets: &mut AssetServer,
+    ) -> Option<AssetAction> {
         ui.heading("Asset Browser");
         ui.label(self.root.display().to_string());
         let mut next_directory = None;
@@ -110,8 +116,9 @@ impl AssetBrowser {
                                     response.dnd_set_drag_payload(AssetDrag(path.clone()));
                                 }
                             }
-                            if response.clicked() {
+                            if response.clicked() && self.selected.as_ref() != Some(path) {
                                 self.selected = Some(path.clone());
+                                self.selected_model = None;
                             }
                         }
                     }
@@ -141,6 +148,22 @@ impl AssetBrowser {
             && ui.button("Open Prefab").clicked()
         {
             return Some(AssetAction::OpenPrefab(path.clone()));
+        }
+        if let Some(clips) = self.selected_clips(assets) {
+            match clips {
+                Ok([]) => {
+                    ui.weak("No animation clips.");
+                }
+                Ok(clips) => {
+                    ui.strong("Animation clips");
+                    for clip in clips {
+                        ui.label(format!("{} ({:.2} s)", clip.name(), clip.duration()));
+                    }
+                }
+                Err(error) => {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+            }
         }
         let selection = self.selected().filter(|path| is_gltf(path));
         if ui
@@ -175,7 +198,38 @@ impl AssetBrowser {
         None
     }
 
+    /// Loading a selected asset is a single operation; do not retry an
+    /// invalid file on every UI frame. Selecting another file or Refresh
+    /// discards the previous result.
+    fn selected_clips<'a>(
+        &'a mut self,
+        assets: &'a mut AssetServer,
+    ) -> Option<Result<&'a [AnimationClip], &'a str>> {
+        let path = self.selected.as_ref().filter(|path| is_gltf(path))?;
+        let handle =
+            self.selected_model
+                .get_or_insert_with(|| match assets.load_gltf_model(path) {
+                    Ok(handle) => Ok(Some(handle)),
+                    // Valid static documents do not allocate a model animation asset.
+                    Err(AssetError::MissingGltfSubAsset(_)) => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                });
+        Some(match handle {
+            Ok(None) => Ok(&[]),
+            Ok(Some(handle)) => assets
+                .gltf_model(*handle)
+                .map(GltfModel::clips)
+                .ok_or("Selected glTF model is no longer available."),
+            Err(error) => Err(error.as_str()),
+        })
+    }
+
+    pub(crate) fn clear_model_selection_cache(&mut self) {
+        self.selected_model = None;
+    }
+
     pub(crate) fn refresh(&mut self) {
+        self.clear_model_selection_cache();
         self.listing = list_directory(&self.root, &self.directory);
         if let Ok(listing) = &self.listing {
             for (path, reason) in &listing.skipped {
@@ -284,8 +338,56 @@ fn to_asset_path(relative: &Path) -> Option<AssetPath> {
 }
 
 #[cfg(test)]
+#[path = "../../engine_assets/tests/support/skinned_arm.rs"]
+pub(crate) mod skinned_arm_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_retries_an_invalid_selected_model_and_lists_its_clips() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let file = root.path().join("arm.glb");
+        fs::write(&file, b"not a glTF")?;
+        let mut browser = AssetBrowser::new(root.path().to_owned());
+        let mut assets = AssetServer::with_root(root.path())?;
+        browser.selected = Some("arm.glb".parse()?);
+        assert!(
+            browser
+                .selected_clips(&mut assets)
+                .is_some_and(|r| r.is_err())
+        );
+        fs::write(file, skinned_arm_fixture::skinned_arm_glb())?;
+        // A bad file should not be retried on every egui frame.
+        assert!(
+            browser
+                .selected_clips(&mut assets)
+                .is_some_and(|r| r.is_err())
+        );
+        browser.refresh();
+        let clips = browser
+            .selected_clips(&mut assets)
+            .ok_or_else(|| anyhow::anyhow!("selected glTF"))?
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        assert!(clips.iter().any(|clip| clip.name() == "idle"));
+        assert!(
+            clips
+                .iter()
+                .any(|clip| clip.name() == "bend" && clip.duration() == 1.0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn static_gltf_is_listed_without_an_animation_error() -> anyhow::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut browser = AssetBrowser::new(root.clone());
+        let mut assets = AssetServer::with_root(&root)?;
+        browser.selected = Some("models/test_assembly.glb".parse()?);
+        assert!(matches!(browser.selected_clips(&mut assets), Some(Ok([]))));
+        Ok(())
+    }
 
     #[test]
     fn listing_sorts_folders_then_supported_visible_files_and_produces_relative_paths()

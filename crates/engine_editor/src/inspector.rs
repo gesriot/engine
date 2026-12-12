@@ -2,14 +2,15 @@ use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
-    AudioSource, CameraComponent, CharacterController, ColliderComponent, ColliderShape,
-    EnvironmentComponent, Interactable, Interactor, LightComponent, LightKind, MeshComponent,
-    RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform, Uuid,
+    Animator, AudioSource, BoneAttachment, CameraComponent, CharacterController, ColliderComponent,
+    ColliderShape, EnvironmentComponent, Interactable, Interactor, LightComponent, LightKind,
+    MeshComponent, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform, Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
 use crate::state::EditorState;
 
+mod animation;
 mod script_props;
 
 #[derive(Clone, Copy)]
@@ -19,7 +20,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 14],
+    entries: [InspectorEntry; 16],
 }
 
 impl Default for InspectorRegistry {
@@ -75,6 +76,14 @@ impl Default for InspectorRegistry {
                     draw: draw_interactor,
                 },
                 InspectorEntry {
+                    name: "Animator",
+                    draw: animation::draw_animator,
+                },
+                InspectorEntry {
+                    name: "BoneAttachment",
+                    draw: animation::draw_bone_attachment,
+                },
+                InspectorEntry {
                     name: "AudioSource",
                     draw: draw_audio_source,
                 },
@@ -93,6 +102,7 @@ impl Default for InspectorRegistry {
 #[derive(Default)]
 pub(crate) struct InspectorSession {
     euler: EulerCache,
+    attachment_euler: EulerCache,
     mesh: Option<MeshFields>,
     environment: Option<EnvironmentFields>,
     collider_path: Option<(Uuid, String, String)>,
@@ -191,6 +201,8 @@ enum Update {
     Interactable(Interactable),
     Interactor(Interactor),
     Audio(AudioSource),
+    Animator(Animator),
+    BoneAttachment(BoneAttachment),
     Collider(ColliderComponent),
     ColliderPath(ColliderComponent, String),
     Camera(CameraComponent),
@@ -296,6 +308,8 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Interactable(config) => state.scene_mut().set_interactable(entity, config)?,
                     Update::Interactor(config) => state.scene_mut().set_interactor(entity, config)?,
                     Update::Audio(source) => state.scene_mut().set_audio_source(entity, source)?,
+                    Update::Animator(animator) => state.scene_mut().set_animator(entity, animator)?,
+                    Update::BoneAttachment(attachment) => state.scene_mut().set_bone_attachment(entity, attachment)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
                     Update::Collider(collider) => state.scene_mut().set_collider(entity, collider)?,
                     Update::Character(character) => state.scene_mut().set_character_controller(entity, character)?,

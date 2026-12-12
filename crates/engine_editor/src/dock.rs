@@ -530,7 +530,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Stats => return self.stats_panel.show(ui),
             Tab::GameState => return game_state::show(ui, self.editor.simulation()),
             Tab::Assets => {
-                let request = match self.editor.asset_browser.show(ui) {
+                let request = match self.editor.asset_browser.show(ui, &mut self.editor.assets) {
                     Some(AssetAction::Import(path)) => {
                         if let Err(error) = self.editor.import_gltf(&path, None) {
                             tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");

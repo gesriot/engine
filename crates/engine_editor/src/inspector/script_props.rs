@@ -256,7 +256,7 @@ fn draw_entity(ui: &mut Ui, scene: &Scene, selected: Option<Uuid>) -> Option<Scr
         .map(ScriptPropValue::Entity)
 }
 
-fn entity_label(scene: &Scene, uuid: Uuid) -> String {
+pub(super) fn entity_label(scene: &Scene, uuid: Uuid) -> String {
     let Some(entity) = scene.entity_by_uuid(uuid) else {
         return format!("Missing entity ({uuid})");
     };

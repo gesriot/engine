@@ -1,0 +1,277 @@
+use anyhow::{Context, Result};
+use egui::{ComboBox, Ui};
+use engine_assets::{AssetServer, SkinData};
+use engine_scene::{Animator, BoneAttachment, Scene, Uuid};
+
+use crate::{hierarchy::HierarchyDrag, state::EditorMode};
+
+use super::{Edit, EditorState, Update, drag_float, drag_vec3, script_props::entity_label};
+
+pub(super) fn draw_animator(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let entity = state.resolve(uuid)?;
+    let mut animator = (*state
+        .scene()
+        .component::<Animator>(entity)
+        .context("registered Animator is present")?)
+    .clone();
+    if animator.is_skin_follower() {
+        ui.weak(
+            "This primitive shares the parent node's Animator. Edit the parent to change playback.",
+        );
+        return Ok(Edit::default());
+    }
+    let Some(handle) = animator.model() else {
+        ui.weak("Import a skinned glTF model to bind a skeleton.");
+        return Ok(Edit::default());
+    };
+    let Some(model) = state.assets.gltf_model(handle) else {
+        ui.weak("The bound glTF model is not available.");
+        return Ok(Edit::default());
+    };
+    if let Some(path) = state.assets.gltf_model_path(handle) {
+        ui.weak(path.to_string());
+    }
+
+    let mut edit = Edit::default();
+    let mut changed = false;
+    let unset = model.clips().first().map_or_else(
+        || "Bind pose".to_owned(),
+        |first| format!("First clip ({})", first.name()),
+    );
+    ui.horizontal(|ui| {
+        ui.label("Default clip");
+        let caption = if animator.clip.is_empty() {
+            &unset
+        } else {
+            &animator.clip
+        };
+        ComboBox::from_id_salt("default-clip")
+            .selected_text(caption)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(animator.clip.is_empty(), unset.as_str())
+                    .clicked()
+                    && !animator.clip.is_empty()
+                {
+                    animator.clip.clear();
+                    changed = true;
+                }
+                for clip in model.clips() {
+                    if ui
+                        .selectable_label(animator.clip == clip.name(), clip.name())
+                        .clicked()
+                        && animator.clip != clip.name()
+                    {
+                        clip.name().clone_into(&mut animator.clip);
+                        changed = true;
+                    }
+                }
+            });
+    });
+    if !animator.clip.is_empty() && model.clip(&animator.clip).is_none() {
+        ui.colored_label(ui.visuals().error_fg_color, "The default clip is missing.");
+    }
+    let mut speed = animator.speed;
+    if drag_float(ui, "Speed", &mut speed, 0.02, &mut edit) && speed.is_finite() {
+        animator.speed = speed;
+        changed = true;
+    }
+    let mut phase = animator.start_time;
+    if drag_float(ui, "Start time (s)", &mut phase, 0.01, &mut edit) && phase.is_finite() {
+        animator.start_time = phase.max(0.0);
+        changed = true;
+    }
+    changed |= ui.checkbox(&mut animator.looping, "Loop").changed();
+    changed |= ui
+        .checkbox(&mut animator.autoplay, "Autoplay in Play")
+        .changed();
+
+    if let Some(playback) = state.scene().animation(entity) {
+        ui.weak(format!("{} · {:.2} s", playback.name, playback.time));
+    }
+    if state.mode() == EditorMode::Edit {
+        let preview = state.scene().animation_preview(entity);
+        let caption = if preview {
+            "Stop Preview"
+        } else {
+            "Preview Clip"
+        };
+        let available = if animator.clip.is_empty() {
+            !model.clips().is_empty()
+        } else {
+            model.clip(&animator.clip).is_some()
+        };
+        if ui
+            .add_enabled(preview || available, egui::Button::new(caption))
+            .clicked()
+        {
+            state.scene_mut().set_animation_preview(entity, !preview)?;
+        }
+        if !available && !preview {
+            ui.weak("Choose a default clip to preview it in Edit mode.");
+        }
+    }
+    if changed {
+        edit.update = Some(Update::Animator(animator));
+    }
+    Ok(edit)
+}
+
+pub(super) fn draw_bone_attachment(
+    ui: &mut Ui,
+    state: &mut EditorState,
+    uuid: Uuid,
+) -> Result<Edit> {
+    let entity = state.resolve(uuid)?;
+    let mut value = (*state
+        .scene()
+        .component::<BoneAttachment>(entity)
+        .context("registered BoneAttachment is present")?)
+    .clone();
+    let mut edit = Edit::default();
+    let mut changed = false;
+    if let Some(owner) = draw_owner(ui, state, uuid, value.owner) {
+        value.owner = owner;
+        // If both characters use the same named socket, keep it selected.
+        match attachment_skin(state.scene(), &state.assets, owner) {
+            Some(skin) if skin.joints().iter().any(|joint| joint.name == value.bone) => {}
+            Some(skin) => {
+                value.bone.clear();
+                if let Some(first) = skin.joints().first() {
+                    value.bone.clone_from(&first.name);
+                }
+            }
+            None => value.bone.clear(),
+        }
+        changed = true;
+    }
+    if let Some(skin) = attachment_skin(state.scene(), &state.assets, value.owner) {
+        ui.horizontal(|ui| {
+            ui.label("Bone");
+            ComboBox::from_id_salt("attachment-bone")
+                .selected_text(if value.bone.is_empty() {
+                    "Choose bone"
+                } else {
+                    &value.bone
+                })
+                .show_ui(ui, |ui| {
+                    for joint in skin.joints() {
+                        if ui
+                            .selectable_label(value.bone == joint.name, &joint.name)
+                            .clicked()
+                            && value.bone != joint.name
+                        {
+                            value.bone.clone_from(&joint.name);
+                            changed = true;
+                        }
+                    }
+                });
+        });
+        if !value.bone.is_empty() && !skin.joints().iter().any(|joint| joint.name == value.bone) {
+            ui.colored_label(ui.visuals().error_fg_color, "The selected bone is missing.");
+        }
+    } else if value.owner.is_nil() {
+        ui.weak("Choose a skinned owner to select a bone.");
+    } else {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            "The owner or its skeleton is unavailable.",
+        );
+    }
+    let original = value.offset;
+    let cache = &mut state.inspector_session.attachment_euler;
+    let mut angles = cache.angles(uuid, value.offset.rotation);
+    changed |= drag_vec3(
+        ui,
+        "Position offset (m)",
+        &mut value.offset.position,
+        0.01,
+        &mut edit,
+    );
+    if drag_vec3(ui, "Rotation offset (°)", &mut angles, 0.5, &mut edit) && angles.is_finite() {
+        value.offset.rotation = cache.set_angles(uuid, angles);
+        changed = true;
+    }
+    changed |= drag_vec3(ui, "Scale offset", &mut value.offset.scale, 0.01, &mut edit);
+    if !value.offset.position.is_finite() {
+        value.offset.position = original.position;
+    }
+    if !value.offset.scale.is_finite() {
+        value.offset.scale = original.scale;
+    }
+    if changed {
+        edit.update = Some(Update::BoneAttachment(value));
+    }
+    Ok(edit)
+}
+
+fn attachment_skin<'a>(
+    scene: &Scene,
+    assets: &'a AssetServer,
+    owner: Uuid,
+) -> Option<&'a SkinData> {
+    let entity = scene.entity_by_uuid(owner)?;
+    let animator = scene.component::<Animator>(entity)?;
+    if animator.is_skin_follower() {
+        return None;
+    }
+    assets
+        .gltf_model(animator.model()?)?
+        .skins()
+        .get(animator.skin_index())
+}
+
+fn draw_owner(ui: &mut Ui, state: &EditorState, entity: Uuid, selected: Uuid) -> Option<Uuid> {
+    let scene = state.scene();
+    let mut next = None;
+    ui.label("Owner");
+    let caption = if selected.is_nil() {
+        "None".to_owned()
+    } else {
+        entity_label(scene, selected)
+    };
+    let response = ComboBox::from_id_salt("attachment-owner")
+        .selected_text(caption)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(selected.is_nil(), "None").clicked() {
+                next = Some(Uuid::nil());
+            }
+            let mut nodes = scene.roots().iter().rev().copied().collect::<Vec<_>>();
+            while let Some(node) = nodes.pop() {
+                if let Some(owner) = scene.uuid(node)
+                    && owner != entity
+                    && attachment_skin(scene, &state.assets, owner).is_some()
+                    && ui
+                        .push_id(owner, |ui| {
+                            ui.selectable_label(selected == owner, entity_label(scene, owner))
+                                .on_hover_text(owner.to_string())
+                        })
+                        .inner
+                        .clicked()
+                {
+                    next = Some(owner);
+                }
+                if let Some(children) = scene.children(node) {
+                    nodes.extend(children.0.iter().rev().copied());
+                }
+            }
+        })
+        .response
+        .on_hover_text("Choose an entity with a bound Animator or drag it here from Hierarchy.");
+    if let Some(HierarchyDrag::Entity(owner)) =
+        response.dnd_hover_payload::<HierarchyDrag>().as_deref()
+        && *owner != entity
+        && attachment_skin(scene, &state.assets, *owner).is_some()
+    {
+        ui.painter().rect_stroke(
+            response.rect,
+            ui.visuals().widgets.hovered.corner_radius,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+        if response.dnd_release_payload::<HierarchyDrag>().is_some() {
+            next = Some(*owner);
+        }
+    }
+    next.filter(|candidate| *candidate != selected)
+}
