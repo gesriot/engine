@@ -4,7 +4,12 @@ use egui::{Button, Sense, Ui};
 use engine_assets::AssetPath;
 use engine_scene::{Tag, Uuid};
 
-use crate::state::{EditorState, Primitive};
+use crate::{
+    asset_browser::AssetDrag,
+    prefab_editor,
+    state::{EditorMode, EditorState, Primitive},
+    toolbar,
+};
 
 #[derive(Default)]
 pub(crate) struct Hierarchy {
@@ -31,6 +36,8 @@ pub(crate) enum HierarchyAction {
     Delete(Uuid),
     Move(Uuid, Option<Uuid>),
     Import(AssetPath, Option<Uuid>),
+    Instantiate(AssetPath, Option<Uuid>),
+    CreatePrefab(Uuid),
 }
 
 impl Hierarchy {
@@ -53,6 +60,13 @@ impl Hierarchy {
             let children = state.scene().children(entity);
             let tag = state.scene().component::<Tag>(entity);
             let name = tag.as_ref().map_or("Entity", |tag| tag.0.as_str());
+            let prefab = state.scene().prefab_node(entity);
+            let locked = prefab.is_some_and(|node| node.root_uuid != uuid);
+            let row_name = match prefab {
+                Some(_) if locked => format!("[Node] {name}").into(),
+                Some(_) => format!("[Prefab] {name}").into(),
+                None => egui::WidgetText::from(name),
+            };
             ui.push_id(uuid, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(14.0 * depth.min(40) as f32);
@@ -69,22 +83,25 @@ impl Hierarchy {
                         ui.add_space(18.0);
                     }
                     let response = ui.add(
-                        Button::selectable(state.selected == Some(uuid), name)
+                        Button::selectable(state.selected == Some(uuid), row_name)
                             .sense(Sense::click_and_drag())
                             .min_size(egui::vec2(
                                 ui.available_width(),
                                 ui.spacing().interact_size.y,
                             )),
                     );
+                    // A prefab member cannot move, but dragging it onto an
+                    // Inspector entity field is a valid way to reference it.
                     response.dnd_set_drag_payload(HierarchyDrag::Entity(uuid));
                     if response.clicked() {
                         actions.push(HierarchyAction::Select(uuid));
                     }
-                    if let Some(child) = response.dnd_release_payload::<HierarchyDrag>() {
-                        actions.push(child.drop_action(Some(uuid)));
+                    let hovered = is_drop_target(&response);
+                    if let Some(drop) = take_drop(&response, Some(uuid)) {
+                        actions.push(drop);
                         self.collapsed.remove(&uuid);
                     }
-                    if response.dnd_hover_payload::<HierarchyDrag>().is_some() {
+                    if hovered {
                         ui.painter().rect_stroke(
                             response.rect,
                             3.0,
@@ -101,7 +118,17 @@ impl Hierarchy {
                         }
                         if ui
                             .add_enabled(
-                                state.scene().parent(entity).is_some(),
+                                state.mode() == EditorMode::Edit && prefab.is_none(),
+                                Button::new("Create Prefab"),
+                            )
+                            .clicked()
+                        {
+                            actions.push(HierarchyAction::CreatePrefab(uuid));
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                !locked && state.scene().parent(entity).is_some(),
                                 Button::new("Unparent"),
                             )
                             .clicked()
@@ -109,7 +136,11 @@ impl Hierarchy {
                             actions.push(HierarchyAction::Move(uuid, None));
                             ui.close();
                         }
-                        if ui.button("Delete").clicked() {
+                        if ui
+                            .add_enabled(!locked, Button::new("Delete"))
+                            .on_disabled_hover_text("Unpack the instance first.")
+                            .clicked()
+                        {
                             actions.push(HierarchyAction::Delete(uuid));
                             ui.close();
                         }
@@ -128,8 +159,8 @@ impl Hierarchy {
             Sense::click(),
         );
         empty.context_menu(|ui| create_menu(ui, &mut actions));
-        if let Some(child) = empty.dnd_release_payload::<HierarchyDrag>() {
-            actions.push(child.drop_action(None));
+        if let Some(drop) = take_drop(&empty, None) {
+            actions.push(drop);
         }
         actions
     }
@@ -146,6 +177,13 @@ impl Hierarchy {
                 }
                 HierarchyAction::Delete(uuid) => state.delete_entity(uuid),
                 HierarchyAction::Import(path, parent) => state.import_gltf(&path, parent),
+                HierarchyAction::Instantiate(path, parent) => {
+                    state.instantiate_prefab(&path, parent, glam::Vec3::ZERO)
+                }
+                HierarchyAction::CreatePrefab(uuid) => {
+                    state.queue_prefab_document(toolbar::Action::CreatePrefab(uuid));
+                    Ok(())
+                }
                 HierarchyAction::Move(uuid, parent) => {
                     if let Err(error) = state.reparent(uuid, parent) {
                         tracing::warn!(%error, "Hierarchy move rejected");
@@ -158,6 +196,27 @@ impl Hierarchy {
             }
         }
     }
+}
+
+fn is_drop_target(response: &egui::Response) -> bool {
+    response.dnd_hover_payload::<HierarchyDrag>().is_some()
+        || response
+            .dnd_hover_payload::<AssetDrag>()
+            .is_some_and(|asset| prefab_editor::is_prefab(&asset.0))
+}
+
+fn take_drop(response: &egui::Response, parent: Option<Uuid>) -> Option<HierarchyAction> {
+    if response.dnd_hover_payload::<HierarchyDrag>().is_some() {
+        return response
+            .dnd_release_payload::<HierarchyDrag>()
+            .map(|drag| drag.drop_action(parent));
+    }
+    (response
+        .dnd_hover_payload::<AssetDrag>()
+        .is_some_and(|asset| prefab_editor::is_prefab(&asset.0)))
+    .then(|| response.dnd_release_payload::<AssetDrag>())
+    .flatten()
+    .map(|asset| HierarchyAction::Instantiate(asset.0.clone(), parent))
 }
 
 fn create_menu(ui: &mut Ui, actions: &mut Vec<HierarchyAction>) {

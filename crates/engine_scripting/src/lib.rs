@@ -16,5 +16,8 @@ pub use blueprint::{
     PinRef, PinType, StateVariable, Value, ValueType, compile,
 };
 pub use game::{GameApi, GameCommand};
-pub use props::{ScriptPropSchema, read_script_props};
+pub use props::{
+    ScriptPropSchema, materialize_flattened_prefab_defaults, materialize_prefab_entity_defaults,
+    read_script_props,
+};
 pub use vm::{ScriptPhase, ScriptRuntime, ScriptingError};

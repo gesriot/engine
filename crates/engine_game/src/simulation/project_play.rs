@@ -18,7 +18,7 @@ use engine_scene::{
 use engine_scripting::{GameCommand, ScriptContext, ScriptRuntime};
 use glam::Vec3;
 
-use super::{FIXED_SECONDS, Simulation, SimulationError};
+use super::{FIXED_SECONDS, Simulation, SimulationError, TickAssets};
 
 pub(super) struct ProjectPlay {
     start: AssetPath,
@@ -29,6 +29,7 @@ pub(super) struct ProjectPlay {
     pub(super) pending_spawn: Option<Uuid>,
     revision: u64,
     runtime_camera_required: bool,
+    prefab_watcher: crate::PrefabWatcher,
 }
 
 struct PreparedScene {
@@ -65,6 +66,7 @@ impl Simulation {
             pending_spawn: None,
             revision: 0,
             runtime_camera_required: false,
+            prefab_watcher: crate::PrefabWatcher::default(),
         });
         simulation
     }
@@ -115,7 +117,14 @@ impl Simulation {
         assets: &mut AssetServer,
         input: &mut InputState<Key>,
     ) -> Result<(), SimulationError> {
-        self.tick_with_input(raw_dt, assets, input)?;
+        // Publish authored prefab changes before the first gameplay hook of
+        // the frame, never while Luau or Rapier is borrowing the document.
+        if let (Some(project), Some(context)) = (&mut self.project, &mut self.context)
+            && project.prefab_watcher.refresh(&mut context.scene, assets) > 0
+        {
+            project.revision = project.revision.wrapping_add(1);
+        }
+        self.tick_with_assets_and_input(raw_dt, TickAssets::Project(assets), input)?;
         self.finish_project_tick(assets);
         Ok(())
     }
@@ -222,11 +231,12 @@ impl Simulation {
 
     fn capture_scene(&self, assets: &AssetServer) -> Result<SceneSnapshot, SimulationError> {
         let scene = self.scene();
-        let file = SceneFile::from_scene(
+        let mut file = SceneFile::from_scene_flattened(
             scene,
             &SerializeContext { assets },
             &ComponentRegistry::new(),
         )?;
+        engine_scripting::materialize_flattened_prefab_defaults(scene, &mut file, assets.root())?;
         let scripts = match &self.scripts {
             Some(scripts) => scripts.capture_script_states(scene)?,
             None => BTreeMap::new(),
@@ -361,6 +371,7 @@ impl Simulation {
         project.active = active;
         project.camera = prepared.camera;
         project.pending_spawn = spawn;
+        project.prefab_watcher.reset();
         project.revision = project.revision.wrapping_add(1);
     }
 }

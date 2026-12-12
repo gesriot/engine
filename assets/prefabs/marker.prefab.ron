@@ -1,0 +1,59 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000210",
+            parent: None,
+            components: {
+                "Tag": "Marker",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000211",
+            parent: Some("00000000-0000-0000-0000-000000000210"),
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Globe",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.25,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.5,
+                        0.5,
+                        0.5,
+                    ],
+                },
+            },
+        ),
+    ],
+)

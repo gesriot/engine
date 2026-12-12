@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
+use engine_assets::{AssetPath, AssetServer};
 use engine_physics::PhysicsWorld;
 use engine_scene::{
-    Entity, RigidBodyComponent, RigidBodyKind, Scene, SceneError, Tag, Transform, Uuid,
+    ComponentRegistry, DeserializeContext, Entity, PrefabAsset, PrefabInstance, RigidBodyComponent,
+    RigidBodyKind, Scene, SceneError, Tag, Transform, Uuid, prefab_node_uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -69,6 +71,11 @@ enum Pending {
         uuid: Uuid,
         name: String,
     },
+    SpawnPrefab {
+        prefab: PrefabAsset,
+        instance: PrefabInstance,
+        script: Option<Uuid>,
+    },
     Mutate {
         uuid: Uuid,
         action: Mutation,
@@ -110,6 +117,28 @@ impl CommandBuffer {
         self.reserved.contains(&uuid)
     }
 
+    pub(crate) fn reserve_prefab(
+        &mut self,
+        scene: &Scene,
+        path: AssetPath,
+        prefab: PrefabAsset,
+        transform: Transform,
+        script: Option<Uuid>,
+    ) -> Uuid {
+        loop {
+            let instance_uuid = Uuid::new_v4();
+            let root = prefab_node_uuid(instance_uuid, prefab.source_root());
+            if scene.entity_by_uuid(root).is_none() && self.reserved.insert(root) {
+                self.pending.push(Pending::SpawnPrefab {
+                    prefab,
+                    instance: PrefabInstance::new(instance_uuid, path, transform),
+                    script,
+                });
+                return root;
+            }
+        }
+    }
+
     pub(crate) fn queue_or_apply(
         &mut self,
         scene: &mut Scene,
@@ -133,7 +162,11 @@ impl CommandBuffer {
         Ok(())
     }
 
-    pub(crate) fn flush(&mut self, scene: &mut Scene) -> Result<(), SceneError> {
+    pub(crate) fn flush(
+        &mut self,
+        scene: &mut Scene,
+        mut assets: Option<&mut AssetServer>,
+    ) -> Result<(), SceneError> {
         // No VM hook runs while this queue is drained. Keep its allocation
         // and all reserved UUIDs invisible until actual creation in Scene.
         self.reserved.clear();
@@ -147,6 +180,30 @@ impl CommandBuffer {
                         }
                         scene.set_tag(entity, Tag(name))
                     })
+                }
+                Pending::SpawnPrefab {
+                    prefab,
+                    instance,
+                    script,
+                } => {
+                    if let Some(assets) = assets.as_deref_mut() {
+                        match scene.instantiate_prefab(
+                            &prefab,
+                            instance,
+                            None,
+                            &mut DeserializeContext::new(assets),
+                            &ComponentRegistry::new(),
+                        ) {
+                            Ok(entity) if self.late_update => self.late_edits.push(entity),
+                            Ok(_) => {}
+                            Err(error) => tracing::error!(
+                                ?script,
+                                %error,
+                                "Scene.spawn_prefab could not complete"
+                            ),
+                        }
+                    }
+                    Ok(())
                 }
                 Pending::Mutate {
                     uuid,

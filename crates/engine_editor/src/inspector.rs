@@ -175,6 +175,9 @@ pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
 fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
     let entity = state.resolve(uuid)?;
     ui.push_id(uuid, |ui| -> Result<()> {
+        if crate::prefab_editor::show_inspector(ui, state, uuid)? {
+            return Ok(());
+        }
         ui.weak(uuid.to_string());
         let names = state
             .components

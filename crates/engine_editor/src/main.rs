@@ -12,6 +12,7 @@ mod gizmo;
 mod hierarchy;
 mod inspector;
 mod launch;
+mod prefab_editor;
 mod state;
 mod stats;
 mod toolbar;
@@ -428,6 +429,27 @@ impl EditorWindow {
                 .and_then(|entity| state.scene().uuid(entity));
             if let Err(error) = state.select_from_viewport(selection) {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
+            }
+        }
+        if let Some((path, uv)) = self.dock.take_prefab_drop() {
+            let frame = self.last_pick_frame.filter(|frame| {
+                frame.mode == state.mode() && frame.scene_revision == state.scene_revision()
+            });
+            let aspect = gizmo::target_aspect(interaction.pixels, max_dimension);
+            let view_projection = frame.map_or_else(
+                || EditorCamera::projection(aspect) * self.camera.view(),
+                |frame| frame.view_projection,
+            );
+            let position = PickingRay::from_viewport(view_projection, uv).and_then(|ray| {
+                let hit = frame.and_then(|_| self.renderer.pick_last_frame_hit(ray, &state.assets));
+                prefab_editor::drop_position(ray, hit.map(|(_, distance)| distance))
+            });
+            if let Some(position) = position {
+                if let Err(error) = state.instantiate_prefab(&path, None, position) {
+                    tracing::error!(%path, error = %format_args!("{error:#}"), "Prefab drop failed");
+                }
+            } else {
+                tracing::warn!(%path, "No surface or ground under the prefab drop");
             }
         }
         self.advance_camera(interaction, state, max_dimension);

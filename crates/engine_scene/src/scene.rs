@@ -33,6 +33,7 @@ pub struct Scene {
     // None until needed. Hierarchy moves and source membership changes
     // invalidate it; transform and source property edits do not.
     render_sources: OnceLock<RenderSourceOrder>,
+    pub(crate) prefabs: crate::prefab::Prefabs,
 }
 
 impl Scene {
@@ -302,6 +303,7 @@ impl Scene {
                 .despawn(current)
                 .expect("the detached subtree contains only live entities");
             self.by_uuid.remove(&uuid);
+            self.prefabs.forget(uuid);
         }
         self.render_sources.take();
         Ok(())
@@ -399,6 +401,7 @@ impl Scene {
         for &root in &cloned.roots {
             cloned.mark_dirty(root);
         }
+        cloned.prefabs = self.prefabs.clone();
         Ok(cloned)
     }
 

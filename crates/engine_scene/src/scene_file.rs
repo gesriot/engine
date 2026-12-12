@@ -9,7 +9,10 @@ use ron::{Value, ser::PrettyConfig};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use crate::{ComponentRegistry, DeserializeContext, Scene, SceneError, SerializeContext, Uuid};
+use crate::{
+    ComponentRegistry, DeserializeContext, Entity, Scene, SceneError, SerializeContext, Uuid,
+    prefab,
+};
 
 const SCENE_FILE_VERSION: u32 = 1;
 
@@ -36,6 +39,18 @@ impl SceneFile {
         context: &SerializeContext<'_>,
         registry: &ComponentRegistry,
     ) -> Result<Self, SceneError> {
+        let mut file = Self::from_scene_flattened(scene, context, registry)?;
+        prefab::collapse(scene, &mut file, context, registry)?;
+        Ok(file)
+    }
+
+    /// Snapshots (such as save slots) keep actual entities and do not
+    /// reopen authored prefab sources when restored.
+    pub fn from_scene_flattened(
+        scene: &Scene,
+        context: &SerializeContext<'_>,
+        registry: &ComponentRegistry,
+    ) -> Result<Self, SceneError> {
         let mut entities = Vec::new();
         let mut todo: Vec<_> = scene
             .roots()
@@ -45,18 +60,9 @@ impl SceneFile {
             .collect();
 
         while let Some((entity, parent)) = todo.pop() {
-            let uuid = scene.uuid(entity).ok_or(SceneError::NoSuchEntity(entity))?;
-            let mut components = BTreeMap::new();
-            for entry in registry.entries() {
-                if let Some(value) = entry.serialize_entity(scene, entity, context)? {
-                    components.insert(entry.type_name().to_owned(), value);
-                }
-            }
-            entities.push(SerializedEntity {
-                uuid,
-                parent,
-                components,
-            });
+            let record = Self::serialize_record(scene, entity, parent, context, registry)?;
+            let uuid = record.uuid;
+            entities.push(record);
             if let Some(children) = scene.children(entity) {
                 todo.extend(children.0.iter().rev().map(|&child| (child, Some(uuid))));
             }
@@ -68,8 +74,45 @@ impl SceneFile {
         })
     }
 
+    pub(crate) fn serialize_record(
+        scene: &Scene,
+        entity: Entity,
+        parent: Option<Uuid>,
+        context: &SerializeContext<'_>,
+        registry: &ComponentRegistry,
+    ) -> Result<SerializedEntity, SceneError> {
+        let uuid = scene.uuid(entity).ok_or(SceneError::NoSuchEntity(entity))?;
+        let mut components = BTreeMap::new();
+        for entry in registry.entries() {
+            if let Some(value) = entry.serialize_entity(scene, entity, context)? {
+                components.insert(entry.type_name().to_owned(), value);
+            }
+        }
+        Ok(SerializedEntity {
+            uuid,
+            parent,
+            components,
+        })
+    }
+
     /// Rebuild a fresh scene without mutating the caller's current scene.
     pub fn into_scene(
+        self,
+        context: &mut DeserializeContext<'_>,
+        registry: &ComponentRegistry,
+    ) -> Result<Scene, SceneError> {
+        self.validate_version()?;
+        if self
+            .entities
+            .iter()
+            .any(|record| record.components.contains_key(prefab::MARKER))
+        {
+            return prefab::expand(self, context, registry);
+        }
+        self.into_plain_scene(context, registry)
+    }
+
+    pub(crate) fn into_plain_scene(
         self,
         context: &mut DeserializeContext<'_>,
         registry: &ComponentRegistry,

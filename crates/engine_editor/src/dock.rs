@@ -9,7 +9,7 @@ use engine_render::{RenderStats, RenderTimings, ViewportSettings};
 use glam::Vec2;
 
 use crate::{
-    asset_browser::AssetAction,
+    asset_browser::{AssetAction, AssetDrag},
     blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
     game_state,
@@ -58,6 +58,7 @@ pub struct EditorDock {
     render_stats: RenderStats,
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
+    prefab_drop: Option<(engine_assets::AssetPath, Vec2)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -279,6 +280,7 @@ impl Default for EditorDock {
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
+            prefab_drop: None,
         }
     }
 }
@@ -294,6 +296,10 @@ impl EditorDock {
 
     pub(crate) fn take_scroll(&mut self) -> Vec<ViewportScroll> {
         std::mem::take(&mut self.navigation.scroll)
+    }
+
+    pub(crate) fn take_prefab_drop(&mut self) -> Option<(engine_assets::AssetPath, Vec2)> {
+        self.prefab_drop.take()
     }
 
     pub(crate) fn reuse_scroll(&mut self, mut scroll: Vec<ViewportScroll>) {
@@ -351,6 +357,7 @@ impl EditorDock {
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
             blueprint: &mut self.blueprint,
+            prefab_drop: &mut self.prefab_drop,
             focus_blueprint: false,
         };
         egui::CentralPanel::default()
@@ -386,12 +393,15 @@ impl EditorDock {
                 tracing::error!(%error, "Could not finish hidden gizmo edit");
             }
         }
-        self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
+        let document_action = viewer.editor.take_prefab_document();
+        self.toolbar
+            .show_dialogs(ui.ctx(), viewer.editor, document_action.or(action));
         if self.toolbar.modal_open() {
             viewer.navigation.cancel();
             viewer.input.navigation = NavigationFrame::default();
             viewer.input.game_focus = false;
             viewer.input.pick_uv = None;
+            *viewer.prefab_drop = None;
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
                 tracing::error!(%error, "Could not finish gizmo edit before dialog");
             }
@@ -422,6 +432,7 @@ struct Viewer<'a> {
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
     blueprint: &'a mut BlueprintEditor,
+    prefab_drop: &'a mut Option<(engine_assets::AssetPath, Vec2)>,
     focus_blueprint: bool,
     viewport_texture: TextureId,
     input: ViewportInput,
@@ -473,6 +484,11 @@ impl TabViewer for Viewer<'_> {
                         None
                     }
                     Some(AssetAction::OpenBlueprint(path)) => Some(OpenRequest::Existing(path)),
+                    Some(AssetAction::OpenPrefab(path)) => {
+                        self.editor
+                            .queue_prefab_document(crate::toolbar::Action::Load(path));
+                        None
+                    }
                     Some(AssetAction::NewBlueprint) => Some(OpenRequest::New),
                     None => None,
                 };
@@ -507,6 +523,27 @@ impl TabViewer for Viewer<'_> {
         );
         let clicked = response.clicked_by(PointerButton::Primary);
         let hovered = response.contains_pointer();
+        if ui.ctx().current_pass_index() == 0
+            && self.input_allowed
+            && !self.flying
+            && self.editor.mode() == EditorMode::Edit
+            && response
+                .dnd_hover_payload::<AssetDrag>()
+                .is_some_and(|asset| crate::prefab_editor::is_prefab(&asset.0))
+        {
+            ui.painter().rect_stroke(
+                rect,
+                0.0,
+                ui.visuals().selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+            if let Some(asset) = response.dnd_release_payload::<AssetDrag>()
+                && let Some(pos) = ui.input(|input| input.pointer.latest_pos())
+                && rect.contains(pos)
+            {
+                *self.prefab_drop = Some((asset.0.clone(), pointer_uv(rect, pos)));
+            }
+        }
         if ui.ctx().current_pass_index() == 0 {
             if self.input_allowed {
                 ui.input(|input| {

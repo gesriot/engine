@@ -22,6 +22,9 @@ use crate::{
     undo::{self, EditCoalescer, EditorCommand, ReparentState, SubtreeSnapshot, UndoStack},
 };
 
+#[path = "prefab_state.rs"]
+mod prefab;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditorMode {
     Edit,
@@ -80,6 +83,8 @@ pub(crate) struct EditorState {
     undo: UndoStack,
     editing: Option<(Uuid, &'static str)>,
     coalescer: EditCoalescer,
+    prefab_document_action: Option<toolbar::Action>,
+    prefab_watcher: engine_game::PrefabWatcher,
 }
 
 impl EditorState {
@@ -121,6 +126,8 @@ impl EditorState {
             undo: UndoStack::default(),
             editing: None,
             coalescer: EditCoalescer::default(),
+            prefab_document_action: None,
+            prefab_watcher: engine_game::PrefabWatcher::default(),
         })
     }
 
@@ -153,6 +160,7 @@ impl EditorState {
         raw_dt: Duration,
         gameplay_input: &mut InputState<Key>,
     ) -> Result<SimulationTimings> {
+        self.refresh_editor_prefabs();
         if let Some(session) = &mut self.runtime {
             let revision = session.simulation.scene_revision();
             let result = if session.paused {
@@ -256,14 +264,18 @@ impl EditorState {
     pub(crate) fn save_scene(&mut self, address: AssetPath, target: &Path) -> Result<()> {
         self.require_edit()?;
         self.finish_edit()?;
-        SceneFile::from_scene(
+        let file = SceneFile::from_scene(
             &self.editor_scene,
             &SerializeContext {
                 assets: &self.assets,
             },
             &self.components,
-        )?
-        .write_atomic(target)?;
+        )?;
+        if crate::prefab_editor::is_prefab(&address) {
+            engine_scene::PrefabAsset::try_from_scene_file(file)?.write_atomic(target)?;
+        } else {
+            file.write_atomic(target)?;
+        }
         self.scene_path = Some(address);
         self.dirty = false;
         self.asset_browser.refresh();
@@ -313,6 +325,7 @@ impl EditorState {
         self.selected = None;
         self.dirty = false;
         self.undo.clear();
+        self.prefab_watcher.reset();
         self.reset_inspector();
         self.advance_scene_revision();
         // The window owns GPU resources and observes each successful reset.
@@ -397,6 +410,11 @@ impl EditorState {
         };
         // An undo after Save can itself create unsaved edits.
         self.dirty |= changed;
+        if changed {
+            self.advance_scene_revision();
+            self.reset_inspector();
+            self.asset_browser.refresh();
+        }
         self.reconcile_selection();
         Ok(())
     }
@@ -524,7 +542,13 @@ impl EditorState {
 
     pub(crate) fn delete_entity(&mut self, uuid: Uuid) -> Result<()> {
         self.finish_edit()?;
+        self.require_structure_unlocked(uuid)?;
         let entity = self.resolve(uuid)?;
+        if self.mode() == EditorMode::Edit
+            && crate::prefab_editor::contains_instance(self.scene(), entity)
+        {
+            return self.delete_with_prefabs(uuid);
+        }
         let subtree = SubtreeSnapshot::capture(self.scene(), &self.assets, &self.components, uuid)?;
         self.scene_mut().despawn_recursive(entity)?;
         self.push(EditorCommand::DeleteEntity { subtree });
@@ -534,8 +558,16 @@ impl EditorState {
 
     pub(crate) fn reparent(&mut self, uuid: Uuid, parent: Option<Uuid>) -> Result<()> {
         self.finish_edit()?;
+        self.require_structure_unlocked(uuid)?;
         let child = self.resolve(uuid)?;
         let parent = parent.map(|parent| self.resolve(parent)).transpose()?;
+        if let Some(parent) = parent {
+            ensure!(
+                !crate::prefab_editor::contains_instance(self.scene(), child)
+                    || !crate::prefab_editor::is_inside_instance(self.scene(), parent),
+                "nested prefab instances are not supported; Unpack first"
+            );
+        }
         let before = ReparentState::capture(self.scene(), uuid)?;
         let world_pose = if self.scene().parent(child) != parent {
             let (world, _) = authored_world_matrix(self.scene(), child)?;

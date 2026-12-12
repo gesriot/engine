@@ -554,13 +554,25 @@ impl ScriptRuntime {
             instance.version = module.version;
             instance.props_dirty = false;
             instance.faulted = false;
-            if let Err(error) = table.update_props(
-                &self.lua,
-                uuid,
-                &instance.raw_path,
-                &module.schema,
-                &instance.props,
-            ) {
+            let refreshed_props = {
+                let slot = self
+                    .lua
+                    .app_data_ref::<Option<ScriptContext>>()
+                    .expect("the runtime installs its context slot once");
+                let scene = &slot
+                    .as_ref()
+                    .expect("the Begin phase owns the active scene")
+                    .scene;
+                table.update_props(
+                    &self.lua,
+                    scene,
+                    uuid,
+                    &instance.raw_path,
+                    &module.schema,
+                    &instance.props,
+                )
+            };
+            if let Err(error) = refreshed_props {
                 instance.fault(uuid, &error);
                 continue;
             }
@@ -1143,6 +1155,145 @@ mod tests {
                 "the stale override is warned once: {entries:?}",
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn prefab_entity_defaults_resolve_live_and_survive_unpacking() -> anyhow::Result<()> {
+        use engine_assets::AssetServer;
+        use engine_scene::{
+            ComponentRegistry, DeserializeContext, PrefabAsset, PrefabInstance, SceneFile,
+            SerializeContext, Transform, prefab_node_uuid,
+        };
+        use glam::Vec3;
+
+        let root = tempfile::tempdir()?;
+        let mut assets = AssetServer::with_root(root.path())?;
+        let registry = ComponentRegistry::new();
+        let path = "scripts/owner.luau";
+        let mut template = Scene::new();
+        let owner = template.spawn()?;
+        let target = template.spawn()?;
+        let source = template.uuid(target).expect("instanced target is alive");
+        template.set_parent(target, Some(owner))?;
+        template.set_transform(
+            target,
+            Transform {
+                position: Vec3::X * 3.0,
+                ..Default::default()
+            },
+        )?;
+        template.set_script(owner, ScriptComponent::new(path))?;
+        let prefab = PrefabAsset::from_subtree(
+            &template,
+            owner,
+            &SerializeContext { assets: &assets },
+            &registry,
+        )?;
+        let external = Uuid::new_v4();
+        write(
+            root.path(),
+            "scripts/owner.props.ron",
+            &format!(
+                r#"{{"target": Entity(Some("{source}")), "external": Entity(Some("{external}"))}}"#
+            ),
+        )?;
+        write(
+            root.path(),
+            path,
+            r#"
+            return {on_start = function(self)
+                assert(self.props.target:is_valid() and self.props.external:is_valid())
+                self.state.local_x = self.props.target:get_position()
+                self.state.external_x = self.props.external:get_position()
+            end}
+            "#,
+        )?;
+        let mut world = Scene::new();
+        let existing = world.spawn_with_uuid(external)?;
+        world.set_transform(
+            existing,
+            Transform {
+                position: Vec3::X * 17.0,
+                ..Default::default()
+            },
+        )?;
+        let instance_uuid = Uuid::new_v4();
+        let projected = world.instantiate_prefab(
+            &prefab,
+            PrefabInstance::new(
+                instance_uuid,
+                "prefabs/test.prefab.ron".parse()?,
+                prefab.root_transform()?,
+            ),
+            None,
+            &mut DeserializeContext::new(&mut assets),
+            &registry,
+        )?;
+        let live_owner = world.uuid(projected).expect("instance root is present");
+        let live_target = prefab_node_uuid(instance_uuid, source);
+        let script = world
+            .component::<ScriptComponent>(projected)
+            .map(|script| (*script).clone())
+            .expect("projected component exists");
+        assert!(script.props.is_empty());
+        let mut runtime = ScriptRuntime::new(root.path())?;
+        let context = runtime.run_phase(ScriptContext::new(world), ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(live_owner));
+        let props = state(&runtime, live_owner)?;
+        assert_eq!(props.raw_get::<i32>("local_x")?, 3);
+        assert_eq!(props.raw_get::<i32>("external_x")?, 17);
+
+        let mut world = context.scene;
+        let mut snapshot = SceneFile::from_scene_flattened(
+            &world,
+            &SerializeContext { assets: &assets },
+            &registry,
+        )?;
+        crate::materialize_flattened_prefab_defaults(&world, &mut snapshot, root.path())?;
+        assert!(
+            world
+                .component::<ScriptComponent>(projected)
+                .expect("the live script is unchanged")
+                .props
+                .is_empty()
+        );
+        let restored = snapshot.into_scene(&mut DeserializeContext::new(&mut assets), &registry)?;
+        assert!(
+            restored
+                .prefab_node(
+                    restored
+                        .entity_by_uuid(live_owner)
+                        .expect("the flattened snapshot preserves live UUIDs")
+                )
+                .is_none()
+        );
+        let mut restored_runtime = ScriptRuntime::new(root.path())?;
+        let _restored_context =
+            restored_runtime.run_phase(ScriptContext::new(restored), ScriptPhase::Begin);
+        assert!(!restored_runtime.is_faulted(live_owner));
+        assert_eq!(
+            state(&restored_runtime, live_owner)?.raw_get::<i32>("local_x")?,
+            3
+        );
+
+        let materialized =
+            crate::materialize_prefab_entity_defaults(&world, live_owner, &script, root.path())?
+                .expect("only the template-local reference needs materializing");
+        assert_eq!(materialized.props.len(), 1);
+        assert_eq!(
+            materialized.props.get("target"),
+            Some(&ScriptPropValue::Entity(Some(live_target)))
+        );
+        assert!(world.unpack_prefab(live_owner));
+        world.set_script(projected, materialized)?;
+
+        let mut runtime = ScriptRuntime::new(root.path())?;
+        let _context = runtime.run_phase(ScriptContext::new(world), ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(live_owner));
+        let props = state(&runtime, live_owner)?;
+        assert_eq!(props.raw_get::<i32>("local_x")?, 3);
+        assert_eq!(props.raw_get::<i32>("external_x")?, 17);
         Ok(())
     }
 

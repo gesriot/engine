@@ -63,6 +63,20 @@ pub struct Simulation {
     project: Option<project_play::ProjectPlay>,
 }
 
+enum TickAssets<'a> {
+    ReadOnly(&'a AssetServer),
+    Project(&'a mut AssetServer),
+}
+
+impl TickAssets<'_> {
+    fn read(&self) -> &AssetServer {
+        match self {
+            Self::ReadOnly(assets) => assets,
+            Self::Project(assets) => assets,
+        }
+    }
+}
+
 impl Simulation {
     pub fn new(mut scene: Scene) -> Self {
         scene.propagate_transforms();
@@ -117,51 +131,75 @@ impl Simulation {
         assets: &AssetServer,
         input: &mut InputState<Key>,
     ) -> Result<(), SimulationError> {
+        self.tick_with_assets_and_input(raw_dt, TickAssets::ReadOnly(assets), input)
+    }
+
+    fn tick_with_assets_and_input(
+        &mut self,
+        raw_dt: Duration,
+        assets: TickAssets<'_>,
+        input: &mut InputState<Key>,
+    ) -> Result<(), SimulationError> {
         std::mem::swap(&mut self.context_mut().input, input);
-        let result = self.tick(raw_dt, assets);
+        let result = self.tick_with_assets(raw_dt, assets);
         std::mem::swap(&mut self.context_mut().input, input);
         result
     }
 
     pub fn tick(&mut self, raw_dt: Duration, assets: &AssetServer) -> Result<(), SimulationError> {
+        self.tick_with_assets(raw_dt, TickAssets::ReadOnly(assets))
+    }
+
+    fn tick_with_assets(
+        &mut self,
+        raw_dt: Duration,
+        mut assets: TickAssets<'_>,
+    ) -> Result<(), SimulationError> {
         self.timings = SimulationTimings::default();
-        let result = self.tick_active(raw_dt.min(MAX_FRAME_DELTA), assets);
+        if let TickAssets::Project(assets) = &assets {
+            self.context_mut().enable_prefabs(assets);
+        }
+        let result = self.tick_active(raw_dt.min(MAX_FRAME_DELTA), &mut assets);
         self.context_mut().input.end_frame();
         result
     }
 
-    fn tick_active(&mut self, dt: Duration, assets: &AssetServer) -> Result<(), SimulationError> {
+    fn tick_active(
+        &mut self,
+        dt: Duration,
+        assets: &mut TickAssets<'_>,
+    ) -> Result<(), SimulationError> {
         if self.scripts.is_none() && self.scene().has_scripts() {
             let start = Instant::now();
-            self.scripts = Some(ScriptRuntime::new(assets.root())?);
+            self.scripts = Some(ScriptRuntime::new(assets.read().root())?);
             self.timings.luau += start.elapsed();
         }
-        self.run_phase(ScriptPhase::Begin)?;
+        self.run_phase(ScriptPhase::Begin, assets)?;
         if let Some(spawn) = self
             .project
             .as_mut()
             .and_then(|project| project.pending_spawn.take())
         {
-            self.run_phase(ScriptPhase::SceneEnter(spawn))?;
+            self.run_phase(ScriptPhase::SceneEnter(spawn), assets)?;
         }
-        self.run_phase(ScriptPhase::Update(dt.as_secs_f32()))?;
+        self.run_phase(ScriptPhase::Update(dt.as_secs_f32()), assets)?;
 
         self.accumulator += dt.as_secs_f64();
         while self.accumulator + f64::EPSILON >= FIXED_SECONDS {
             let start = Instant::now();
             self.scene_mut().snapshot_physics_transforms();
             self.timings.physics += start.elapsed();
-            self.run_phase(ScriptPhase::Fixed(FIXED_DT))?;
+            self.run_phase(ScriptPhase::Fixed(FIXED_DT), assets)?;
             let start = Instant::now();
             let context = self.context_mut();
-            context.physics.sync_in(&mut context.scene, assets)?;
+            context.physics.sync_in(&mut context.scene, assets.read())?;
             context.apply_physics_commands();
             context.physics.step();
             context.physics.sync_out(&mut context.scene);
             self.timings.physics += start.elapsed();
             self.accumulator = (self.accumulator - FIXED_SECONDS).max(0.0);
             if !self.physics().events().is_empty() {
-                self.run_phase(ScriptPhase::Collisions)?;
+                self.run_phase(ScriptPhase::Collisions, assets)?;
             }
         }
         let alpha = self.alpha();
@@ -169,11 +207,15 @@ impl Simulation {
         self.scene_mut().propagate_transforms();
         self.scene_mut().update_render_transforms(alpha);
         self.timings.hierarchy += start.elapsed();
-        self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()))?;
+        self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
         Ok(())
     }
 
-    fn run_phase(&mut self, phase: ScriptPhase) -> Result<(), SimulationError> {
+    fn run_phase(
+        &mut self,
+        phase: ScriptPhase,
+        assets: &mut TickAssets<'_>,
+    ) -> Result<(), SimulationError> {
         if let Some(scripts) = &mut self.scripts {
             let start = Instant::now();
             let context = self
@@ -181,7 +223,10 @@ impl Simulation {
                 .take()
                 .expect("Lua phases are synchronous and not nested");
             self.context = Some(scripts.run_phase(context, phase));
-            let result = self.context_mut().flush_commands();
+            let result = match assets {
+                TickAssets::ReadOnly(_) => self.context_mut().flush_commands(),
+                TickAssets::Project(assets) => self.context_mut().flush_project_commands(assets),
+            };
             self.timings.luau += start.elapsed();
             result?;
         }

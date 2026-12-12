@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, path::PathBuf};
 
+use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key};
 use engine_physics::{PhysicsWorld, RayHit};
-use engine_scene::{RenderGlobalTransform, Scene, SceneError, Transform, Uuid};
+use engine_scene::{PrefabAsset, RenderGlobalTransform, Scene, SceneError, Transform, Uuid};
 use glam::{EulerRot, Vec3};
 use mlua::{
     AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
@@ -22,6 +23,7 @@ pub struct ScriptContext {
     pub current_script: Option<Uuid>,
     pub fixed_hook: bool,
     pub game: GameApi,
+    prefab_root: Option<PathBuf>,
     commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
 }
@@ -35,13 +37,28 @@ impl ScriptContext {
             current_script: None,
             fixed_hook: false,
             game: GameApi::default(),
+            prefab_root: None,
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
         }
     }
 
     pub fn flush_commands(&mut self) -> Result<(), SceneError> {
-        let result = self.commands.flush(&mut self.scene);
+        self.flush(None)
+    }
+
+    pub fn enable_prefabs(&mut self, assets: &AssetServer) {
+        if self.prefab_root.is_none() {
+            self.prefab_root = Some(assets.root().to_path_buf());
+        }
+    }
+
+    pub fn flush_project_commands(&mut self, assets: &mut AssetServer) -> Result<(), SceneError> {
+        self.flush(Some(assets))
+    }
+
+    fn flush(&mut self, assets: Option<&mut AssetServer>) -> Result<(), SceneError> {
+        let result = self.commands.flush(&mut self.scene, assets);
         self.warned_stale
             .retain(|script| script.is_none_or(|uuid| self.scene.entity_by_uuid(uuid).is_some()));
         result
@@ -210,6 +227,34 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, name: String| {
             with_context(lua, |ctx| {
                 Ok(EntityHandle(ctx.commands.reserve_spawn(&ctx.scene, name)))
+            })
+        })?,
+    )?;
+    scene.set(
+        "spawn_prefab",
+        lua.create_function(|lua, (path, x, y, z): (mlua::String, f32, f32, f32)| {
+            let path = path
+                .to_str()?
+                .parse::<AssetPath>()
+                .map_err(mlua::Error::external)?;
+            let position = Vec3::new(x, y, z);
+            if !position.is_finite() {
+                return Err(mlua::Error::runtime("spawn_prefab position must be finite"));
+            }
+            with_context(lua, |ctx| {
+                let root = ctx.prefab_root.as_deref().ok_or_else(|| {
+                    mlua::Error::runtime("Scene.spawn_prefab requires a project simulation")
+                })?;
+                let prefab = PrefabAsset::load(&path, root).map_err(mlua::Error::external)?;
+                let mut transform = prefab.root_transform().map_err(mlua::Error::external)?;
+                transform.position = position;
+                Ok(EntityHandle(ctx.commands.reserve_prefab(
+                    &ctx.scene,
+                    path,
+                    prefab,
+                    transform,
+                    ctx.current_script,
+                )))
             })
         })?,
     )?;

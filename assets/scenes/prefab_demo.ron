@@ -1,0 +1,273 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000301",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://plane",
+                },
+                "Tag": "Ground",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        24.0,
+                        24.0,
+                        24.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000302",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "intensity": 10000.0,
+                    "kind": {
+                        "kind": "Directional",
+                    },
+                },
+                "Tag": "Sun",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        -0.45035332,
+                        -0.1548331,
+                        0.079626344,
+                        0.8757101,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000303",
+            parent: None,
+            components: {
+                "CameraComponent": {
+                    "ev100": 9.7,
+                    "far": 1000.0,
+                    "near": 0.1,
+                    "vertical_fov": 1.0471976,
+                },
+                "Tag": "Demo Camera",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        4.2,
+                        7.5,
+                    ],
+                    "rotation": [
+                        -0.21104954,
+                        0.0,
+                        0.0,
+                        0.97747546,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000304",
+            parent: None,
+            components: {
+                "ScriptComponent": {
+                    "path": "scripts/prefab_spawn_demo.luau",
+                },
+                "Tag": "Spawn controller (P)",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "53c3969a-7a13-523e-a784-9d21e971772b",
+            parent: None,
+            components: {
+                "PrefabInstance": {
+                    "instance_uuid": "00000000-0000-0000-0000-000000000401",
+                    "overrides": {
+                        "00000000-0000-0000-0000-000000000110": {
+                            "ScriptComponent": {
+                                "fields": {
+                                    [
+                                        "props",
+                                        "speed",
+                                    ]: Some({
+                                        "kind": "Number",
+                                        "value": 0.4,
+                                    }),
+                                },
+                                "kind": "Fields",
+                            },
+                        },
+                    },
+                    "path": "prefabs/spinner.prefab.ron",
+                    "root_transform": {
+                        "position": [
+                            -1.55,
+                            0.0,
+                            0.0,
+                        ],
+                        "rotation": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                        ],
+                        "scale": [
+                            1.0,
+                            1.0,
+                            1.0,
+                        ],
+                    },
+                },
+            },
+        ),
+        (
+            uuid: "cb97f4c4-bf11-56a1-8f6e-eecbda4beb47",
+            parent: None,
+            components: {
+                "PrefabInstance": {
+                    "instance_uuid": "00000000-0000-0000-0000-000000000402",
+                    "overrides": {
+                        "00000000-0000-0000-0000-000000000110": {
+                            "ScriptComponent": {
+                                "fields": {
+                                    [
+                                        "props",
+                                        "speed",
+                                    ]: Some({
+                                        "kind": "Number",
+                                        "value": -2.0,
+                                    }),
+                                },
+                                "kind": "Fields",
+                            },
+                        },
+                    },
+                    "path": "prefabs/spinner.prefab.ron",
+                    "root_transform": {
+                        "position": [
+                            0.0,
+                            0.0,
+                            0.0,
+                        ],
+                        "rotation": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                        ],
+                        "scale": [
+                            1.0,
+                            1.0,
+                            1.0,
+                        ],
+                    },
+                },
+            },
+        ),
+        (
+            uuid: "487f3a65-3a0f-58fb-b76c-655282cc29cf",
+            parent: None,
+            components: {
+                "PrefabInstance": {
+                    "instance_uuid": "00000000-0000-0000-0000-000000000403",
+                    "path": "prefabs/spinner.prefab.ron",
+                    "root_transform": {
+                        "position": [
+                            1.55,
+                            0.0,
+                            0.0,
+                        ],
+                        "rotation": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                        ],
+                        "scale": [
+                            1.0,
+                            1.0,
+                            1.0,
+                        ],
+                    },
+                },
+            },
+        ),
+        (
+            uuid: "94aeba2e-5935-5cf2-b71e-5a7fe1a8fff8",
+            parent: None,
+            components: {
+                "PrefabInstance": {
+                    "instance_uuid": "00000000-0000-0000-0000-000000000404",
+                    "path": "prefabs/marker.prefab.ron",
+                    "root_transform": {
+                        "position": [
+                            -2.95,
+                            0.0,
+                            -1.0,
+                        ],
+                        "rotation": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                        ],
+                        "scale": [
+                            1.0,
+                            1.0,
+                            1.0,
+                        ],
+                    },
+                },
+            },
+        ),
+    ],
+)

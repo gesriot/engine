@@ -4,6 +4,7 @@ mod components;
 mod error;
 mod gltf_scene;
 mod physics_components;
+mod prefab;
 mod registry;
 mod scene;
 mod scene_file;
@@ -19,6 +20,7 @@ pub use physics_components::{
     BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,
     RigidBodyComponent, RigidBodyKind,
 };
+pub use prefab::{PrefabAsset, PrefabInstance, PrefabNode, PrefabOverride, prefab_node_uuid};
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
 pub use scene::{RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};

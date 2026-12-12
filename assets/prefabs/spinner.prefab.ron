@@ -1,0 +1,91 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000110",
+            parent: None,
+            components: {
+                "ScriptComponent": {
+                    "path": "scripts/prefab_spin.luau",
+                },
+                "Tag": "Spinner",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000111",
+            parent: Some("00000000-0000-0000-0000-000000000110"),
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Vane",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.62,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        0.18,
+                        0.37,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000112",
+            parent: Some("00000000-0000-0000-0000-000000000110"),
+            components: {
+                "MeshComponent": {
+                    "material": "builtin://default_material",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Pole",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.3,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.14,
+                        0.6,
+                        0.14,
+                    ],
+                },
+            },
+        ),
+    ],
+)

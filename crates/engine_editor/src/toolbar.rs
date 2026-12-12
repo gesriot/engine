@@ -6,9 +6,12 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use egui::{Button, Id, Modal, Ui};
 use engine_assets::AssetPath;
-use engine_scene::SceneFile;
+use engine_scene::{PrefabAsset, SceneFile, Uuid};
 
-use crate::state::{EditorMode, EditorState};
+use crate::{
+    prefab_editor,
+    state::{EditorMode, EditorState},
+};
 
 #[derive(Default)]
 pub(crate) struct Toolbar {
@@ -20,6 +23,7 @@ pub(crate) enum Action {
     Save,
     SaveAs,
     Load(AssetPath),
+    CreatePrefab(Uuid),
     Play,
     Pause,
     Stop,
@@ -33,6 +37,11 @@ enum Replacement {
 enum Dialog {
     ConfirmDiscard(Replacement),
     SaveAs {
+        input: String,
+        error: Option<String>,
+    },
+    CreatePrefab {
+        entity: Uuid,
         input: String,
         error: Option<String>,
     },
@@ -133,7 +142,9 @@ impl Toolbar {
                     ui.heading("Discard unsaved edits?");
                     ui.label(match replacement {
                         Replacement::New => "Create a new scene without saving this one.",
-                        Replacement::Load(_) => "Open the selected scene without saving this one.",
+                        Replacement::Load(_) => {
+                            "Open the selected document without saving this one."
+                        }
                     });
                     ui.horizontal(|ui| {
                         let cancel = ui.button("Cancel").clicked();
@@ -156,7 +167,7 @@ impl Toolbar {
                 mut error,
             } => {
                 let response = Modal::new(Id::new("scene-save-as")).show(ctx, |ui| {
-                    ui.heading("Save Scene As");
+                    ui.heading("Save As");
                     ui.label("Path relative to assets/");
                     let field = ui.add(egui::TextEdit::singleline(&mut input).desired_width(280.0));
                     let enter = (field.has_focus() || field.lost_focus())
@@ -189,6 +200,50 @@ impl Toolbar {
                 }
                 self.dialog = Some(Dialog::SaveAs { input, error });
             }
+            Dialog::CreatePrefab {
+                entity,
+                mut input,
+                mut error,
+            } => {
+                let response = Modal::new(Id::new("create-prefab")).show(ctx, |ui| {
+                    ui.heading("Create Prefab");
+                    ui.label("Path relative to assets/");
+                    let field = ui.add(egui::TextEdit::singleline(&mut input).desired_width(280.0));
+                    let enter = (field.has_focus() || field.lost_focus())
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if let Some(error) = &error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    ui.horizontal(|ui| {
+                        (
+                            ui.button("Cancel").clicked(),
+                            ui.button("Create").clicked() || enter,
+                        )
+                    })
+                    .inner
+                });
+                let (cancel, create) = response.inner;
+                if create {
+                    match input
+                        .parse::<AssetPath>()
+                        .map_err(anyhow::Error::from)
+                        .and_then(|path| state.create_prefab(entity, path))
+                    {
+                        Ok(()) => return,
+                        Err(failure) => {
+                            tracing::error!(error = %failure, "Could not create prefab");
+                            error = Some(format!("{failure:#}"));
+                        }
+                    }
+                } else if cancel || response.should_close() {
+                    return;
+                }
+                self.dialog = Some(Dialog::CreatePrefab {
+                    entity,
+                    input,
+                    error,
+                });
+            }
         }
     }
 
@@ -196,6 +251,15 @@ impl Toolbar {
         match action {
             Action::New => self.confirm_or_replace(state, Replacement::New),
             Action::Load(address) => self.confirm_or_replace(state, Replacement::Load(address)),
+            Action::CreatePrefab(entity) => {
+                state.finish_edit()?;
+                self.dialog = Some(Dialog::CreatePrefab {
+                    entity,
+                    input: state.default_prefab_path(entity)?,
+                    error: None,
+                });
+                Ok(())
+            }
             Action::Save => {
                 if let Some(address) = state.scene_path().cloned() {
                     save(state, address)
@@ -251,7 +315,12 @@ fn replace(state: &mut EditorState, replacement: Replacement) -> Result<()> {
         Replacement::New => state.new_scene(),
         Replacement::Load(address) => {
             let source = disk_path(state.asset_browser.root(), &address, true)?;
-            state.load_scene(address, SceneFile::read(&source)?)
+            let file = if prefab_editor::is_prefab(&address) {
+                PrefabAsset::read(&source)?.into_scene_file()
+            } else {
+                SceneFile::read(&source)?
+            };
+            state.load_scene(address, file)
         }
     }
 }
@@ -264,21 +333,20 @@ fn validate_address(address: &AssetPath) -> Result<PathBuf> {
         "use a relative scene file path without a sub-asset label"
     );
     let path = PathBuf::from(text);
+    let lowercase = path.to_string_lossy().to_ascii_lowercase();
     ensure!(
-        !path
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .ends_with(".bp.ron")
+        !lowercase.ends_with(".bp.ron")
+            && !lowercase.ends_with(".props.ron")
             && path
                 .extension()
                 .and_then(|part| part.to_str())
                 .is_some_and(|part| part.eq_ignore_ascii_case("ron")),
-        "select a scene .ron file, not a .bp.ron blueprint"
+        "select a scene .ron or .prefab.ron file"
     );
     Ok(path)
 }
 
-fn disk_path(root: &Path, address: &AssetPath, must_exist: bool) -> Result<PathBuf> {
+pub(crate) fn disk_path(root: &Path, address: &AssetPath, must_exist: bool) -> Result<PathBuf> {
     let relative = validate_address(address)?;
     let root = root
         .canonicalize()
@@ -347,6 +415,7 @@ mod tests {
             "builtin://cube",
             "blueprints/mover.bp.ron",
             "blueprints/mover.BP.RON",
+            "scripts/lamp.props.ron",
             "scenes/file.ron#part",
             "dir/file:stream.ron",
         ] {
@@ -369,6 +438,47 @@ mod tests {
             Some(Dialog::ConfirmDiscard(Replacement::New))
         ));
         assert_eq!(state.scene().roots().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn prefab_opens_as_a_document_and_saves_back_to_the_prefab_file() -> Result<()> {
+        use engine_core::logging::LogBuffer;
+        use engine_project::Project;
+        use engine_scene::{SerializeContext, Tag};
+
+        let folder = tempfile::tempdir()?;
+        let project = Project::create(folder.path(), "Prefab Editor", None)?;
+        let assets_root = project.assets_root().to_owned();
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        let mut authored = engine_scene::Scene::new();
+        let entity = authored.spawn()?;
+        authored.set_tag(entity, Tag("Lamp".into()))?;
+        let asset = PrefabAsset::from_subtree(
+            &authored,
+            entity,
+            &SerializeContext {
+                assets: &state.assets,
+            },
+            &state.components,
+        )?;
+        fs::create_dir(assets_root.join("prefabs"))?;
+        let address: AssetPath = "prefabs/lamp.prefab.ron".parse()?;
+        let path = assets_root.join(address.to_string());
+        asset.write_atomic(&path)?;
+        let mut toolbar = Toolbar::default();
+        toolbar.act(&mut state, Action::Load(address.clone()))?;
+        assert_eq!(state.title(), "prefabs/lamp.prefab.ron | Prefab Editor");
+        assert_eq!(state.scene_path(), Some(&address));
+        let root = state.scene().roots()[0];
+        state.scene_mut().set_tag(root, Tag("Floor Lamp".into()))?;
+        toolbar.act(&mut state, Action::Save)?;
+        let revised = PrefabAsset::read(&path)?;
+        assert_eq!(revised.source_root(), asset.source_root());
+        assert_eq!(
+            revised.into_scene_file().entities[0].components["Tag"],
+            ron::Value::String("Floor Lamp".into())
+        );
         Ok(())
     }
 }

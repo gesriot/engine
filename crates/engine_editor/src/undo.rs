@@ -239,6 +239,9 @@ fn entry_for<'a>(registry: &'a ComponentRegistry, name: &str) -> Result<&'a Comp
 
 #[derive(Debug)]
 pub(crate) enum EditorCommand {
+    Document {
+        change: Box<crate::prefab_editor::DocumentUndo>,
+    },
     CreateEntity {
         subtree: SubtreeSnapshot,
     },
@@ -284,6 +287,9 @@ impl EditorCommand {
     ) -> Result<()> {
         use Direction::{Redo, Undo};
         match (self, direction) {
+            (Self::Document { change }, direction) => {
+                change.apply(matches!(direction, Redo), scene, assets, registry)
+            }
             (Self::CreateEntity { subtree }, Redo) | (Self::DeleteEntity { subtree }, Undo) => {
                 subtree.restore(scene, assets, registry)
             }

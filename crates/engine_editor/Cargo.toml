@@ -25,9 +25,9 @@ transform-gizmo-egui.workspace = true
 glam.workspace = true
 pollster.workspace = true
 tracing.workspace = true
+tempfile.workspace = true
 winit.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
-tempfile.workspace = true

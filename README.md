@@ -76,6 +76,14 @@ user-data directory, with slots under `saves/`.
 scene later does not update that scene inside an existing save. Unvisited
 scenes still load from their current authored files.
 
+### Prefab and placement demo
+
+Open `assets/scenes/prefab_demo.ron`, enter Play, focus the viewport and
+press **P** to spawn a new instance. The existing spinners use different
+per-instance `speed` values declared in `assets/scripts/prefab_spin.props.ron`.
+Regenerate the two prefab templates and the demo scene with
+`cargo run --locked -p engine_game --example write_prefab_demo`.
+
 For the V1 rendering stress workload, run `cargo run --release -p engine_runtime -- --stress 50000 --frames 600`. See [BENCHMARKS.md](BENCHMARKS.md) for the CPU workload, measurement details, and results.
 
 ### Checks

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, io, path::Path};
 
 use engine_assets::AssetPath;
-use engine_scene::{ScriptPropValue, Uuid};
+use engine_scene::{Scene, SceneError, SceneFile, ScriptComponent, ScriptPropValue, Uuid};
 use mlua::{Function, Lua, Table, Value};
 
 use crate::{
@@ -19,6 +19,90 @@ pub fn read_script_props(
 ) -> Result<ScriptPropSchema, ScriptingError> {
     let path = sidecar_path(&parse_script_path(script_path)?);
     parse_schema(&path, read_source(assets_root, &path))
+}
+
+/// Freeze only an inherited entity reference that would change when a
+/// prefab is expanded to regular scene entities. The caller may serialize the
+/// result into a game snapshot or apply it to the unpacked document. The live
+/// scene and the author's other property overrides are not modified.
+pub fn materialize_prefab_entity_defaults(
+    scene: &Scene,
+    owner: Uuid,
+    script: &ScriptComponent,
+    assets_root: &Path,
+) -> Result<Option<ScriptComponent>, ScriptingError> {
+    if scene
+        .entity_by_uuid(owner)
+        .and_then(|entity| scene.prefab_node(entity))
+        .is_none()
+        || parse_script_path(&script.path).is_err()
+    {
+        return Ok(None);
+    }
+    let schema = read_script_props(assets_root, &script.path)?;
+    Ok(materialized_defaults(scene, owner, script, &schema))
+}
+
+/// Preserve effective template-local defaults in a flattened snapshot without
+/// changing the corresponding live components. A broken sidecar is a content
+/// warning, not a reason to reject a save of an otherwise playable world.
+pub fn materialize_flattened_prefab_defaults(
+    scene: &Scene,
+    file: &mut SceneFile,
+    assets_root: &Path,
+) -> Result<(), SceneError> {
+    let mut schemas = BTreeMap::new();
+    for record in &mut file.entities {
+        let Some(value) = record.components.get_mut("ScriptComponent") else {
+            continue;
+        };
+        let Some(entity) = scene.entity_by_uuid(record.uuid) else {
+            continue;
+        };
+        if scene.prefab_node(entity).is_none() {
+            continue;
+        }
+        let Some(script) = scene.component::<ScriptComponent>(entity) else {
+            continue;
+        };
+        if !schemas.contains_key(&script.path) {
+            let loaded = read_script_props(assets_root, &script.path).unwrap_or_else(|error| {
+                tracing::warn!(path = %script.path, %error,
+                    "Could not materialize inherited script properties in save");
+                BTreeMap::new()
+            });
+            schemas.insert(script.path.clone(), loaded);
+        }
+        if let Some(script) =
+            materialized_defaults(scene, record.uuid, &script, &schemas[&script.path])
+        {
+            let encoded = ron::to_string(&script)?;
+            *value = ron::from_str(&encoded)?;
+        }
+    }
+    Ok(())
+}
+
+fn materialized_defaults(
+    scene: &Scene,
+    owner: Uuid,
+    script: &ScriptComponent,
+    schema: &ScriptPropSchema,
+) -> Option<ScriptComponent> {
+    let mut materialized = None;
+    for (name, default) in schema {
+        let ScriptPropValue::Entity(Some(source)) = default else {
+            continue;
+        };
+        let resolved = scene.resolve_prefab_reference(owner, *source);
+        if *source != resolved && !script.props.contains_key(name) {
+            materialized
+                .get_or_insert_with(|| script.clone())
+                .props
+                .insert(name.clone(), ScriptPropValue::Entity(Some(resolved)));
+        }
+    }
+    materialized
 }
 
 pub(crate) fn sidecar_path(script: &AssetPath) -> AssetPath {
@@ -109,6 +193,7 @@ impl ScriptSelf {
     pub(crate) fn update_props(
         &self,
         lua: &Lua,
+        scene: &Scene,
         uuid: Uuid,
         script_path: &str,
         schema: &ScriptPropSchema,
@@ -116,16 +201,20 @@ impl ScriptSelf {
     ) -> mlua::Result<()> {
         self.props_values.clear()?;
         for (name, default) in schema {
-            let value = overrides
+            let overridden = overrides
                 .get(name)
-                .filter(|value| value.matches_default(default))
-                .unwrap_or(default);
-            let value = match value {
+                .filter(|value| value.matches_default(default));
+            let value = match overridden.unwrap_or(default) {
                 ScriptPropValue::Bool(value) => Value::Boolean(*value),
                 ScriptPropValue::Number(value) => Value::Number(*value),
                 ScriptPropValue::String(value) => Value::String(lua.create_string(value)?),
                 ScriptPropValue::Entity(Some(value)) => {
-                    Value::UserData(lua.create_userdata(EntityHandle(*value))?)
+                    let resolved = if overridden.is_some() {
+                        *value // Projected overrides already use live UUIDs.
+                    } else {
+                        scene.resolve_prefab_reference(uuid, *value)
+                    };
+                    Value::UserData(lua.create_userdata(EntityHandle(resolved))?)
                 }
                 ScriptPropValue::Entity(None) => Value::Nil,
                 ScriptPropValue::Asset(value) => match value.parse::<AssetPath>() {

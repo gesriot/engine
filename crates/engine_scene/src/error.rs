@@ -34,6 +34,10 @@ pub enum SceneError {
         #[source]
         source: io::Error,
     },
+    #[error("invalid prefab: {0}")]
+    InvalidPrefab(String),
+    #[error("entity {0} is not a prefab instance root")]
+    NoPrefabInstance(Uuid),
     #[error(transparent)]
     Asset(#[from] engine_assets::AssetError),
     #[error(transparent)]

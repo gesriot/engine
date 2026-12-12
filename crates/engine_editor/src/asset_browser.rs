@@ -10,6 +10,7 @@ use crate::{blueprint, hierarchy::HierarchyDrag};
 
 pub(crate) enum AssetAction {
     Import(AssetPath),
+    OpenPrefab(AssetPath),
     OpenBlueprint(AssetPath),
     NewBlueprint,
 }
@@ -131,6 +132,13 @@ impl AssetBrowser {
         if let Some(path) = self.selected() {
             ui.separator();
             ui.weak(format!("Selected: {path}"));
+        }
+        if let Some(path) = self
+            .selected()
+            .filter(|path| crate::prefab_editor::is_prefab(path))
+            && ui.button("Open Prefab").clicked()
+        {
+            return Some(AssetAction::OpenPrefab(path.clone()));
         }
         let selection = self.selected().filter(|path| is_gltf(path));
         if ui
