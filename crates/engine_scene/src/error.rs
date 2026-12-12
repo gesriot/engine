@@ -26,6 +26,10 @@ pub enum SceneError {
         min: f32,
         max: f32,
     },
+    #[error("invalid DayCycle: {0}")]
+    InvalidDayCycle(&'static str),
+    #[error("invalid DayCycle.keys[{index}]: {reason}")]
+    InvalidDayCycleKey { index: usize, reason: &'static str },
     #[error("invalid animation parameter: {0}")]
     InvalidAnimation(&'static str),
     #[error("entity {0:?} has no resolved animator")]

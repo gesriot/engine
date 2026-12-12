@@ -119,6 +119,13 @@ impl Simulation {
         &self.context().game.clock
     }
 
+    /// Pure view of the current clock: render and save share the same time,
+    /// without writing the sampled rig back to the scene.
+    pub fn day_cycle_sample(&self) -> Option<engine_scene::DayCycleSample> {
+        self.scene()
+            .active_day_cycle(self.clock().snapshot().seconds)
+    }
+
     pub fn physics(&self) -> &PhysicsWorld {
         &self.context().physics
     }

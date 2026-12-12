@@ -111,6 +111,75 @@ fn project_clock_survives_scene_changes_and_new_game_resets_it() -> Result<()> {
 }
 
 #[test]
+fn loading_restores_the_same_sky_light_and_unmodified_authored_pose() -> Result<()> {
+    use engine_scene::{DayCycle, LightComponent};
+
+    let mut f = Fixture::new()?;
+    let mut scene = Scene::new();
+    let sun = tagged(&mut scene, "Fixture sun")?;
+    let id = scene.uuid(sun).context("fixture sun UUID")?;
+    let authored = Transform {
+        position: Vec3::new(1.0, 2.0, 3.0),
+        rotation: glam::Quat::from_rotation_x(0.42),
+        ..Default::default()
+    };
+    let light = LightComponent::directional();
+    let cycle = DayCycle::default();
+    scene.set_transform(sun, authored)?;
+    scene.set_light(sun, light)?;
+    scene.set_day_cycle(sun, cycle.clone())?;
+    let mut simulation = f.simulation(scene);
+    simulation
+        .context_mut()
+        .game
+        .clock
+        .advance(4.0 + 31.25 / 3600.0)?;
+    let snapshot = simulation.clock().snapshot();
+    let before = simulation.day_cycle_sample().context("daytime sample")?;
+    simulation.apply_game_command(save("sky"), &mut f.assets)?;
+    simulation.context_mut().game.clock.advance(12.0)?;
+    let night = simulation.day_cycle_sample().context("nighttime sample")?;
+    assert_ne!(before.direction, night.direction);
+    assert_ne!(before.environment, night.environment);
+
+    simulation.apply_game_command(load("sky"), &mut f.assets)?;
+    let restored = simulation.day_cycle_sample().context("restored sample")?;
+    assert_eq!(simulation.clock().snapshot(), snapshot);
+    assert_eq!(restored.direction, before.direction);
+    assert_eq!(restored.color, before.color);
+    assert_eq!(restored.illuminance, before.illuminance);
+    assert_eq!(restored.environment, before.environment);
+    assert_eq!(restored.shadow_strength, before.shadow_strength);
+    assert_eq!(restored.sun_weight, before.sun_weight);
+    let restored_sun = simulation
+        .scene()
+        .entity_by_uuid(id)
+        .context("restored sun")?;
+    assert_eq!(
+        *simulation
+            .scene()
+            .component::<Transform>(restored_sun)
+            .context("authored transform")?,
+        authored
+    );
+    assert_eq!(
+        *simulation
+            .scene()
+            .component::<LightComponent>(restored_sun)
+            .context("authored light")?,
+        light
+    );
+    assert_eq!(
+        *simulation
+            .scene()
+            .day_cycle(restored_sun)
+            .context("authored day cycle")?,
+        cycle
+    );
+    Ok(())
+}
+
+#[test]
 fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Result<()> {
     let mut f = Fixture::new()?;
     f.write_scene("scenes/no-point.ron", &Scene::new())?;

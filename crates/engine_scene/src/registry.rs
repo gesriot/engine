@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
-    ColliderComponent, ColliderShape, Entity, EnvironmentComponent, Interactable, Interactor,
-    LightComponent, MeshComponent, PostProcess, Resident, RigidBodyComponent, Scene, SceneError,
-    ScriptComponent, Tag, Transform, Waypoint,
+    ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Interactable,
+    Interactor, LightComponent, MeshComponent, PostProcess, Resident, RigidBodyComponent, Scene,
+    SceneError, ScriptComponent, Tag, Transform, Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -298,6 +298,16 @@ impl ComponentEntry {
         }
     }
 
+    fn day_cycle() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_day_cycle(entity, value.clone().into_rust::<DayCycle>()?)
+            },
+            default: |scene, entity, _| scene.set_day_cycle(entity, DayCycle::default()),
+            ..Self::plain::<DayCycle>("DayCycle")
+        }
+    }
+
     fn audio_source() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -329,7 +339,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 19],
+    entries: [ComponentEntry; 20],
 }
 
 impl Default for ComponentRegistry {
@@ -348,6 +358,7 @@ impl ComponentRegistry {
                 ComponentEntry::post_process(),
                 ComponentEntry::mesh(),
                 ComponentEntry::plain::<LightComponent>("LightComponent"),
+                ComponentEntry::day_cycle(),
                 ComponentEntry::environment(),
                 ComponentEntry::rigid_body(),
                 ComponentEntry::collider(),
@@ -655,6 +666,7 @@ mod tests {
                 "PostProcess",
                 "MeshComponent",
                 "LightComponent",
+                "DayCycle",
                 "EnvironmentComponent",
                 "RigidBodyComponent",
                 "ColliderComponent",
@@ -715,6 +727,8 @@ mod tests {
         };
         scene.set_post_process(src, post)?;
         scene.set_light(src, light)?;
+        let cycle = DayCycle::default();
+        scene.set_day_cycle(src, cycle.clone())?;
         scene.set_mesh(src, mesh.clone())?;
         let environment = EnvironmentComponent::new(assets.procedural_sky(), 800.0);
         scene.set_environment(src, environment.clone())?;
@@ -786,6 +800,7 @@ mod tests {
             Some(&mesh)
         );
         assert_eq!(scene.post_process(dst), Some(post));
+        assert_eq!(scene.day_cycle(dst).as_deref(), Some(&cycle));
         assert!(assets.mesh(mesh.mesh).is_some() && assets.material(mesh.material).is_some());
         assert!(
             scene

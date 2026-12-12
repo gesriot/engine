@@ -3,8 +3,8 @@ use std::{any::TypeId, cmp::Ordering};
 use hecs::Component;
 
 use crate::{
-    AudioListener, CameraComponent, Entity, EnvironmentComponent, LightComponent,
-    RenderGlobalTransform, Uuid,
+    AudioListener, CameraComponent, DayCycleSample, Entity, EnvironmentComponent, LightComponent,
+    LightKind, RenderGlobalTransform, Uuid,
 };
 
 use super::Scene;
@@ -51,6 +51,28 @@ impl Scene {
             .query_one::<(&RenderGlobalTransform, &CameraComponent)>(entity);
         let (&pose, &camera) = query.get().ok()?;
         Some((pose, camera))
+    }
+
+    /// Same first directional light as the renderer, in the cached hierarchy order.
+    /// A later light never drives the sky if it does not drive the main pass.
+    fn first_render_directional(&self) -> Option<Entity> {
+        self.render_source_order()
+            .lights
+            .iter()
+            .copied()
+            .find(|&entity| {
+                self.component::<LightComponent>(entity)
+                    .is_some_and(|light| light.kind == LightKind::Directional)
+            })
+    }
+
+    pub fn first_render_directional_uuid(&self) -> Option<Uuid> {
+        self.uuid(self.first_render_directional()?)
+    }
+
+    /// The derived visible sky and directional light. No authored data is changed.
+    pub fn active_day_cycle(&self, seconds: f64) -> Option<DayCycleSample> {
+        self.day_cycle_sample(self.first_render_directional()?, seconds)
     }
 
     /// Lights are visited depth-first from the ordered roots, so the first
@@ -199,6 +221,28 @@ mod tests {
             scene.first_render_camera().map(|(_, lens)| lens.ev100),
             preorder.first().copied()
         );
+    }
+
+    #[test]
+    fn only_the_first_directional_light_drives_the_visible_day_cycle() -> Result<(), SceneError> {
+        let mut scene = Scene::new();
+        let point = scene.spawn()?;
+        scene.set_light(point, LightComponent::point())?;
+        let uncoupled = scene.spawn()?;
+        scene.set_light(uncoupled, LightComponent::directional())?;
+        let sun = scene.spawn()?;
+        scene.set_light(sun, LightComponent::directional())?;
+        scene.set_day_cycle(sun, crate::DayCycle::default())?;
+
+        assert_eq!(scene.first_render_directional_uuid(), scene.uuid(uncoupled));
+        assert!(scene.active_day_cycle(12.0 * 3600.0).is_none());
+        scene.set_parent_at_index(sun, None, 1)?;
+        assert_eq!(scene.first_render_directional_uuid(), scene.uuid(sun));
+        assert!(scene.active_day_cycle(12.0 * 3600.0).is_some());
+        scene.set_light(sun, LightComponent::point())?;
+        assert_eq!(scene.first_render_directional_uuid(), scene.uuid(uncoupled));
+        assert!(scene.active_day_cycle(12.0 * 3600.0).is_none());
+        Ok(())
     }
 
     #[test]

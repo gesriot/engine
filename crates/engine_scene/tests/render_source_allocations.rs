@@ -7,7 +7,7 @@ use std::hint::black_box;
 
 use engine_assets::AssetServer;
 use engine_scene::{
-    CameraComponent, EnvironmentComponent, LightComponent, RenderGlobalTransform, Scene,
+    CameraComponent, DayCycle, EnvironmentComponent, LightComponent, RenderGlobalTransform, Scene,
     SceneError, Transform,
 };
 use glam::Vec3;
@@ -63,6 +63,22 @@ fn warmed_sources_allocate_nothing_while_poses_change() -> Result<(), SceneError
             assert_eq!(read_sources(black_box(&scene)), (2, 2, position));
         });
         assert_eq!(allocations, 0, "cached source read on frame {frame}");
+    }
+    Ok(())
+}
+
+#[test]
+fn warmed_day_cycle_sampling_has_no_allocations_across_minutes() -> Result<(), SceneError> {
+    let mut scene = Scene::new();
+    let sun = scene.spawn()?;
+    scene.set_light(sun, LightComponent::directional())?;
+    scene.set_day_cycle(sun, DayCycle::default())?;
+    assert!(scene.active_day_cycle(0.0).is_some());
+    for minute in 0..1440 {
+        let allocations = allocations_during(|| {
+            assert!(black_box(scene.active_day_cycle(f64::from(minute) * 60.0 + 0.125)).is_some());
+        });
+        assert_eq!(allocations, 0, "day cycle sampled minute {minute}");
     }
     Ok(())
 }

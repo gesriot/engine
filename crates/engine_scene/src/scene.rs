@@ -19,9 +19,9 @@ use glam::{Mat4, Vec3};
 use hecs::{Component, Ref, World};
 
 use crate::{
-    CameraComponent, Children, ComponentRegistry, Entity, EnvironmentComponent, GlobalTransform,
-    LightComponent, MeshComponent, Parent, PostProcess, RenderGlobalTransform, SceneError,
-    ScriptComponent, Tag, Transform, TransformDirty, Uuid,
+    CameraComponent, Children, ComponentRegistry, DayCycle, DayCycleSample, Entity,
+    EnvironmentComponent, GlobalTransform, LightComponent, MeshComponent, Parent, PostProcess,
+    RenderGlobalTransform, SceneError, ScriptComponent, Tag, Transform, TransformDirty, Uuid,
 };
 use render_sources::RenderSourceOrder;
 use transform_propagation::TransformQueries;
@@ -176,6 +176,25 @@ impl Scene {
 
     pub fn set_light(&mut self, entity: Entity, light: LightComponent) -> Result<(), SceneError> {
         self.set_component(entity, light)
+    }
+
+    pub fn day_cycle(&self, entity: Entity) -> Option<Ref<'_, DayCycle>> {
+        self.component(entity)
+    }
+
+    /// Sample a validated cycle without changing the source light or its pose.
+    pub fn day_cycle_sample(
+        &self,
+        entity: Entity,
+        seconds_since_midnight: f64,
+    ) -> Option<DayCycleSample> {
+        self.day_cycle(entity)?
+            .sample_validated(seconds_since_midnight)
+    }
+
+    pub fn set_day_cycle(&mut self, entity: Entity, cycle: DayCycle) -> Result<(), SceneError> {
+        cycle.validate()?;
+        self.set_component(entity, cycle)
     }
 
     pub fn set_environment(
