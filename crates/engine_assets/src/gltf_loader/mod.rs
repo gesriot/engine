@@ -1,3 +1,4 @@
+mod animation;
 mod geometry;
 mod io;
 
@@ -6,8 +7,8 @@ use std::{collections::BTreeSet, path::Path};
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 
 use crate::{
-    AlphaMode, AssetError, Handle, MaterialData, MeshData, TextureData, TextureFilter,
-    TextureSampler, TextureSlot, TextureWrap,
+    AlphaMode, AssetError, GltfModel, GltfSkinBinding, Handle, JointTransform, MaterialData,
+    MeshData, SkinVertex, TextureData, TextureFilter, TextureSampler, TextureSlot, TextureWrap,
 };
 
 #[derive(Debug)]
@@ -24,6 +25,7 @@ pub struct GltfNode {
     pub scale: Vec3,
     pub children: Vec<GltfNode>,
     pub primitives: Vec<GltfPrimitive>,
+    pub skin: Option<GltfSkinBinding>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,12 +40,14 @@ pub(crate) struct PreparedDocument {
     pub(crate) materials: Vec<PendingMaterial>,
     pub(crate) meshes: Vec<Vec<Option<PendingPrimitive>>>,
     pub(crate) scenes: Vec<Vec<PendingNode>>,
+    pub(crate) model: Option<GltfModel>,
     pub(crate) default_scene: Option<usize>,
     pub(crate) warnings: BTreeSet<String>,
 }
 
 pub(crate) struct PendingPrimitive {
     pub(crate) mesh: MeshData,
+    pub(crate) skin_vertices: Option<Box<[SkinVertex]>>,
     pub(crate) material: Option<usize>,
 }
 
@@ -54,22 +58,33 @@ pub(crate) struct PendingNode {
     scale: Vec3,
     children: Vec<PendingNode>,
     mesh: Option<usize>,
+    skin: Option<usize>,
+    index: usize,
 }
 
 impl PendingNode {
-    pub(crate) fn with_handles(self, meshes: &[Vec<GltfPrimitive>]) -> GltfNode {
+    pub(crate) fn with_handles(
+        self,
+        meshes: &[Vec<GltfPrimitive>],
+        model: Option<Handle<GltfModel>>,
+    ) -> GltfNode {
         GltfNode {
             name: self.name,
             translation: self.translation,
             rotation: self.rotation,
             scale: self.scale,
+            skin: self.skin.zip(model).map(|(skin, model)| GltfSkinBinding {
+                model,
+                skin,
+                node: self.index,
+            }),
             primitives: self
                 .mesh
                 .map_or_else(Vec::new, |index| meshes[index].clone()),
             children: self
                 .children
                 .into_iter()
-                .map(|child| child.with_handles(meshes))
+                .map(|child| child.with_handles(meshes, model))
                 .collect(),
         }
     }
@@ -142,12 +157,6 @@ pub(crate) fn prepare(root: &Path, relative: &str) -> Result<PreparedDocument, A
     let buffers = files.buffers(&document, blob)?;
     io::validate_buffer_ranges(&document, &buffers)?;
 
-    if document.animations().len() > 0 {
-        note(&mut warnings, "animations");
-    }
-    if document.skins().len() > 0 {
-        note(&mut warnings, "skins");
-    }
     if document.cameras().len() > 0 {
         note(&mut warnings, "cameras");
     }
@@ -193,6 +202,12 @@ pub(crate) fn prepare(root: &Path, relative: &str) -> Result<PreparedDocument, A
                     }
                     for (semantic, _) in primitive.attributes() {
                         match semantic {
+                            gltf::Semantic::Joints(n) | gltf::Semantic::Weights(n) if n != 0 => {
+                                note(
+                                    &mut warnings,
+                                    "secondary skin influence sets (JOINTS_n / WEIGHTS_n)",
+                                )
+                            }
                             gltf::Semantic::Colors(_) => {
                                 note(&mut warnings, "vertex colors (COLOR_n)")
                             }
@@ -202,15 +217,18 @@ pub(crate) fn prepare(root: &Path, relative: &str) -> Result<PreparedDocument, A
                             _ => {}
                         }
                     }
+                    let (mesh, skin_vertices) = geometry::mesh_data(&primitive, &buffers)?;
                     Ok(Some(PendingPrimitive {
                         material: primitive.material().index(),
-                        mesh: geometry::mesh_data(&primitive, &buffers)?,
+                        mesh,
+                        skin_vertices,
                     }))
                 })
                 .collect::<Result<Vec<_>, AssetError>>()
         })
         .collect::<Result<Vec<_>, _>>()?;
 
+    let model = animation::model(&document, &buffers, &meshes, &mut warnings)?;
     let scenes = document
         .scenes()
         .map(|scene| {
@@ -236,6 +254,7 @@ pub(crate) fn prepare(root: &Path, relative: &str) -> Result<PreparedDocument, A
         materials,
         meshes,
         scenes,
+        model,
         default_scene,
         warnings,
     })
@@ -371,6 +390,33 @@ fn pending_node(
             "glTF node is repeated in one scene (cycle or multiple parents)",
         ));
     }
+    let JointTransform {
+        translation,
+        rotation,
+        scale,
+    } = node_transform(node, warnings)?;
+
+    Ok(PendingNode {
+        name: node
+            .name()
+            .map_or_else(|| format!("Node {}", node.index()), str::to_owned),
+        translation,
+        rotation,
+        scale,
+        mesh: node.mesh().map(|mesh| mesh.index()),
+        skin: node.skin().map(|skin| skin.index()),
+        index: node.index(),
+        children: node
+            .children()
+            .map(|child| pending_node(&child, seen, warnings, depth + 1))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn node_transform(
+    node: &gltf::Node<'_>,
+    warnings: &mut BTreeSet<String>,
+) -> Result<JointTransform, AssetError> {
     let (translation, rotation, scale) = match node.transform() {
         gltf::scene::Transform::Matrix { matrix } => {
             let matrix = Mat4::from_cols_array_2d(&matrix);
@@ -410,18 +456,10 @@ fn pending_node(
         return Err(invalid("non-finite glTF node transform"));
     }
 
-    Ok(PendingNode {
-        name: node
-            .name()
-            .map_or_else(|| format!("Node {}", node.index()), str::to_owned),
+    Ok(JointTransform {
         translation,
         rotation,
         scale,
-        mesh: node.mesh().map(|mesh| mesh.index()),
-        children: node
-            .children()
-            .map(|child| pending_node(&child, seen, warnings, depth + 1))
-            .collect::<Result<_, _>>()?,
     })
 }
 

@@ -2,6 +2,7 @@
 //! Geometry uses meters, right-handed Y-up coordinates, outward CCW faces,
 //! and glTF UVs (top-left origin).
 
+mod animation;
 mod builtins;
 mod data;
 mod error;
@@ -11,6 +12,10 @@ mod path;
 mod server;
 mod storage;
 
+pub use animation::{
+    AnimationClip, AnimationNode, GltfModel, GltfSkinBinding, JointTransform, MAX_SKIN_JOINTS,
+    SkinData, SkinJoint, SkinVertex,
+};
 pub use data::{
     AlphaMode, EnvironmentMapData, MaterialData, MeshData, TextureData, TextureFilter,
     TextureSampler, TextureSlot, TextureWrap,

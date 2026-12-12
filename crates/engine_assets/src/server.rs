@@ -5,8 +5,9 @@ use std::{
 };
 
 use crate::{
-    AssetError, AssetPath, AssetStorage, EnvironmentMapData, GltfPrimitive, GltfSceneBlueprint,
-    Handle, MaterialData, MeshData, TextureData, builtins, gltf_loader, hdr, path::Builtin,
+    AssetError, AssetPath, AssetStorage, EnvironmentMapData, GltfModel, GltfPrimitive,
+    GltfSceneBlueprint, Handle, MaterialData, MeshData, SkinVertex, TextureData, builtins,
+    gltf_loader, hdr, path::Builtin,
 };
 use glam::{Vec3, Vec4};
 
@@ -81,7 +82,9 @@ pub struct AssetServer {
     materials: Cache<MaterialData>,
     environments: Cache<EnvironmentMapData>,
     gltf_scenes: Cache<GltfSceneBlueprint>,
-    gltf_documents: HashMap<String, Option<Handle<GltfSceneBlueprint>>>,
+    gltf_models: Cache<GltfModel>,
+    gltf_documents: HashMap<String, GltfDocument>,
+    mesh_skin_vertices: HashMap<Handle<MeshData>, Box<[SkinVertex]>>,
     missing_mesh: Handle<MeshData>,
     missing_material: Handle<MaterialData>,
     procedural_sky: Handle<EnvironmentMapData>,
@@ -132,7 +135,9 @@ impl AssetServer {
             materials,
             environments,
             gltf_scenes: Cache::new(),
+            gltf_models: Cache::new(),
             gltf_documents: HashMap::new(),
+            mesh_skin_vertices: HashMap::new(),
             missing_mesh,
             missing_material,
             procedural_sky,
@@ -256,13 +261,38 @@ impl AssetServer {
         let handle = if label.is_some() {
             self.gltf_scenes.by_path.get(path).copied()
         } else {
-            self.gltf_documents.get(file).copied().flatten()
+            self.gltf_documents
+                .get(file)
+                .and_then(|document| document.default_scene)
         };
         handle.ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
     }
 
     pub fn gltf_scene(&self, handle: Handle<GltfSceneBlueprint>) -> Option<&GltfSceneBlueprint> {
         self.gltf_scenes.storage.get(handle)
+    }
+
+    /// Upload-independent animation data. Any subasset label can address
+    /// the document's single model; a static document has no model.
+    pub fn load_gltf_model(&mut self, path: &AssetPath) -> Result<Handle<GltfModel>, AssetError> {
+        let (file, _) = gltf_file(path)?;
+        self.load_gltf_document(file)?;
+        self.gltf_documents
+            .get(file)
+            .and_then(|document| document.model)
+            .ok_or_else(|| AssetError::MissingGltfSubAsset(path.clone()))
+    }
+
+    pub fn gltf_model(&self, handle: Handle<GltfModel>) -> Option<&GltfModel> {
+        self.gltf_models.storage.get(handle)
+    }
+
+    pub fn gltf_model_path(&self, handle: Handle<GltfModel>) -> Option<&AssetPath> {
+        self.gltf_models.by_handle.get(&handle)
+    }
+
+    pub fn mesh_skin_vertices(&self, mesh: Handle<MeshData>) -> Option<&[SkinVertex]> {
+        self.mesh_skin_vertices.get(&mesh).map(Box::as_ref)
     }
 
     fn load_gltf_document(&mut self, file: &str) -> Result<(), AssetError> {
@@ -273,8 +303,8 @@ impl AssetServer {
         let data = gltf_loader::prepare(&self.root, file)?;
         let mut inserted = GltfRegistration::default();
         match self.register_gltf(file, data, &mut inserted) {
-            Ok(default_scene) => {
-                self.gltf_documents.insert(file.to_owned(), default_scene);
+            Ok(document) => {
+                self.gltf_documents.insert(file.to_owned(), document);
                 tracing::info!(
                     path = file,
                     elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
@@ -284,6 +314,12 @@ impl AssetServer {
             }
             Err(error) => {
                 self.gltf_scenes.rollback(inserted.scenes);
+                if let Some(model) = inserted.model {
+                    self.gltf_models.rollback(vec![model]);
+                }
+                for mesh in &inserted.meshes {
+                    self.mesh_skin_vertices.remove(mesh);
+                }
                 self.meshes.rollback(inserted.meshes);
                 self.materials.rollback(inserted.materials);
                 self.textures.rollback(inserted.textures);
@@ -297,7 +333,7 @@ impl AssetServer {
         file: &str,
         data: gltf_loader::PreparedDocument,
         inserted: &mut GltfRegistration,
-    ) -> Result<Option<Handle<GltfSceneBlueprint>>, AssetError> {
+    ) -> Result<GltfDocument, AssetError> {
         let default_material =
             self.material_handle(&AssetPath::builtin(Builtin::DefaultMaterial))?;
         let textures = data
@@ -340,18 +376,24 @@ impl AssetServer {
                         primitive.mesh,
                     )?;
                     inserted.meshes.push(mesh);
+                    if let Some(vertices) = primitive.skin_vertices {
+                        self.mesh_skin_vertices.insert(mesh, vertices);
+                    }
                     loaded.push(GltfPrimitive { mesh, material });
                 }
                 Ok(loaded)
             })
             .collect::<Result<Vec<_>, AssetError>>()?;
 
+        if let Some(model) = data.model {
+            inserted.model = Some(self.gltf_models.insert(file.parse()?, model)?);
+        }
         for (idx, roots) in data.scenes.into_iter().enumerate() {
             let blueprint = GltfSceneBlueprint {
                 name: data.name.clone(),
                 roots: roots
                     .into_iter()
-                    .map(|node| node.with_handles(&meshes))
+                    .map(|node| node.with_handles(&meshes, inserted.model))
                     .collect(),
             };
             let handle = self
@@ -362,7 +404,10 @@ impl AssetServer {
         if !data.warnings.is_empty() {
             tracing::warn!(path = file, ignored = ?data.warnings, "glTF loaded with unsupported or approximated features");
         }
-        Ok(data.default_scene.map(|idx| inserted.scenes[idx]))
+        Ok(GltfDocument {
+            default_scene: data.default_scene.map(|idx| inserted.scenes[idx]),
+            model: inserted.model,
+        })
     }
 
     pub fn mesh_path(&self, handle: Handle<MeshData>) -> Option<&AssetPath> {
@@ -413,12 +458,20 @@ impl AssetServer {
         self.materials.clear_non_builtin();
         self.environments.clear_non_builtin();
         self.gltf_scenes.clear_non_builtin();
+        self.gltf_models.clear_non_builtin();
+        self.mesh_skin_vertices.clear();
         self.gltf_documents.clear();
     }
 }
 
+struct GltfDocument {
+    default_scene: Option<Handle<GltfSceneBlueprint>>,
+    model: Option<Handle<GltfModel>>,
+}
+
 #[derive(Default)]
 struct GltfRegistration {
+    model: Option<Handle<GltfModel>>,
     meshes: Vec<Handle<MeshData>>,
     materials: Vec<Handle<MaterialData>>,
     textures: Vec<Handle<TextureData>>,

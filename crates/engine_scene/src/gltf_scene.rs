@@ -108,6 +108,7 @@ mod tests {
             scale: Vec3::ONE,
             children: Vec::new(),
             primitives: Vec::new(),
+            skin: None,
         }
     }
 

@@ -46,6 +46,12 @@ pub enum AssetError {
     },
     #[error("glTF requires unsupported extension {0}")]
     GltfRequiredExtension(String),
+    #[error("glTF skin {skin} has {count} joints; expected between 1 and {limit}")]
+    GltfSkinJointCount {
+        skin: usize,
+        count: usize,
+        limit: usize,
+    },
     #[error("invalid glTF data: {0}")]
     GltfData(String),
     #[error(transparent)]

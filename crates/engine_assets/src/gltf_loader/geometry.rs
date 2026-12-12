@@ -2,12 +2,14 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, Vec4};
 
-use crate::{AssetError, MeshData};
+use crate::{AssetError, MeshData, SkinVertex};
+
+type ImportedGeometry = (MeshData, Option<Box<[SkinVertex]>>);
 
 pub(super) fn mesh_data(
     primitive: &gltf::Primitive<'_>,
     buffers: &[Vec<u8>],
-) -> Result<MeshData, AssetError> {
+) -> Result<ImportedGeometry, AssetError> {
     use gltf::{
         Semantic,
         accessor::{DataType, Dimensions},
@@ -73,7 +75,75 @@ pub(super) fn mesh_data(
     if primitive.indices().is_some() && indices.is_none() {
         return Err(invalid("unreadable index accessor"));
     }
-    build_mesh(positions, normals, uvs, tangents, indices)
+    let skin_vertices = read_skin_vertices(primitive, buffers)?;
+    build_mesh(positions, normals, uvs, tangents, indices, skin_vertices)
+}
+
+fn read_skin_vertices(
+    primitive: &gltf::Primitive<'_>,
+    buffers: &[Vec<u8>],
+) -> Result<Option<Vec<SkinVertex>>, AssetError> {
+    use gltf::{
+        Semantic,
+        accessor::{DataType, Dimensions},
+    };
+    let joints = primitive.get(&Semantic::Joints(0));
+    let weights = primitive.get(&Semantic::Weights(0));
+    let (joints, weights) = match (joints, weights) {
+        (None, None) => return Ok(None),
+        (Some(joints), Some(weights)) => (joints, weights),
+        _ => return Err(invalid("JOINTS_0 and WEIGHTS_0 must be supplied together")),
+    };
+    if joints.dimensions() != Dimensions::Vec4
+        || !matches!(joints.data_type(), DataType::U8 | DataType::U16)
+        || joints.normalized()
+        || weights.dimensions() != Dimensions::Vec4
+        || match weights.data_type() {
+            DataType::F32 => weights.normalized(),
+            DataType::U8 | DataType::U16 => !weights.normalized(),
+            _ => true,
+        }
+        || joints.count() != weights.count()
+    {
+        return Err(invalid("invalid JOINTS_0 or WEIGHTS_0 accessor"));
+    }
+    let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
+    let joints = reader
+        .read_joints(0)
+        .ok_or_else(|| invalid("unreadable JOINTS_0"))?
+        .into_u16();
+    let weights = reader
+        .read_weights(0)
+        .ok_or_else(|| invalid("unreadable WEIGHTS_0"))?
+        .into_f32();
+    joints
+        .zip(weights)
+        .map(|(mut joints, mut weights)| {
+            if weights
+                .iter()
+                .any(|weight| !weight.is_finite() || *weight < 0.0)
+            {
+                return Err(invalid("skin weights must be finite and non-negative"));
+            }
+            let sum: f64 = weights.iter().map(|&w| f64::from(w)).sum();
+            if sum == 0.0 {
+                // All weight may be in an unsupported secondary influence set.
+                // Keep the vertex rigid using the first joint in its primary set.
+                weights = [1.0, 0.0, 0.0, 0.0];
+            } else {
+                for weight in &mut weights {
+                    *weight = (f64::from(*weight) / sum) as f32;
+                }
+            }
+            for (joint, weight) in joints.iter_mut().zip(weights) {
+                if weight == 0.0 {
+                    *joint = 0;
+                }
+            }
+            Ok(SkinVertex { joints, weights })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 fn invalid(reason: impl Into<String>) -> AssetError {
@@ -86,7 +156,8 @@ fn build_mesh(
     uvs: Option<Vec<Vec2>>,
     mut tangents: Option<Vec<Vec4>>,
     indices: Option<Vec<u32>>,
-) -> Result<MeshData, AssetError> {
+    mut skin_vertices: Option<Vec<SkinVertex>>,
+) -> Result<ImportedGeometry, AssetError> {
     let count = positions.len();
     if count == 0 {
         return Err(AssetError::EmptyMesh);
@@ -98,6 +169,9 @@ fn build_mesh(
     let mut uvs = uvs.unwrap_or_else(|| vec![Vec2::ZERO; count]);
     if normals.as_ref().is_some_and(|values| values.len() != count)
         || tangents
+            .as_ref()
+            .is_some_and(|values| values.len() != count)
+        || skin_vertices
             .as_ref()
             .is_some_and(|values| values.len() != count)
         || uvs.len() != count
@@ -144,6 +218,9 @@ fn build_mesh(
             let mut flat_normals = Vec::with_capacity(indices.len());
             let mut flat_uvs = Vec::with_capacity(indices.len());
             let mut flat_tangents = tangents.as_ref().map(|_| Vec::with_capacity(indices.len()));
+            let mut flat_skin = skin_vertices
+                .as_ref()
+                .map(|_| Vec::with_capacity(indices.len()));
             for triangle in indices.as_chunks::<3>().0 {
                 let [a, b, c] = triangle.map(|idx| positions[idx as usize]);
                 let normal = (b - a).cross(c - a).try_normalize().unwrap_or(Vec3::Y);
@@ -155,11 +232,15 @@ fn build_mesh(
                     if let (Some(src), Some(dst)) = (&tangents, &mut flat_tangents) {
                         dst.push(src[index]);
                     }
+                    if let (Some(src), Some(dst)) = (&skin_vertices, &mut flat_skin) {
+                        dst.push(src[index]);
+                    }
                 }
             }
             positions = flat_positions;
             uvs = flat_uvs;
             tangents = flat_tangents;
+            skin_vertices = flat_skin;
             indices = (0..count).collect();
             flat_normals
         }
@@ -172,10 +253,12 @@ fn build_mesh(
             &mut normals,
             &mut uvs,
             &mut indices,
+            skin_vertices.as_mut(),
             has_uvs,
         )?,
     };
-    MeshData::new(positions, normals, uvs, tangents, indices)
+    let mesh = MeshData::new(positions, normals, uvs, tangents, indices)?;
+    Ok((mesh, skin_vertices.map(Vec::into_boxed_slice)))
 }
 
 fn vertex_count(count: usize) -> Result<u32, AssetError> {
@@ -234,6 +317,7 @@ fn generate_tangents(
     normals: &mut Vec<Vec3>,
     uvs: &mut Vec<Vec2>,
     indices: &mut [u32],
+    mut skin_vertices: Option<&mut Vec<SkinVertex>>,
     has_uvs: bool,
 ) -> Result<Vec<Vec4>, AssetError> {
     if !has_uvs || indices.is_empty() {
@@ -285,6 +369,9 @@ fn generate_tangents(
                 normals.push(normal);
                 uvs.push(uvs[old_index]);
                 tangents.push(basis);
+                if let Some(vertices) = skin_vertices.as_deref_mut() {
+                    vertices.push(vertices[old_index]);
+                }
                 split_vertices.insert(key, split_index);
                 *index = split_index;
             }
@@ -305,7 +392,7 @@ mod tests {
     #[test]
     fn generated_tangents_orient_normal_map_y_against_dpdv_for_every_triangle()
     -> Result<(), AssetError> {
-        let mesh = build_mesh(
+        let (mesh, _) = build_mesh(
             vec![
                 Vec3::ZERO,
                 Vec3::X,
@@ -325,6 +412,7 @@ mod tests {
             ]),
             None,
             Some(vec![0, 1, 2, 3, 4, 5]),
+            None,
         )?;
         for tri in mesh.indices().as_chunks::<3>().0 {
             let [a, b, c] = tri.map(|index| index as usize);
@@ -349,12 +437,13 @@ mod tests {
 
     #[test]
     fn missing_normals_make_flat_faces_with_finite_fallback_tangents() -> Result<(), AssetError> {
-        let mesh = build_mesh(
+        let (mesh, _) = build_mesh(
             vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z],
             None,
             None,
             None,
             Some(vec![0, 1, 2, 0, 3, 1]),
+            None,
         )?;
         assert_eq!(
             mesh.normals(),
