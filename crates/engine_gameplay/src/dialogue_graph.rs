@@ -257,21 +257,9 @@ impl DialogueGraph {
         }
     }
 
-    /// Each reference is associated with its authoring node, including
-    /// choice text. A caller can verify these keys in every locale.
+    /// Includes authored lines, choices and entries posted to the journal.
     pub fn visit_locale_keys(&self, mut visit: impl FnMut(&str, &str)) {
-        for (id, node) in &self.nodes {
-            if let DialogueNode::Say { text, next, .. } = node {
-                if let Some(key) = text {
-                    visit(id, key);
-                }
-                if let SayNext::Choices(choices) = next {
-                    for choice in choices {
-                        visit(id, &choice.text);
-                    }
-                }
-            }
-        }
+        self.visit_localization_fields(|node, _, key| visit(node, key));
     }
 
     pub fn localization_problems(
@@ -280,29 +268,42 @@ impl DialogueGraph {
         mut contains_key: impl FnMut(&str) -> bool,
     ) -> Vec<DialogueProblem> {
         let mut problems = Vec::new();
+        self.visit_localization_fields(|node, field, key| {
+            if !contains_key(key) {
+                problems.push(DialogueProblem {
+                    node: Some(node.to_owned()),
+                    field,
+                    message: format!("{language}: missing localization key {key:?}"),
+                    kind: DialogueProblemKind::Localization,
+                });
+            }
+        });
+        problems
+    }
+
+    fn visit_localization_fields(&self, mut visit: impl FnMut(&str, String, &str)) {
         for (id, node) in &self.nodes {
-            let mut check = |field, key: &str| {
-                if !contains_key(key) {
-                    problems.push(DialogueProblem {
-                        node: Some(id.clone()),
-                        field,
-                        message: format!("{language}: missing localization key {key:?}"),
-                        kind: DialogueProblemKind::Localization,
-                    });
-                }
-            };
             if let DialogueNode::Say { text, next, .. } = node {
                 if let Some(key) = text {
-                    check("text".into(), key);
+                    visit(id, "text".into(), key);
                 }
                 if let SayNext::Choices(choices) = next {
                     for choice in choices {
-                        check(format!("{}.text", choice_field(choice)), &choice.text);
+                        visit(id, format!("{}.text", choice_field(choice)), &choice.text);
                     }
                 }
             }
+            // Only a parsed, valid journal write has an entry key. Expression
+            // diagnostics already report syntax/type errors separately.
+            walk_fields(node, |field, source, effect| {
+                if effect
+                    && let Ok(effect) = Effect::parse(source)
+                    && let Some((_, key)) = effect.journal_entry()
+                {
+                    visit(id, field, key);
+                }
+            });
         }
-        problems
     }
 
     /// Find a field that reads or writes a fact or memory variable, even

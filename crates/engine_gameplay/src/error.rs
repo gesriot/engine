@@ -4,6 +4,8 @@ use engine_scene::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GameplayError {
+    #[error(transparent)]
+    Journal(#[from] crate::JournalError),
     #[error("fact key must contain 1–128 UTF-8 bytes and no control characters: {0:?}")]
     InvalidFactKey(String),
     #[error("fact {0:?} must contain a finite number")]

@@ -82,7 +82,7 @@ fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> 
     }
     assert_eq!(
         fs::read_to_string(root.join("facts.ron"))?,
-        "(version: 1, facts: {}, speaker: {})\n"
+        "(version: 1, facts: {}, speaker: {}, journal: {})\n"
     );
     assert!(project.dialogue_rules().is_none());
     let reopened = Project::open(&root)?;

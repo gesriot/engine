@@ -402,3 +402,54 @@ fn known_speaker_props_with_cross_field_equality_are_checked() -> Result<()> {
     assert!(graph.compile(&catalog, Some(&mismatched), false).is_err());
     Ok(())
 }
+
+#[test]
+fn journal_entry_keys_are_reported_by_language_at_the_exact_effect() {
+    let graph = DialogueGraph {
+        nodes: BTreeMap::from([(
+            "start".into(),
+            DialogueNode::Say {
+                text: Some("dialogue-line".into()),
+                args: BTreeMap::new(),
+                effects: vec![
+                    r#"journal_status("mill", "active")"#.into(),
+                    r#"journal("mill", "mill-say-entry")"#.into(),
+                    r#"event("not-a-localization-key")"#.into(),
+                ],
+                next: SayNext::Choices(vec![Choice {
+                    effects: vec![r#"journal("mill", "mill-choice-entry")"#.into()],
+                    ..choice("a", "end")
+                }]),
+            },
+        )]),
+        ..DialogueGraph::default()
+    };
+
+    let mut keys = Vec::new();
+    graph.visit_locale_keys(|node, key| keys.push((node.to_owned(), key.to_owned())));
+    assert_eq!(
+        keys,
+        [
+            ("start".into(), "dialogue-line".into()),
+            ("start".into(), "dialogue-choice".into()),
+            ("start".into(), "mill-say-entry".into()),
+            ("start".into(), "mill-choice-entry".into()),
+        ]
+    );
+
+    for (language, missing, field) in [
+        ("ru", "mill-say-entry", "effects[1]"),
+        ("en", "mill-choice-entry", "choices[a].effects[0]"),
+    ] {
+        assert_eq!(
+            graph.localization_problems(language, |key| key != missing),
+            [DialogueProblem {
+                node: Some("start".into()),
+                field: field.into(),
+                message: format!("{language}: missing localization key {missing:?}"),
+                kind: DialogueProblemKind::Localization,
+            }]
+        );
+    }
+    assert!(graph.localization_problems("fi", |_| true).is_empty());
+}

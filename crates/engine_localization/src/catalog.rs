@@ -113,6 +113,16 @@ impl Localization {
     }
 
     pub fn translate(&mut self, key: &str, args: &LocArgs) -> String {
+        self.message(key, args).unwrap_or_else(|| {
+            if self.warned_keys.insert(key.to_owned()) {
+                tracing::warn!(key, language = %self.language, "Missing or invalid Fluent message");
+            }
+            format!("⟦{key}⟧")
+        })
+    }
+    /// Look up a localized pattern without emitting missing-key warnings.
+    /// Editor state inspectors use it to inspect records without changing VM state.
+    pub fn message(&self, key: &str, args: &LocArgs) -> Option<String> {
         let mut fluent_args = FluentArgs::with_capacity(args.len());
         for (name, arg) in args {
             match arg {
@@ -120,12 +130,7 @@ impl Localization {
                 LocValue::Number(number) => fluent_args.set(name.as_str(), *number),
             }
         }
-        self.format(key, Some(&fluent_args)).unwrap_or_else(|| {
-            if self.warned_keys.insert(key.to_owned()) {
-                tracing::warn!(key, language = %self.language, "Missing or invalid Fluent message");
-            }
-            format!("⟦{key}⟧")
-        })
+        self.format(key, Some(&fluent_args))
     }
 
     fn format(&self, key: &str, args: Option<&FluentArgs<'_>>) -> Option<String> {

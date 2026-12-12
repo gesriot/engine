@@ -9,6 +9,7 @@ mod dialogue;
 mod game;
 mod input_actions;
 mod interaction;
+mod journal;
 mod loader;
 mod localization_api;
 mod presentation;

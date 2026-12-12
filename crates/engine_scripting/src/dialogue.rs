@@ -682,6 +682,19 @@ fn apply_effects(
                     tracing::warn!(%path, %node, %error, "Dialogue memory effect was ignored");
                 }
             }
+            Ok(EffectAction::JournalAdd(group, key)) => {
+                if let Err(error) = game
+                    .journal
+                    .add(&game.catalog, &group, &key, BTreeMap::new())
+                {
+                    tracing::warn!(%path, %node, %error, "Dialogue journal effect was ignored");
+                }
+            }
+            Ok(EffectAction::JournalStatus(group, status)) => {
+                if let Err(error) = game.journal.set_status(&game.catalog, &group, status) {
+                    tracing::warn!(%path, %node, %error, "Dialogue journal status effect was ignored");
+                }
+            }
             Ok(EffectAction::Close(node)) => {
                 memory
                     .closed

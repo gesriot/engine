@@ -20,10 +20,10 @@ const GRAPH: &str = r#"
         ])),
         "guard_info": Say(text: Some("guard_info"), next: Next("hub")),
         "question": Branch(cases: [(condition: "visits(\"info\") > 0", target: "again")], otherwise: "info"),
-        "info": Say(text: Some("info"), next: Next("hub")),
+        "info": Say(text: Some("info"), effects: ["journal(\"topic\", \"test-detail\")"], next: Next("hub")),
         "again": Say(next: Choices([(id: "try", text: "try", target: "check")])),
         "check": Check(name: "trial", difficulty: 40.0, success: "passed", failure: "failed"),
-        "passed": Say(text: Some("passed"), next: Next("hub")),
+        "passed": Say(text: Some("passed"), effects: ["journal_status(\"topic\", \"done\")"], next: Next("hub")),
         "failed": Say(text: Some("failed"), effects: ["mem.disposition -= 10", "close(\"question\")"], next: Next("hub")),
     },
 )
@@ -62,7 +62,15 @@ impl DialogueFixture {
         )?;
         fs::write(
             root.join("facts.ron"),
-            r#"(version: 1, facts: {"skill": Number(30.0), "flag": Bool(false)}, speaker: {"disposition": Number(50.0)})"#,
+            r#"(version: 1, facts: {"skill": Number(30.0), "flag": Bool(false)}, speaker: {"disposition": Number(50.0)}, journal: {"topic": (title: "test-title")})"#,
+        )?;
+        fs::write(
+            root.join("locales/en/dialogue-test.ftl"),
+            "test-detail = The guard knows.\ntest-count = Count: { $count }\ntest-title = Discussion\n",
+        )?;
+        fs::write(
+            root.join("locales/ru/dialogue-test.ftl"),
+            "test-detail = Стражник знает.\ntest-count = Число: { $count }\ntest-title = Разговор\n",
         )?;
         files.project = Project::open(root)?;
         fs::create_dir_all(files.assets.root().join("dialogues"))?;
@@ -128,6 +136,50 @@ return {
             assert(not Dialogue.start("dialogues/test.dialogue.ron", current.speaker))
             Dialogue.choose("stale-option")
             Dialogue.choose("work")
+        elseif op == "write-journal" then
+            local groups = Journal.groups()
+            assert(#groups == 1 and groups[1].id == "topic" and groups[1].title == "Discussion")
+            assert(groups[1].status == "done")
+            assert(Journal.unread() == 1)
+            assert(Journal.entries("topic")[1].text == "The guard knows.")
+            Journal.mark_read()
+            State.set("counter", 3)
+            local id = Journal.add("topic", "test-count", { count = State.get("counter") })
+            State.set("counter", 4)
+            assert(Journal.add("topic", "test-count", { count = State.get("counter") }) == id)
+            assert(Journal.entries("topic")[2].text == "Count: 3")
+            assert(Journal.unread() == 1)
+            Journal.edit(id, "Текст игрока\nПодробность")
+            local note = Journal.add_note(nil, "Запись\nигрока")
+            assert(Journal.entries(nil)[1].id == note and Journal.entries(nil)[1].own)
+            Journal.edit(note, "Исправленная заметка")
+            assert(Journal.entries(nil)[1].text == "Исправленная заметка")
+            assert(Journal.unread() == 1)
+            assert(not pcall(Journal.remove, id))
+            Journal.remove(note)
+            assert(#Journal.entries(nil) == 0)
+            Journal.add_note(nil, "Запись после правки")
+            Journal.set_status("topic", "failed")
+            assert(Journal.groups()[1].status == "failed")
+            assert(not pcall(Journal.set_status, "topic", "other"))
+            Journal.mark_read()
+            assert(Journal.unread() == 0)
+        elseif op == "switch-journal-language" then
+            Loc.set_language("ru")
+            local groups = Journal.groups()
+            assert(groups[1].title == "Разговор")
+            local entries = Journal.entries("topic")
+            assert(entries[1].text == "Стражник знает." and not entries[1].edited)
+            assert(entries[2].text == "Текст игрока\nПодробность" and entries[2].edited)
+            assert(entries[2].original == "Число: 3" and not entries[2].own)
+            assert(Journal.entries(nil)[1].text == "Запись после правки")
+        elseif op == "revert-journal" then
+            local previous = Journal.entries("topic")[2]
+            assert(Journal.revert(previous.id) == "Число: 3")
+            local reverted = Journal.entries("topic")[2]
+            assert(reverted.id == previous.id and reverted.text == "Число: 3")
+            assert(not reverted.edited and reverted.original == nil)
+            assert(Journal.unread() == 0)
         elseif op == "continue" then
             Dialogue.continue()
         elseif op == "finish" then
@@ -414,5 +466,51 @@ fn queued_choice_from_an_older_graph_revision_does_not_apply() -> Result<()> {
     scene.node("hub");
     scene.step("work")?;
     scene.node("info");
+    Ok(())
+}
+
+#[test]
+fn journal_effects_and_lua_localization_are_persistent_and_new_game_resets_them() -> Result<()> {
+    let mut scene = DialogueFixture::new(GOOD_RULES)?;
+    scene.repeat_to_check("guard", 50.0)?;
+    scene.node("passed");
+    assert_eq!(scene.game.journal().unread(), 1);
+    scene.step("finish")?;
+    scene.step("citizen")?;
+    scene.step("work")?;
+    scene.node("info");
+    assert_eq!(scene.game.journal().entries(Some("topic")).count(), 1);
+    assert_eq!(scene.game.journal().unread(), 1);
+    scene.step("finish")?;
+    scene.step("write-journal")?;
+    scene.step("switch-journal-language")?;
+    let saved = scene.game.journal().clone();
+    scene
+        .game
+        .apply_game_command(save("journal"), &mut scene.files.assets)?;
+    scene.step("revert-journal")?;
+    assert_ne!(scene.game.journal(), &saved);
+    // Journal belongs to the game, not a particular scene.
+    let mut destination = Scene::new();
+    tagged(&mut destination, "Arrival")?;
+    scene
+        .files
+        .write_scene("scenes/journal-room.ron", &destination)?;
+    let before = scene.game.journal().clone();
+    scene.game.apply_game_command(
+        change("scenes/journal-room.ron", "Arrival")?,
+        &mut scene.files.assets,
+    )?;
+    assert_eq!(scene.game.journal(), &before);
+    scene
+        .game
+        .apply_game_command(load("journal"), &mut scene.files.assets)?;
+    assert_eq!(scene.game.journal(), &saved);
+    scene.step("switch-journal-language")?;
+    scene.step("revert-journal")?;
+    scene
+        .game
+        .apply_game_command(GameCommand::NewGame, &mut scene.files.assets)?;
+    assert_eq!(scene.game.journal(), &Journal::default());
     Ok(())
 }

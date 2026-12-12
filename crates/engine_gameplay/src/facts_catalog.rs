@@ -38,6 +38,14 @@ impl fmt::Display for FactType {
     }
 }
 
+/// Authored journal group metadata. Runtime state stores the group ID, not
+/// the translated title, so titles follow the current locale after loading.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JournalGroupDefinition {
+    pub title: String,
+}
+
 /// Declared defaults do not have to be written to a save. Only explicit fact
 /// changes and each NPC's explicit memory overrides are persisted.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -48,6 +56,8 @@ pub struct FactsCatalog {
     pub facts: BTreeMap<String, Fact>,
     #[serde(default)]
     pub speaker: BTreeMap<String, Fact>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub journal: BTreeMap<String, JournalGroupDefinition>,
 }
 
 impl Default for FactsCatalog {
@@ -56,6 +66,7 @@ impl Default for FactsCatalog {
             version: VERSION,
             facts: BTreeMap::new(),
             speaker: BTreeMap::new(),
+            journal: BTreeMap::new(),
         }
     }
 }
@@ -88,6 +99,10 @@ pub enum FactsError {
     Version(u32),
     #[error("invalid speaker memory name {0:?}: expected an identifier of up to 128 UTF-8 bytes")]
     MemoryName(String),
+    #[error("invalid journal group ID {0:?}: expected 1–128 UTF-8 bytes and no control characters")]
+    JournalGroupId(String),
+    #[error("journal group {0:?} needs a nonempty localization key for its title")]
+    JournalTitle(String),
     #[error("unknown speaker memory variable {0:?}")]
     UnknownMemory(String),
     #[error("{domain} {key:?} requires {expected}, got {actual}")]
@@ -165,6 +180,15 @@ impl FactsCatalog {
                 return Err(FactsError::MemoryName(key.clone()));
             }
             check_value("speaker memory", key, None, value)?;
+        }
+        for (group, definition) in &self.journal {
+            if group.trim().is_empty() || group.len() > 128 || group.chars().any(char::is_control) {
+                return Err(FactsError::JournalGroupId(group.clone()));
+            }
+            if definition.title.trim().is_empty() || definition.title.chars().any(char::is_control)
+            {
+                return Err(FactsError::JournalTitle(group.clone()));
+            }
         }
         Ok(())
     }
@@ -353,6 +377,38 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn old_catalogs_need_no_journal_and_declarations_round_trip() -> anyhow::Result<()> {
+        let old: FactsCatalog = ron::from_str("(version: 1, facts: {}, speaker: {})")?;
+        assert!(old.journal.is_empty());
+        let declared: FactsCatalog =
+            ron::from_str(r#"(version: 1, journal: {"token": (title: "journal-token-title")})"#)?;
+        declared.validate()?;
+        assert_eq!(declared.journal["token"].title, "journal-token-title");
+        assert_eq!(
+            ron::from_str::<FactsCatalog>(&ron::to_string(&declared)?)?,
+            declared
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_rejects_empty_group_ids_and_titles() -> anyhow::Result<()> {
+        let invalid_id: FactsCatalog =
+            ron::from_str(r#"(version: 1, journal: {"": (title: "journal-token-title")})"#)?;
+        assert!(matches!(
+            invalid_id.validate(),
+            Err(FactsError::JournalGroupId(_))
+        ));
+        let invalid_title: FactsCatalog =
+            ron::from_str(r#"(version: 1, journal: {"token": (title: "")})"#)?;
+        assert!(matches!(
+            invalid_title.validate(),
+            Err(FactsError::JournalTitle(_))
+        ));
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn catalog_symlinks_stay_inside_the_project() -> anyhow::Result<()> {

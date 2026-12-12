@@ -15,7 +15,10 @@ use crate::{
 const STARTER_ASSETS: &[(&str, &[u8])] = &[
     (STARTER_SCENE, include_bytes!("starter_scene.ron")),
     ("ui.ron", include_bytes!("../../../ui.ron")),
-    ("facts.ron", b"(version: 1, facts: {}, speaker: {})\n"),
+    (
+        "facts.ron",
+        b"(version: 1, facts: {}, speaker: {}, journal: {})\n",
+    ),
     (
         "fonts/NotoSans-GameUI.ttf",
         include_bytes!("../../../fonts/NotoSans-GameUI.ttf"),

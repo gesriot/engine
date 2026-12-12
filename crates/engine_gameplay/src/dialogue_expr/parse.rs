@@ -1,6 +1,9 @@
 use std::{iter::Peekable, vec::IntoIter};
 
-use crate::facts_catalog::{identifier_rest, identifier_start};
+use crate::{
+    JournalStatus,
+    facts_catalog::{identifier_rest, identifier_start},
+};
 
 use super::{
     Assign, Boolean, Compare, Effect, Expr, ExpressionError, Fact, Lookup, Mutation, Node,
@@ -18,6 +21,7 @@ enum Token<'a> {
     Open,
     Close,
     Dot,
+    Comma,
     Compare(Compare),
     Assign(Assign),
 }
@@ -50,6 +54,22 @@ pub(super) fn effect(source: &str) -> Result<Effect, ExpressionError> {
             }
             Mutation::Event(argument)
         }
+        Some(Token::Name("journal")) => {
+            let (group, key) = parse.call_pair()?;
+            if key.trim().is_empty() || key.chars().any(char::is_control) {
+                return Err(ExpressionError::syntax(
+                    offset,
+                    "journal entry needs a localization key",
+                ));
+            }
+            Mutation::JournalAdd(group, key)
+        }
+        Some(Token::Name("journal_status")) => {
+            let (group, status) = parse.call_pair()?;
+            let status = JournalStatus::parse(&status)
+                .ok_or(ExpressionError::InvalidJournalStatus(status))?;
+            Mutation::JournalStatus(group, status)
+        }
         Some(Token::Name(name @ ("fact" | "mem"))) => {
             let target = parse.lookup(name)?;
             let offset = parse.offset();
@@ -64,7 +84,7 @@ pub(super) fn effect(source: &str) -> Result<Effect, ExpressionError> {
         _ => {
             return Err(ExpressionError::syntax(
                 offset,
-                "expected fact, mem, close, or event",
+                "expected fact, mem, close, event, journal, or journal_status",
             ));
         }
     };
@@ -210,6 +230,21 @@ impl<'a> Parser<'a> {
 
     fn call_argument(&mut self) -> Result<String, ExpressionError> {
         self.expect(Token::Open, "expected '('")?;
+        let text = self.string_argument()?;
+        self.expect(Token::Close, "expected ')' after the string argument")?;
+        Ok(text)
+    }
+
+    fn call_pair(&mut self) -> Result<(String, String), ExpressionError> {
+        self.expect(Token::Open, "expected '('")?;
+        let first = self.string_argument()?;
+        self.expect(Token::Comma, "expected ',' between string arguments")?;
+        let second = self.string_argument()?;
+        self.expect(Token::Close, "expected ')' after the arguments")?;
+        Ok((first, second))
+    }
+
+    fn string_argument(&mut self) -> Result<String, ExpressionError> {
         let offset = self.offset();
         let Some(Token::Text(text)) = self.next() else {
             return Err(ExpressionError::syntax(
@@ -217,7 +252,6 @@ impl<'a> Parser<'a> {
                 "expected a quoted string argument",
             ));
         };
-        self.expect(Token::Close, "expected ')' after the string argument")?;
         Ok(text)
     }
 }
@@ -242,6 +276,7 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, ExpressionError> {
         let token = match character {
             '(' => Token::Open,
             ')' => Token::Close,
+            ',' => Token::Comma,
             '=' if equals => Token::Compare(Compare::Eq),
             '!' if equals => Token::Compare(Compare::Ne),
             '<' if equals => Token::Compare(Compare::Le),

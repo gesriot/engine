@@ -211,7 +211,10 @@ impl SlotStore {
                 source: Box::new(source),
             })?;
         match file.version {
-            1 => file.world.dialogue = crate::DialogueSave::default(),
+            1 => {
+                file.world.dialogue = crate::DialogueSave::default();
+                file.world.journal = crate::Journal::default();
+            }
             SAVE_VERSION => {}
             other => return Err(GameplayError::UnsupportedVersion(other)),
         }
@@ -306,6 +309,7 @@ mod tests {
         Ok(GameSnapshot {
             music: None,
             dialogue: Default::default(),
+            journal: Default::default(),
             active_scene: SCENE_HOUSE.into(),
             scenes: BTreeMap::from([
                 (SCENE_STREET.to_string(), snapshot.clone()),
@@ -346,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_slots_migrate_with_empty_dialogue() -> anyhow::Result<()> {
+    fn v1_slots_migrate_with_empty_dialogue_and_journal() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let store = SlotStore::new(temp.path().to_owned(), "test".into());
         let snapshot = fixture()?;
@@ -355,15 +359,17 @@ mod tests {
         let text = fs::read_to_string(&path)?;
         assert!(text.contains("version: 2,"));
         assert!(!text.contains("dialogue:"));
+        assert!(!text.contains("journal:"));
         fs::write(&path, text.replacen("version: 2,", "version: 1,", 1))?;
         let migrated = store.load("old")?;
         assert!(migrated.dialogue.is_empty());
+        assert_eq!(migrated.journal, crate::Journal::default());
         assert_eq!(migrated, snapshot);
         Ok(())
     }
 
     #[test]
-    fn a_64_kib_notebook_survives_the_slot_round_trip_byte_for_byte() -> anyhow::Result<()> {
+    fn a_64_kib_journal_note_survives_the_slot_round_trip_byte_for_byte() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let store = SlotStore::new(temp.path().to_owned(), "test".into());
         let mut snapshot = fixture()?;
@@ -372,12 +378,15 @@ mod tests {
         let mut notes = line.repeat(size / line.len());
         notes.push_str(&" ".repeat(size - notes.len()));
         assert_eq!(notes.len(), size);
-        snapshot.game_state = StateValue::Table(vec![(
-            StateValue::String("notes".into()),
-            StateValue::String(notes),
-        )]);
+        let catalog = crate::FactsCatalog::default();
+        let id = snapshot.journal.add_note(&catalog, None, notes.clone())?;
         store.save("notes", None, &snapshot)?;
-        assert_eq!(store.load("notes")?.game_state, snapshot.game_state);
+        let restored = store.load("notes")?.journal;
+        assert_eq!(restored, snapshot.journal);
+        assert!(restored.entries(None).any(|entry| {
+            entry.id == id
+                && matches!(&entry.content, crate::JournalContent::Note(text) if text == &notes)
+        }));
         Ok(())
     }
 

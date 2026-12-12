@@ -2,7 +2,8 @@ use std::fmt;
 
 use egui::Ui;
 use engine_game::Simulation;
-use engine_gameplay::{Fact, StateValue};
+use engine_gameplay::{Fact, JournalContent, JournalEntry, StateValue};
+use engine_localization::{LocArgs, LocValue, Localization};
 
 pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
     let Some(simulation) = simulation else {
@@ -58,6 +59,8 @@ pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
 
     ui.separator();
     show_dialogue(ui, simulation);
+    ui.separator();
+    show_journal(ui, simulation);
 
     ui.separator();
     ui.label("Game.state");
@@ -132,6 +135,72 @@ fn fact_value(fact: &Fact) -> String {
         Fact::Bool(value) => value.to_string(),
         Fact::Number(value) => value.to_string(),
         Fact::String(value) => format!("{value:?}"),
+    }
+}
+
+fn show_journal(ui: &mut Ui, simulation: &Simulation) {
+    let journal = simulation.journal();
+    ui.label(format!("Journal · {} unread", journal.unread()));
+    if journal.all_entries().is_empty() {
+        ui.weak("No journal entries.");
+        return;
+    }
+    let loc = simulation.presentation().localization.as_ref();
+    for (group, status) in journal.groups() {
+        let title = simulation
+            .journal_group_title(group)
+            .and_then(|key| loc?.message(key, &LocArgs::new()))
+            .unwrap_or_else(|| group.to_owned());
+        egui::CollapsingHeader::new(format!("{title} · {}", status.as_str()))
+            .id_salt(("journal-group", group))
+            .show(ui, |ui| {
+                show_journal_entries(ui, loc, journal.entries(Some(group)))
+            });
+    }
+    if journal.entries(None).next().is_some() {
+        egui::CollapsingHeader::new("Ungrouped notes")
+            .id_salt("journal-ungrouped")
+            .show(ui, |ui| {
+                show_journal_entries(ui, loc, journal.entries(None))
+            });
+    }
+}
+
+fn show_journal_entries<'a>(
+    ui: &mut Ui,
+    loc: Option<&Localization>,
+    entries: impl Iterator<Item = &'a JournalEntry>,
+) {
+    for entry in entries {
+        match &entry.content {
+            JournalContent::Note(note) => {
+                ui.label(format!("#{} · Player note", entry.id));
+                ui.label(note);
+            }
+            JournalContent::Game { key, args, edited } => {
+                let args = args
+                    .iter()
+                    .map(|(key, value)| {
+                        let value = match value {
+                            Fact::Bool(value) => LocValue::Text(value.to_string()),
+                            Fact::Number(value) => LocValue::Number(*value),
+                            Fact::String(value) => LocValue::Text(value.clone()),
+                        };
+                        (key.clone(), value)
+                    })
+                    .collect();
+                let original = loc
+                    .and_then(|catalog| catalog.message(key, &args))
+                    .unwrap_or_else(|| format!("⟦{key}⟧"));
+                ui.label(format!("#{} · {key}", entry.id));
+                if let Some(text) = edited {
+                    ui.label(text);
+                    ui.weak(format!("Original: {original}"));
+                } else {
+                    ui.label(original);
+                }
+            }
+        }
     }
 }
 

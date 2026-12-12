@@ -265,3 +265,86 @@ fn usage_search_includes_writes_and_rhs() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn journal_effects_expose_locale_key_and_typed_status() -> anyhow::Result<()> {
+    let mut fixture = Fixture::new();
+    fixture.catalog.journal.insert(
+        "token".into(),
+        crate::JournalGroupDefinition {
+            title: "journal-token-title".into(),
+        },
+    );
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    let add = Effect::parse(r#"journal("token", "journal-token-guard")"#)?;
+    add.check(&mut env)?;
+    assert_eq!(add.journal_entry(), Some(("token", "journal-token-guard")));
+    let mut references = Vec::new();
+    add.visit_references(|reference| references.push(reference));
+    assert_eq!(references, [Reference::JournalGroup("token")]);
+    assert_eq!(
+        add.eval(&fixture.eval_context())?,
+        EffectAction::JournalAdd("token".into(), "journal-token-guard".into()),
+    );
+    for status in [
+        JournalStatus::Active,
+        JournalStatus::Done,
+        JournalStatus::Failed,
+    ] {
+        let effect = Effect::parse(&format!(
+            r#"journal_status("token", "{}")"#,
+            status.as_str()
+        ))?;
+        effect.check(&mut env)?;
+        assert_eq!(effect.journal_entry(), None);
+        assert_eq!(
+            effect.eval(&fixture.eval_context())?,
+            EffectAction::JournalStatus("token".into(), status),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn both_journal_effects_reject_an_unknown_group() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    for source in [
+        r#"journal("missing", "journal-key")"#,
+        r#"journal_status("missing", "done")"#,
+    ] {
+        let effect = Effect::parse(source)?;
+        assert!(
+            matches!(effect.check(&mut env), Err(ExpressionError::UnknownJournalGroup(group)) if group == "missing")
+        );
+        assert!(
+            matches!(effect.eval(&fixture.eval_context()), Err(ExpressionError::UnknownJournalGroup(group)) if group == "missing")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn journal_status_error_names_the_invalid_status() {
+    assert!(matches!(
+        Effect::parse(r#"journal_status("token", "complete")"#),
+        Err(ExpressionError::InvalidJournalStatus(status)) if status == "complete",
+    ));
+}
+
+#[test]
+fn journal_effects_take_exactly_two_string_literals() {
+    for source in [
+        r#"journal("token")"#,
+        r#"journal("token", "journal-key", "extra")"#,
+        r#"journal("token", speaker.reference)"#,
+        r#"journal("token", "")"#,
+        r#"journal_status("token" "done")"#,
+        r#"journal_status("token", 2)"#,
+    ] {
+        assert!(
+            matches!(Effect::parse(source), Err(ExpressionError::Syntax { .. })),
+            "{source}"
+        );
+    }
+}

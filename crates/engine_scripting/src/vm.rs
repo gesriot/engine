@@ -265,6 +265,7 @@ impl ScriptRuntime {
         install_api(&lua)?;
         let game_state = install_game_api(&lua)?;
         crate::dialogue::install(&lua)?;
+        crate::journal::install(&lua)?;
         crate::localization_api::install(&lua)?;
         crate::settings_api::install(&lua)?;
         let (reject_props, write_self) = make_writers(&lua)?;

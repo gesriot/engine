@@ -157,7 +157,26 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<DialogueProblem> {
         }
     }
     let languages = project.languages();
-    let mut keys = None;
+    let mut keys = (!facts.journal.is_empty())
+        .then(|| engine_localization::project_message_keys(project.root(), languages));
+    if let Some(keys) = &keys {
+        for (group, definition) in &facts.journal {
+            for language in languages {
+                if !keys
+                    .get(language)
+                    .is_some_and(|keys| keys.contains(&definition.title))
+                {
+                    problems.push(issue(
+                        &project.root().join("facts.ron"),
+                        format!(
+                            "{language}: missing localization key {:?} for journal group {group:?}",
+                            definition.title
+                        ),
+                    ));
+                }
+            }
+        }
+    }
     let mut graphs = BTreeMap::new();
     for file in files.iter().filter(|file| has_suffix(file, EXTENSION)) {
         let graph = match DialogueGraph::read(file) {

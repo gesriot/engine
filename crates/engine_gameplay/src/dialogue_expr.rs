@@ -6,7 +6,7 @@ mod parse;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Fact, FactType, Facts, FactsCatalog, FactsError};
+use crate::{Fact, FactType, Facts, FactsCatalog, FactsError, JournalStatus};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExpressionError {
@@ -21,6 +21,10 @@ pub enum ExpressionError {
     UnknownMemory(String),
     #[error("unknown dialogue node {0:?}")]
     UnknownNode(String),
+    #[error("unknown journal group {0:?}")]
+    UnknownJournalGroup(String),
+    #[error("invalid journal status {0:?}; expected active, done, or failed")]
+    InvalidJournalStatus(String),
     #[error("speaker is missing property {0:?}")]
     UnknownSpeaker(String),
     #[error("expected {expected}, got {actual}")]
@@ -93,6 +97,8 @@ enum Mutation {
     Assign(Lookup, Assign, Expr),
     Close(String),
     Event(String),
+    JournalAdd(String, String),
+    JournalStatus(String, JournalStatus),
 }
 
 /// The single effect described by one source string.
@@ -106,6 +112,8 @@ pub enum EffectAction {
     Memory(String, Fact),
     Close(String),
     Event(String),
+    JournalAdd(String, String),
+    JournalStatus(String, JournalStatus),
 }
 
 /// Content references exposed for graph validation and usage search.
@@ -116,6 +124,7 @@ pub enum Reference<'a> {
     Memory(&'a str),
     Visits(&'a str),
     Close(&'a str),
+    JournalGroup(&'a str),
 }
 
 pub struct EvalContext<'a> {
@@ -304,6 +313,9 @@ impl Effect {
             }
             Mutation::Close(node) => env.require_node(node),
             Mutation::Event(_) => Ok(()),
+            Mutation::JournalAdd(group, _) | Mutation::JournalStatus(group, _) => {
+                require_journal_group(env.catalog, group)
+            }
         }
     }
 
@@ -342,6 +354,23 @@ impl Effect {
             }
             Mutation::Close(node) => Ok(EffectAction::Close(node.clone())),
             Mutation::Event(name) => Ok(EffectAction::Event(name.clone())),
+            Mutation::JournalAdd(group, key) => {
+                require_journal_group(context.catalog, group)?;
+                Ok(EffectAction::JournalAdd(group.clone(), key.clone()))
+            }
+            Mutation::JournalStatus(group, status) => {
+                require_journal_group(context.catalog, group)?;
+                Ok(EffectAction::JournalStatus(group.clone(), *status))
+            }
+        }
+    }
+
+    /// Returns the authored group and localization key for a journal entry.
+    /// The project checker uses this without reinterpreting source text.
+    pub fn journal_entry(&self) -> Option<(&str, &str)> {
+        match &self.0 {
+            Mutation::JournalAdd(group, key) => Some((group, key)),
+            _ => None,
         }
     }
 
@@ -353,7 +382,18 @@ impl Effect {
             }
             Mutation::Close(node) => visit(Reference::Close(node)),
             Mutation::Event(_) => {}
+            Mutation::JournalAdd(group, _) | Mutation::JournalStatus(group, _) => {
+                visit(Reference::JournalGroup(group));
+            }
         }
+    }
+}
+
+fn require_journal_group(catalog: &FactsCatalog, group: &str) -> Result<(), ExpressionError> {
+    if catalog.journal.contains_key(group) {
+        Ok(())
+    } else {
+        Err(ExpressionError::UnknownJournalGroup(group.into()))
     }
 }
 

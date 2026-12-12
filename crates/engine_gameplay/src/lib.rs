@@ -6,6 +6,7 @@ mod dialogue_state;
 mod error;
 mod facts;
 mod facts_catalog;
+mod journal;
 mod slots;
 mod snapshot;
 
@@ -15,7 +16,8 @@ pub use dialogue_expr::{
 pub use dialogue_state::{DialogueActive, DialogueCheck, DialogueMemory, DialogueSave};
 pub use error::GameplayError;
 pub use facts::{Fact, Facts};
-pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError};
+pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError, JournalGroupDefinition};
+pub use journal::{Journal, JournalContent, JournalEntry, JournalError, JournalStatus};
 pub use slots::{SaveInfo, SlotStore, validate_slot};
 pub use snapshot::{BodyVelocity, GameSnapshot, SceneSnapshot, ScriptState, StateValue};
 

@@ -11,8 +11,8 @@ use std::{
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key};
 use engine_gameplay::{
-    BodyVelocity, DialogueActive, DialogueMemory, Facts, FactsCatalog, GameSnapshot, SceneSnapshot,
-    SlotStore, StateValue,
+    BodyVelocity, DialogueActive, DialogueMemory, Facts, FactsCatalog, GameSnapshot, Journal,
+    SceneSnapshot, SlotStore, StateValue,
 };
 use engine_project::Project;
 use engine_scene::{
@@ -143,12 +143,26 @@ impl Simulation {
         &self.context().game.facts
     }
 
+    pub fn journal(&self) -> &Journal {
+        &self.context().game.journal
+    }
+
     pub fn dialogue(&self) -> Option<&DialogueActive> {
         self.context().dialogue.active()
     }
 
     pub fn dialogue_memories(&self) -> &BTreeMap<Uuid, DialogueMemory> {
         self.context().dialogue.memories()
+    }
+
+    /// The authored title key, if the group still exists in the project catalog.
+    pub fn journal_group_title(&self, group: &str) -> Option<&str> {
+        self.context()
+            .game
+            .catalog
+            .journal
+            .get(group)
+            .map(|item| item.title.as_str())
     }
 
     pub fn game_state_snapshot(&self) -> Result<StateValue, SimulationError> {
@@ -248,6 +262,7 @@ impl Simulation {
                 self.stop_audio();
                 self.context_mut().audio.music = None;
                 self.context_mut().dialogue.new_game();
+                self.context_mut().game.journal = Journal::default();
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
                 self.project_mut()?.visited.clear();
@@ -292,6 +307,7 @@ impl Simulation {
             game_state: self.game_state_snapshot()?,
             music: self.current_music().map(ToString::to_string),
             dialogue: self.context().dialogue.snapshot(),
+            journal: self.journal().clone(),
         })
     }
 
@@ -431,6 +447,7 @@ impl Simulation {
         self.context_mut().audio.music_fade_seconds = 0.0;
         self.install(prepared, active, snapshot.facts, None);
         let context = self.context_mut();
+        context.game.journal = snapshot.journal;
         context.dialogue.set_assets(assets.root());
         context
             .dialogue
@@ -463,6 +480,7 @@ impl Simulation {
         prepared.context.presentation.cancel_rebind();
         prepared.context.game.store = self.context_mut().game.store.take();
         prepared.context.game.catalog = std::mem::take(&mut self.context_mut().game.catalog);
+        prepared.context.game.journal = std::mem::take(&mut self.context_mut().game.journal);
         prepared.context.dialogue = std::mem::take(&mut self.context_mut().dialogue);
         prepared.context.dialogue.leave_scene();
         prepared.context.game.facts = facts;

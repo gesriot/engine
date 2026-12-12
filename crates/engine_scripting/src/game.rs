@@ -1,5 +1,5 @@
 use engine_assets::AssetPath;
-use engine_gameplay::{Fact, Facts, FactsCatalog, SlotStore, validate_slot};
+use engine_gameplay::{Fact, Facts, FactsCatalog, Journal, SlotStore, validate_slot};
 use mlua::{Lua, Table, Value};
 
 use crate::api::{read_context, with_context};
@@ -18,6 +18,7 @@ pub enum GameCommand {
 pub struct GameApi {
     pub facts: Facts,
     pub catalog: FactsCatalog,
+    pub journal: Journal,
     pub commands: Vec<GameCommand>,
     pub store: Option<SlotStore>,
 }
@@ -229,6 +230,7 @@ mod tests {
         let snapshot = GameSnapshot {
             music: None,
             dialogue: Default::default(),
+            journal: Journal::default(),
             active_scene: scene.into(),
             scenes: [(
                 scene.into(),

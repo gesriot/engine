@@ -95,3 +95,23 @@ fn check_dialogues_identifies_a_node_in_a_broken_project() -> Result<()> {
     assert!(stdout.contains("street.dialogue.ron:2"), "{stdout}");
     Ok(())
 }
+
+#[test]
+fn check_journal_title_finds_a_missing_key_even_without_a_graph() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path().join("journal"), "Registry", None)?;
+    fs::write(
+        project.root().join("facts.ron"),
+        r#"
+        (version: 1, journal: {"token": (title: "journal-token-title")})
+    "#,
+    )?;
+    let output = check(project.root())?;
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("facts.ron"), "{stdout}");
+    for language in ["en", "ru"] {
+        assert!(stdout.contains(&format!("{language}: missing localization key \"journal-token-title\" for journal group \"token\"")), "{stdout}");
+    }
+    Ok(())
+}
