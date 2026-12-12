@@ -84,6 +84,7 @@ Open `scenes/hdr_test.ron` in Asset Browser, or run `cargo run --locked -p engin
 cargo run --locked -p engine_assets --example write_orientation_hdr
 cargo run --locked -p engine_assets --example write_material_spheres
 cargo run --locked -p engine_game --example write_hdr_test
+cargo run --locked -p engine_assets --example write_dialogue_capsule
 ```
 
 ### Save and scene-transition demo
@@ -104,6 +105,62 @@ music and UI sounds active while freezing the fountain. The demo audio is
 **Saves contain full snapshots of visited scenes.** Editing an authoring
 scene later does not update that scene inside an existing save. Unvisited
 scenes still load from their current authored files. Start a fresh game to hear all demo sounds: old snapshots may lack the HUD, fountain, or music assignments. Slots remember the current music track, not its playback time or one-shot effects.
+
+### Dialogues and journal
+
+In `save_demo.ron`, aim at either of the two colored NPCs and press **E** to
+talk. They share one dialogue, but only the guard offers the guard topic,
+and each remembers which topics they have already discussed. Ask again for
+the skill-check option. The default score is below the check's difficulty;
+read the book in the house once to raise it. **Tab** opens the journal during
+play or beside a dialogue. It records that an NPC knows about the token,
+not the detail about its hiding place. Edit a game entry or add your own
+note to remember the detail; **Revert text** restores the game's wording.
+**Escape** ends the conversation. Use **Close** in the journal when its
+text field has keyboard focus.
+
+Write dialogue assets as `*.dialogue.ron` under the asset root. Each graph
+has a stable start ID and Say, Branch and Check nodes. Conditions and effects
+use the typed Rust expression language, not Lua snippets. The game's
+optional `facts.ron` gives defaults and types for global facts and NPC
+memory. The rules module, if configured in `project.ron`, supplies
+`check(name, difficulty, speaker)`. Quest progress and all rules belong to
+the game; no engine quest or journal files are required: quests use game facts and scripts, and journal groups display their progress.
+
+```ron
+// facts.ron
+(
+    version: 1,
+    facts: { "player.eloquence": Number(30.0) },
+    speaker: { "disposition": Number(50.0) },
+    journal: { "token": (title: "journal-token-title") },
+)
+```
+
+Open the file from **Asset Browser** in the dialogue graph editor. Edit text
+in all project languages in the node inspector. **Problems** shares the
+runtime `--check` validator and jumps to the faulty node; **Find Uses**
+searches dialogue fact and memory expressions. The graph editor writes its
+own per-language FTL files and stages them together with the RON before
+replacement. Do not mix unrelated hand-authored translations into its
+managed files.
+
+`Dialogue.current()` returns localization keys and arguments for
+`Loc.t` plus only the choices the player can actually select. Pass a stable
+choice ID to `Dialogue.choose(id)`, not a list index. Use dialogue effects
+`journal("token", "journal-token-known")` and
+`journal_status("token", "done")`, or call
+`Journal.add(group, key[, args])` and `Journal.set_status(group, status)`
+from Lua. A group appears when its first entry is added. Game entries are
+unique by group and key, and snapshot their arguments when first added.
+Translation follows the current language; a player's override does not.
+
+Slots v2 preserve a live conversation, NPC memory, journal groups, unread
+count, stable IDs, and the player's edits and notes. Slots v1 load with no
+dialogue or journal data. `Journal.entries(group | nil)` reads one section;
+`nil` is the ungrouped notes section. `Journal.edit` and `Journal.revert`
+alter or restore the display text; only own notes from `Journal.add_note`
+can be removed. The read-only **Game State** panel also shows the journal.
 
 ### Game audio
 
@@ -169,7 +226,7 @@ cargo test --locked -p engine_render -- --ignored --nocapture --test-threads=1
 ```
 
 Use `cargo run --locked -p engine_runtime -- --project DIR --check` in CI to
-validate the manifest, locales, and project fonts without opening a window.
+validate the manifest, locales, fonts, fact catalog, and dialogue assets without opening a window.
 Omit `--project DIR` to check the repository demo.
 
 The workspace pins one compatible egui/wgpu/winit stack. The editor and

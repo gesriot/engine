@@ -12,6 +12,7 @@ use crate::{
     asset_browser::{AssetAction, AssetDrag},
     blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
+    dialogue::DialogueEditor,
     game_state,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::{Hierarchy, HierarchyAction},
@@ -29,6 +30,8 @@ enum Tab {
     Console,
     Assets,
     Blueprint,
+    Dialogue,
+    Problems,
     Stats,
     GameState,
 }
@@ -42,6 +45,8 @@ impl Tab {
             Self::Console => "Console",
             Self::Assets => "Asset Browser",
             Self::Blueprint => "Blueprint",
+            Self::Dialogue => "Dialogue",
+            Self::Problems => "Problems",
             Self::Stats => "Stats",
             Self::GameState => "Game State",
         }
@@ -59,6 +64,7 @@ pub struct EditorDock {
     render_stats: RenderStats,
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
+    dialogue: DialogueEditor,
     prefab_drop: Option<(engine_assets::AssetPath, Vec2)>,
 }
 
@@ -260,7 +266,7 @@ fn pointer_uv(rect: Rect, pointer: Pos2) -> Vec2 {
 
 impl Default for EditorDock {
     fn default() -> Self {
-        let mut state = DockState::new(vec![Tab::Viewport]);
+        let mut state = DockState::new(vec![Tab::Viewport, Tab::Dialogue]);
         let tree = state.main_surface_mut();
         let [top, _] = tree.split_below(
             NodeIndex::root(),
@@ -269,6 +275,7 @@ impl Default for EditorDock {
                 Tab::Console,
                 Tab::Assets,
                 Tab::Blueprint,
+                Tab::Problems,
                 Tab::Stats,
                 Tab::GameState,
             ],
@@ -286,6 +293,7 @@ impl Default for EditorDock {
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
+            dialogue: DialogueEditor::default(),
             prefab_drop: None,
         }
     }
@@ -368,6 +376,9 @@ impl EditorDock {
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
             blueprint: &mut self.blueprint,
+            dialogue: &mut self.dialogue,
+            dialogue_visible: false,
+            focus_dialogue: false,
             prefab_drop: &mut self.prefab_drop,
             focus_blueprint: false,
         };
@@ -392,6 +403,12 @@ impl EditorDock {
             && let Err(error) = self.state.set_active_tab(tab)
         {
             tracing::error!(%error, "Could not focus Blueprint tab");
+        }
+        if viewer.focus_dialogue
+            && let Some(tab) = self.state.find_tab(&Tab::Dialogue)
+            && let Err(error) = self.state.set_active_tab(tab)
+        {
+            tracing::error!(%error, "Could not focus Dialogue tab");
         }
         if !viewer.inspector_visible
             && let Err(error) = viewer.editor.finish_edit()
@@ -420,6 +437,7 @@ impl EditorDock {
         } else if ui.ctx().current_pass_index() == 0
             && viewer.editor.mode() == EditorMode::Edit
             && !viewer.gizmo.dragging()
+            && !viewer.dialogue_visible
             && let Some(redo) =
                 history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
         {
@@ -428,6 +446,7 @@ impl EditorDock {
         let drop_button = viewer.gizmo.take_drop_request();
         if ui.ctx().current_pass_index() == 0 && viewer.editor.mode() == EditorMode::Edit {
             let blocked = self.toolbar.modal_open()
+                || viewer.dialogue_visible
                 || !viewer.input_allowed
                 || flying
                 || viewer.input.navigation.blocked
@@ -461,6 +480,9 @@ struct Viewer<'a> {
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
     blueprint: &'a mut BlueprintEditor,
+    dialogue: &'a mut DialogueEditor,
+    dialogue_visible: bool,
+    focus_dialogue: bool,
     prefab_drop: &'a mut Option<(engine_assets::AssetPath, Vec2)>,
     focus_blueprint: bool,
     viewport_texture: TextureId,
@@ -487,7 +509,10 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
-        [!matches!(tab, Tab::Viewport | Tab::Console | Tab::Blueprint); 2]
+        [!matches!(
+            tab,
+            Tab::Viewport | Tab::Console | Tab::Blueprint | Tab::Dialogue
+        ); 2]
     }
 
     fn ui(&mut self, ui: &mut Ui, tab: &mut Tab) {
@@ -519,6 +544,18 @@ impl TabViewer for Viewer<'_> {
                         None
                     }
                     Some(AssetAction::NewBlueprint) => Some(OpenRequest::New),
+                    Some(AssetAction::OpenDialogue(address)) => {
+                        if let Some(project) = self.editor.project() {
+                            self.dialogue.open(project, address);
+                            self.focus_dialogue = true;
+                        }
+                        None
+                    }
+                    Some(AssetAction::NewDialogue) => {
+                        self.dialogue.new_dialogue();
+                        self.focus_dialogue = true;
+                        None
+                    }
                     None => None,
                 };
                 if let Some(request) = request {
@@ -531,6 +568,21 @@ impl TabViewer for Viewer<'_> {
             Tab::Blueprint => {
                 if self.blueprint.show(ui, self.editor.asset_browser.root()) {
                     self.editor.asset_browser.refresh();
+                }
+                return;
+            }
+            Tab::Dialogue => {
+                self.dialogue_visible = true;
+                if let Some(project) = self.editor.project()
+                    && self.dialogue.show(ui, project)
+                {
+                    self.editor.asset_browser.refresh();
+                }
+                return;
+            }
+            Tab::Problems => {
+                if let Some(project) = self.editor.project() {
+                    self.focus_dialogue |= self.dialogue.show_problems(ui, project);
                 }
                 return;
             }

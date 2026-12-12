@@ -6,13 +6,15 @@ use std::{
 
 use engine_assets::AssetPath;
 
-use crate::{blueprint, hierarchy::HierarchyDrag};
+use crate::{blueprint, dialogue, hierarchy::HierarchyDrag};
 
 pub(crate) enum AssetAction {
     Import(AssetPath),
     OpenPrefab(AssetPath),
     OpenBlueprint(AssetPath),
     NewBlueprint,
+    OpenDialogue(AssetPath),
+    NewDialogue,
 }
 
 /// A non-glTF Asset Browser row. glTF still uses the Hierarchy import
@@ -158,6 +160,17 @@ impl AssetBrowser {
         }
         if ui.button("New Blueprint").clicked() {
             return Some(AssetAction::NewBlueprint);
+        }
+        let selection = self.selected().filter(|path| dialogue::is_dialogue(path));
+        if ui
+            .add_enabled(selection.is_some(), egui::Button::new("Open Dialogue"))
+            .on_disabled_hover_text("Select a .dialogue.ron file.")
+            .clicked()
+        {
+            return selection.cloned().map(AssetAction::OpenDialogue);
+        }
+        if ui.button("New Dialogue").clicked() {
+            return Some(AssetAction::NewDialogue);
         }
         None
     }

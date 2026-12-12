@@ -1010,6 +1010,7 @@ dependencies = [
  "engine_scripting",
  "engine_ui",
  "engine_ui_egui",
+ "fluent-syntax",
  "glam 0.32.1",
  "pollster",
  "ron",

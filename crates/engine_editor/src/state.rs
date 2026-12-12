@@ -135,6 +135,10 @@ impl EditorState {
         })
     }
 
+    pub(crate) fn project(&self) -> Option<&Project> {
+        self.project.as_ref()
+    }
+
     pub(crate) fn mode(&self) -> EditorMode {
         match &self.runtime {
             None => EditorMode::Edit,

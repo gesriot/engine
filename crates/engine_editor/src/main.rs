@@ -4,6 +4,7 @@ mod asset_browser;
 mod blueprint;
 mod camera;
 mod console;
+mod dialogue;
 mod dock;
 #[path = "../../shared/game_camera.rs"]
 mod game_camera;
