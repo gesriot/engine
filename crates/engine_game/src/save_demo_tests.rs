@@ -6,7 +6,7 @@ use engine_core::{InputState, Key, logging::LogBuffer};
 use engine_gameplay::{Fact, SlotStore, StateValue};
 use engine_project::Project;
 use engine_scene::{ComponentRegistry, DeserializeContext, Entity, Scene, SceneFile, Transform};
-use glam::{Vec3, Vec3Swizzles};
+use glam::{EulerRot, Vec2, Vec3, Vec3Swizzles};
 use tracing::Level;
 use tracing_subscriber::prelude::*;
 
@@ -88,10 +88,39 @@ impl DemoRun {
         Ok(())
     }
 
+    fn use_target(&mut self, name: &str) -> Result<()> {
+        let target = self.position(name)?;
+        // Approach from the visible side of the door/token and use the real
+        // third-person look action to face it, rather than bypassing the cone.
+        let from_z = if name == "House door" { -1.1 } else { 1.1 };
+        self.move_body("Player", Vec3::new(target.x, 0.9, target.z + from_z))?;
+        let camera = self.entity("Chase camera")?;
+        let (yaw, _, _) = self
+            .scene()
+            .component::<Transform>(camera)
+            .context("camera transform")?
+            .rotation
+            .to_euler(EulerRot::YXZ);
+        let desired_yaw = if from_z < 0.0 {
+            std::f32::consts::PI
+        } else {
+            0.0
+        };
+        self.input
+            .add_mouse_delta(Vec2::new((yaw - desired_yaw) / 0.002, 0.0));
+        self.tick()?;
+        assert_eq!(
+            self.simulation
+                .interaction_target()
+                .map(|selected| selected.target),
+            self.scene().uuid(self.entity(name)?),
+            "active interaction target should be {name}"
+        );
+        self.tap(Key::E)
+    }
+
     fn cross_door(&mut self, door: &str, destination: &str) -> Result<()> {
-        let door = self.position(door)?;
-        self.move_body("Player", Vec3::new(door.x, 0.9, door.z))?;
-        self.tap(Key::E)?;
+        self.use_target(door)?;
         self.check_scene(destination)?;
         self.tick()?;
         let player = self.position("Player")?;
@@ -140,9 +169,7 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
     let changed_cube = Vec3::new(-2.8, 0.8, 0.25);
     first_run.move_body("Street cube 1", changed_cube)?;
     first_run.cross_door("Street door", HOUSE)?;
-    let item = first_run.position("House item")?;
-    first_run.move_body("Player", Vec3::new(item.x, 0.9, item.z))?;
-    first_run.tap(Key::E)?;
+    first_run.use_target("House item")?;
     first_run.check_inventory()?;
 
     first_run.cross_door("House door", STREET)?;

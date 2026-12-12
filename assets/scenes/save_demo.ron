@@ -47,9 +47,27 @@
             uuid: "00000000-0000-0000-0000-0000000003e9",
             parent: None,
             components: {
+                "Interactable": {
+                    "hint": "interaction-door-hint",
+                    "range": 1.8,
+                    "verb": "interaction-open",
+                },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat7",
                     "mesh": "builtin://cube",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/save_demo_door.luau",
+                    "props": {
+                        "destination": {
+                            "kind": "Asset",
+                            "value": "scenes/save_demo_house.ron",
+                        },
+                        "route": {
+                            "kind": "String",
+                            "value": "street → house",
+                        },
+                    },
                 },
                 "Tag": "Street door",
                 "Transform": {
@@ -320,6 +338,10 @@
                     "radius": 0.3,
                     "snap_to_ground": 0.15,
                     "step_height": 0.3,
+                },
+                "Interactor": {
+                    "cone_degrees": 70.0,
+                    "use_camera": true,
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_player.luau",

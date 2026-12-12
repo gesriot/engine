@@ -1,0 +1,76 @@
+use engine_physics::PhysicsWorld;
+use engine_scene::{Entity, Interactor, Scene, Uuid};
+use engine_scripting::InteractionTarget;
+
+pub(super) fn choose_target(
+    scene: &Scene,
+    physics: &PhysicsWorld,
+    active_camera: Option<Uuid>,
+    (actor, actor_uuid, config): (Entity, Uuid, Interactor),
+) -> Option<InteractionTarget> {
+    let actor_position = scene.world_position_now(actor)?;
+    let aim = scene.interaction_aim(actor, config, active_camera)?;
+    let origin = aim.w_axis.truncate();
+    let forward = (-aim.z_axis.truncate()).try_normalize()?;
+    let min_cos = (0.5 * config.cone_degrees.to_radians()).cos();
+
+    // Rank by physical reach, then stable UUID. The aim source can sit outside
+    // reach (third-person camera), so its distance is only for cone/visibility.
+    let mut best: Option<(f32, Uuid)> = None;
+    scene.visit_interactables(|entity, uuid, target| {
+        if in_subtree(scene, entity, actor) {
+            return;
+        }
+        let Some(position) = scene.world_position_now(entity) else {
+            return;
+        };
+        let reach = position.distance(actor_position);
+        if !reach.is_finite()
+            || reach > target.range
+            || best.is_some_and(|key| (reach, uuid) >= key)
+        {
+            return;
+        }
+
+        let delta = position - origin;
+        let distance = delta.length();
+        if !distance.is_finite() {
+            return;
+        }
+        if distance > f32::EPSILON {
+            let direction = delta / distance;
+            if direction.dot(forward) < min_cos {
+                return;
+            }
+            if let Some(hit) =
+                physics.raycast_where(origin, direction, distance, |other, sensor| {
+                    !sensor && !in_subtree(scene, other, actor)
+                })
+                && !in_subtree(scene, hit.entity, entity)
+            {
+                return;
+            }
+        }
+
+        best = Some((reach, uuid));
+    });
+    best.map(|(_, target)| InteractionTarget {
+        actor: actor_uuid,
+        target,
+    })
+}
+
+fn in_subtree(scene: &Scene, mut entity: Entity, ancestor: Entity) -> bool {
+    loop {
+        if entity == ancestor {
+            return true;
+        }
+        let Some(parent) = scene.parent(entity) else {
+            return false;
+        };
+        entity = parent;
+    }
+}
+
+#[cfg(test)]
+mod tests;

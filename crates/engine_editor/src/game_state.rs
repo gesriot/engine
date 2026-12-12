@@ -17,6 +17,26 @@ pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
     };
 
     ui.separator();
+    ui.label("Interaction target");
+    if let Some(selected) = simulation.interaction_target()
+        && let Some(entity) = simulation.scene().entity_by_uuid(selected.target)
+        && let Some(config) = simulation
+            .scene()
+            .component::<engine_scene::Interactable>(entity)
+    {
+        let name = simulation.scene().component::<engine_scene::Tag>(entity);
+        let title = name.as_ref().map(|tag| tag.0.as_str());
+        ui.monospace(format!(
+            "{} ({})",
+            title.unwrap_or("Entity"),
+            selected.target
+        ));
+        ui.label(format!("Verb: {} · Hint: {}", config.verb, config.hint));
+    } else {
+        ui.weak("No interaction target.");
+    }
+
+    ui.separator();
     ui.label("Visited scenes");
     let mut visited = simulation.visited_scenes().peekable();
     if visited.peek().is_none() {

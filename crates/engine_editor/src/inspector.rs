@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
 use engine_scene::{
     CameraComponent, CharacterController, ColliderComponent, ColliderShape, EnvironmentComponent,
-    LightComponent, LightKind, MeshComponent, RigidBodyComponent, RigidBodyKind, ScriptComponent,
-    Tag, Transform, Uuid,
+    Interactable, Interactor, LightComponent, LightKind, MeshComponent, RigidBodyComponent,
+    RigidBodyKind, ScriptComponent, Tag, Transform, Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -18,7 +18,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 10],
+    entries: [InspectorEntry; 12],
 }
 
 impl Default for InspectorRegistry {
@@ -65,6 +65,14 @@ impl Default for InspectorRegistry {
                     name: "ScriptComponent",
                     draw: draw_script,
                 },
+                InspectorEntry {
+                    name: "Interactable",
+                    draw: draw_interactable,
+                },
+                InspectorEntry {
+                    name: "Interactor",
+                    draw: draw_interactor,
+                },
             ],
         }
     }
@@ -78,6 +86,7 @@ pub(crate) struct InspectorSession {
     collider_path: Option<(Uuid, String, String)>,
     script_path: Option<(Uuid, String, String)>,
     script_props: script_props::SchemaCache,
+    interaction_keys: Option<InteractionKeys>,
 }
 
 #[derive(Default)]
@@ -116,6 +125,14 @@ struct MeshFields {
     shown: MeshComponent,
     mesh: String,
     material: String,
+}
+
+struct InteractionKeys {
+    uuid: Uuid,
+    verb: String,
+    hint: String,
+    committed_verb: String,
+    committed_hint: String,
 }
 
 struct EnvironmentFields {
@@ -158,6 +175,8 @@ enum Update {
     Body(RigidBodyComponent),
     Character(CharacterController),
     Script(ScriptComponent),
+    Interactable(Interactable),
+    Interactor(Interactor),
     Collider(ColliderComponent),
     ColliderPath(ColliderComponent, String),
     Camera(CameraComponent),
@@ -260,6 +279,8 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                         state.deserialize(uuid, entry.name, &value)?
                     }
                     Update::Script(script) => state.scene_mut().set_script(entity, script)?,
+                    Update::Interactable(config) => state.scene_mut().set_interactable(entity, config)?,
+                    Update::Interactor(config) => state.scene_mut().set_interactor(entity, config)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
                     Update::Collider(collider) => state.scene_mut().set_collider(entity, collider)?,
                     Update::Character(character) => state.scene_mut().set_character_controller(entity, character)?,
@@ -299,6 +320,94 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         Ok(())
     })
     .inner
+}
+
+fn draw_interactable(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut value = (*state
+        .scene()
+        .component::<Interactable>(state.resolve(uuid)?)
+        .context("registered Interactable is present")?)
+    .clone();
+    let mut edit = Edit::default();
+    let cache = &mut state.inspector_session.interaction_keys;
+    if cache.as_ref().is_none_or(|fields| {
+        fields.uuid != uuid
+            || fields.committed_verb != value.verb
+            || fields.committed_hint != value.hint
+    }) {
+        *cache = Some(InteractionKeys {
+            uuid,
+            verb: value.verb.clone(),
+            hint: value.hint.clone(),
+            committed_verb: value.verb.clone(),
+            committed_hint: value.hint.clone(),
+        });
+    }
+    let fields = cache
+        .as_mut()
+        .expect("the selected Interactable has editable key fields");
+    let mut changed = false;
+    for (name, draft, committed) in [
+        ("Verb key", &mut fields.verb, &mut value.verb),
+        ("Hint key", &mut fields.hint, &mut value.hint),
+    ] {
+        let response = ui
+            .horizontal(|ui| {
+                ui.label(name);
+                ui.text_edit_singleline(draft)
+            })
+            .inner;
+        if edit.text(&response) && !draft.trim().is_empty() {
+            committed.clone_from(draft);
+            changed = true;
+        }
+        if draft.trim().is_empty() {
+            ui.weak("A localization key is required.");
+        }
+    }
+    fields.committed_verb.clone_from(&value.verb);
+    fields.committed_hint.clone_from(&value.hint);
+    ui.horizontal(|ui| {
+        ui.label("Reach");
+        changed |= edit.drag(
+            &ui.add(
+                DragValue::new(&mut value.range)
+                    .speed(0.05)
+                    .range(0.01..=f32::MAX)
+                    .suffix(" m"),
+            ),
+        );
+    });
+    if changed {
+        edit.update = Some(Update::Interactable(value));
+    }
+    Ok(edit)
+}
+
+fn draw_interactor(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let mut value = *state
+        .scene()
+        .component::<Interactor>(state.resolve(uuid)?)
+        .context("registered Interactor is present")?;
+    let mut edit = Edit::default();
+    let changed = ui
+        .checkbox(&mut value.use_camera, "Aim from game camera")
+        .changed();
+    let angle = ui
+        .horizontal(|ui| {
+            ui.label("Cone width");
+            ui.add(
+                DragValue::new(&mut value.cone_degrees)
+                    .speed(1.0)
+                    .range(1.0..=180.0)
+                    .suffix("°"),
+            )
+        })
+        .inner;
+    if edit.drag(&angle) || changed {
+        edit.update = Some(Update::Interactor(value));
+    }
+    Ok(edit)
 }
 
 fn draw_tag(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {

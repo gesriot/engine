@@ -1,3 +1,4 @@
+mod interaction;
 mod project_play;
 
 use std::{
@@ -113,6 +114,10 @@ impl Simulation {
         &self.context().physics
     }
 
+    pub fn interaction_target(&self) -> Option<engine_scripting::InteractionTarget> {
+        self.context().interaction
+    }
+
     pub fn timings(&self) -> SimulationTimings {
         self.timings
     }
@@ -190,6 +195,17 @@ impl Simulation {
             context.physics.sync_in(&mut context.scene, assets.read())?;
             self.timings.physics += start.elapsed();
         }
+        self.refresh_interaction();
+        if let Some(selected) = self.interaction_target() {
+            let context = self.context();
+            if context
+                .actions
+                .action_just_pressed(&context.input, "interact")
+                .unwrap_or(false)
+            {
+                self.run_phase(ScriptPhase::Interact(selected), assets)?;
+            }
+        }
         self.run_phase(ScriptPhase::Update(dt.as_secs_f32()), assets)?;
 
         self.accumulator += dt.as_secs_f64();
@@ -216,7 +232,25 @@ impl Simulation {
         self.scene_mut().update_render_transforms(alpha);
         self.timings.hierarchy += start.elapsed();
         self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
+        self.refresh_interaction();
         Ok(())
+    }
+
+    fn refresh_interaction(&mut self) {
+        let Some(actor) = self.scene().first_interactor() else {
+            self.context_mut().interaction = None;
+            return;
+        };
+        let start = Instant::now();
+        let camera = if actor.2.use_camera {
+            self.preferred_camera()
+        } else {
+            None
+        };
+        let context = self.context_mut();
+        context.interaction =
+            interaction::choose_target(&context.scene, &context.physics, camera, actor);
+        self.timings.physics += start.elapsed();
     }
 
     fn run_phase(

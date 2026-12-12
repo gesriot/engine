@@ -1,3 +1,4 @@
+mod interaction;
 mod physics;
 mod render_mesh_columns;
 mod render_sources;

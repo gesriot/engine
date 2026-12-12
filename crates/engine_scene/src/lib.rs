@@ -4,6 +4,7 @@ mod character_controller;
 mod components;
 mod error;
 mod gltf_scene;
+mod interaction;
 mod physics_components;
 mod prefab;
 mod registry;
@@ -18,6 +19,7 @@ pub use components::{
 };
 pub use error::SceneError;
 pub use hecs::Entity;
+pub use interaction::{Interactable, Interactor};
 pub use physics_components::{
     BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,
     RigidBodyComponent, RigidBodyKind,

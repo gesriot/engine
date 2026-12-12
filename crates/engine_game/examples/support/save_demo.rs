@@ -4,8 +4,8 @@ use anyhow::Result;
 use engine_assets::AssetServer;
 use engine_scene::{
     CameraComponent, CharacterController, ColliderComponent, ComponentRegistry, Entity,
-    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent,
-    SerializeContext, Tag, Transform, Uuid,
+    Interactable, Interactor, LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile,
+    ScriptComponent, ScriptPropValue, SerializeContext, Tag, Transform, Uuid,
 };
 use glam::{Quat, Vec3};
 
@@ -72,15 +72,39 @@ impl Demo<'_> {
         Ok(entity)
     }
 
-    fn door(&mut self, name: &str, z: f32, material: usize) -> Result<()> {
+    fn door(
+        &mut self,
+        name: &str,
+        z: f32,
+        material: usize,
+        destination: &str,
+        route: &str,
+    ) -> Result<()> {
         // The visible door is an interaction marker, not a blocker. Its tint
         // and gold knob distinguish it from the dynamic cubes and walls.
-        self.block(
+        let door = self.block(
             name,
             Vec3::new(0.0, 1.0, z),
             Vec3::new(0.95, 2.0, 0.16),
             material,
         )?;
+        self.scene.set_interactable(
+            door,
+            Interactable {
+                verb: "interaction-open".into(),
+                hint: "interaction-door-hint".into(),
+                range: 1.8,
+            },
+        )?;
+        let mut script = ScriptComponent::new("scripts/save_demo_door.luau");
+        script.props.insert(
+            "destination".into(),
+            ScriptPropValue::Asset(destination.into()),
+        );
+        script
+            .props
+            .insert("route".into(), ScriptPropValue::String(route.into()));
+        self.scene.set_script(door, script)?;
         self.block(
             "Door frame",
             Vec3::new(0.0, 1.05, z - 0.1),
@@ -118,6 +142,7 @@ impl Demo<'_> {
         )?;
         self.scene
             .set_character_controller(player, CharacterController::default())?;
+        self.scene.set_interactor(player, Interactor::default())?;
         self.scene.set_script(
             player,
             ScriptComponent::new("scripts/save_demo_player.luau"),
@@ -183,7 +208,7 @@ fn street(assets: &AssetServer) -> Result<SceneFile> {
         Vec3::new(13.0, 0.3, 12.0),
         0,
     )?;
-    demo.door("Street door", -1.4, 7)?;
+    demo.door("Street door", -1.4, 7, HOUSE, "street → house")?;
     for (name, position, material) in [
         ("Street cube 1", Vec3::new(-1.7, 1.35, 0.35), 4),
         ("Street cube 2", Vec3::new(1.45, 2.3, -0.15), 5),
@@ -222,7 +247,7 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
         Vec3::new(0.2, 2.2, 9.8),
         3,
     )?;
-    demo.door("House door", 3.8, 1)?;
+    demo.door("House door", 3.8, 1, STREET, "house → street")?;
     demo.block(
         "Token pedestal",
         Vec3::new(-1.8, 0.15, -1.8),
@@ -238,6 +263,16 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
         },
     )?;
     demo.mesh(item, "builtin://sphere", 5)?;
+    demo.scene.set_interactable(
+        item,
+        Interactable {
+            verb: "interaction-take".into(),
+            hint: "interaction-token-hint".into(),
+            range: 1.7,
+        },
+    )?;
+    demo.scene
+        .set_script(item, ScriptComponent::new("scripts/save_demo_token.luau"))?;
     let arrival = Vec3::new(0.0, 1.0, 2.0);
     demo.actor_and_camera(arrival, arrival, Some(2.7))?;
     demo.finish()

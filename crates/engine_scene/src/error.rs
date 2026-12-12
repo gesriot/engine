@@ -20,6 +20,8 @@ pub enum SceneError {
     UnmappedAssetHandle(&'static str),
     #[error("environment intensity must be finite and nonnegative, got {0}")]
     InvalidEnvironmentIntensity(f32),
+    #[error("invalid interaction parameter: {0}")]
+    InvalidInteraction(&'static str),
     #[error("invalid physics parameter: {0}")]
     InvalidPhysicsField(&'static str),
     #[error("unsupported scene file version {0}; expected version 1")]

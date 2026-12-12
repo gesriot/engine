@@ -5,6 +5,7 @@ mod blueprint;
 mod commands;
 mod game;
 mod input_actions;
+mod interaction;
 mod loader;
 mod props;
 mod source;
@@ -17,6 +18,7 @@ pub use blueprint::{
     PinRef, PinType, StateVariable, Value, ValueType, compile,
 };
 pub use game::{GameApi, GameCommand};
+pub use interaction::InteractionTarget;
 pub use props::{
     ScriptPropSchema, materialize_flattened_prefab_defaults, materialize_prefab_entity_defaults,
     read_script_props,

@@ -63,6 +63,7 @@ pub enum ScriptPhase {
     Begin,
     /// Notify active scripts of a successful transition before their first update.
     SceneEnter(Uuid),
+    Interact(crate::InteractionTarget),
     Update(f32),
     Fixed(f32),
     Collisions,
@@ -74,6 +75,7 @@ pub enum ScriptPhase {
 enum Hook {
     Start,
     SceneEnter(Uuid),
+    Interact(Uuid),
     Update(f32),
     Fixed(f32),
     LateUpdate(f32),
@@ -85,6 +87,7 @@ enum Hook {
 struct Hooks {
     start: Option<Function>,
     scene_enter: Option<Function>,
+    interact: Option<Function>,
     update: Option<Function>,
     fixed: Option<Function>,
     late_update: Option<Function>,
@@ -98,6 +101,7 @@ impl Hooks {
         Ok(Self {
             start: table.raw_get("on_start")?,
             scene_enter: table.raw_get("on_scene_enter")?,
+            interact: table.raw_get("on_interact")?,
             update: table.raw_get("on_update")?,
             fixed: table.raw_get("on_fixed_update")?,
             late_update: table.raw_get("on_late_update")?,
@@ -111,6 +115,7 @@ impl Hooks {
         match hook {
             Hook::Start => self.start.as_ref(),
             Hook::SceneEnter(_) => self.scene_enter.as_ref(),
+            Hook::Interact(_) => self.interact.as_ref(),
             Hook::Update(_) => self.update.as_ref(),
             Hook::Fixed(_) => self.fixed.as_ref(),
             Hook::LateUpdate(_) => self.late_update.as_ref(),
@@ -451,6 +456,14 @@ impl ScriptRuntime {
         match phase {
             ScriptPhase::Begin => self.start_and_reload(scripts_changed),
             ScriptPhase::SceneEnter(spawn) => self.update_all(Hook::SceneEnter(spawn)),
+            ScriptPhase::Interact(selected) => dispatch(
+                &self.lua,
+                &self.deadline,
+                &self.modules,
+                &mut self.instances,
+                selected.target,
+                Hook::Interact(selected.actor),
+            ),
             ScriptPhase::Update(dt) => self.update_all(Hook::Update(dt)),
             ScriptPhase::Fixed(dt) => self.update_all(Hook::Fixed(dt)),
             ScriptPhase::Collisions => self.dispatch_collisions(),
@@ -715,7 +728,10 @@ fn invoke(
         Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
             function.call::<()>((table.public.clone(), dt))
         }
-        Hook::Enter(other) | Hook::Exit(other) | Hook::SceneEnter(other) => lua
+        Hook::Enter(other)
+        | Hook::Exit(other)
+        | Hook::SceneEnter(other)
+        | Hook::Interact(other) => lua
             .create_userdata(EntityHandle(other))
             .and_then(|other| function.call::<()>((table.public.clone(), other))),
     };

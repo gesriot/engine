@@ -25,6 +25,7 @@ pub struct ScriptContext {
     pub current_script: Option<Uuid>,
     pub fixed_hook: bool,
     pub game: GameApi,
+    pub interaction: Option<crate::InteractionTarget>,
     prefab_root: Option<PathBuf>,
     commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
@@ -41,6 +42,7 @@ impl ScriptContext {
             current_script: None,
             fixed_hook: false,
             game: GameApi::default(),
+            interaction: None,
             prefab_root: None,
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
@@ -364,6 +366,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     globals.set("Scene", scene)?;
     globals.set("Input", input)?;
     globals.set("Log", log)?;
+    crate::interaction::install_interaction_api(lua)?;
     Ok(())
 }
 

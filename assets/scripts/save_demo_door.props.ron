@@ -1,0 +1,4 @@
+{
+    "destination": Asset("scenes/save_demo_house.ron"),
+    "route": String("street → house"),
+}

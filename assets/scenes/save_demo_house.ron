@@ -131,9 +131,27 @@
             uuid: "00000000-0000-0000-0000-0000000007d3",
             parent: None,
             components: {
+                "Interactable": {
+                    "hint": "interaction-door-hint",
+                    "range": 1.8,
+                    "verb": "interaction-open",
+                },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat1",
                     "mesh": "builtin://cube",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/save_demo_door.luau",
+                    "props": {
+                        "destination": {
+                            "kind": "Asset",
+                            "value": "scenes/save_demo.ron",
+                        },
+                        "route": {
+                            "kind": "String",
+                            "value": "house → street",
+                        },
+                    },
                 },
                 "Tag": "House door",
                 "Transform": {
@@ -247,9 +265,17 @@
             uuid: "00000000-0000-0000-0000-0000000007d7",
             parent: None,
             components: {
+                "Interactable": {
+                    "hint": "interaction-token-hint",
+                    "range": 1.7,
+                    "verb": "interaction-take",
+                },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat5",
                     "mesh": "builtin://sphere",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/save_demo_token.luau",
                 },
                 "Tag": "House item",
                 "Transform": {
@@ -309,6 +335,10 @@
                     "radius": 0.3,
                     "snap_to_ground": 0.15,
                     "step_height": 0.3,
+                },
+                "Interactor": {
+                    "cone_degrees": 70.0,
+                    "use_camera": true,
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_player.luau",

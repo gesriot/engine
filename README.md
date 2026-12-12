@@ -89,14 +89,13 @@ cargo run --locked -p engine_game --example write_hdr_test
 
 Open `scenes/save_demo.ron` in the editor and enter Play, or run
 `cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
-Use E near a door or the item, F5 to save, and F9 to load. In Play, the
-**Game State** tab shows the active/visited scenes, facts and script state.
+Aim the camera at a door or the item within reach and press E (the default Interact binding). Use F5 to save and F9 to load. In Play, the **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
 
 **Saves contain full snapshots of visited scenes.** Editing an authoring
 scene later does not update that scene inside an existing save. Unvisited
-scenes still load from their current authored files.
+scenes still load from their current authored files. For the V2-4 demo, start a fresh slot: older demo saves still contain the old rigid-body player and the pre-interaction scene.
 
 ### Prefab and placement demo
 

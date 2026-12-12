@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     CameraComponent, CharacterController, ColliderComponent, ColliderShape, Entity,
-    EnvironmentComponent, LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError,
-    ScriptComponent, Tag, Transform,
+    EnvironmentComponent, Interactable, Interactor, LightComponent, MeshComponent,
+    RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -208,6 +208,24 @@ impl ComponentEntry {
         }
     }
 
+    fn interactable() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_interactable(entity, value.clone().into_rust::<Interactable>()?)
+            },
+            ..Self::plain::<Interactable>("Interactable")
+        }
+    }
+
+    fn interactor() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_interactor(entity, value.clone().into_rust::<Interactor>()?)
+            },
+            ..Self::plain::<Interactor>("Interactor")
+        }
+    }
+
     fn environment() -> Self {
         Self {
             type_name: "EnvironmentComponent",
@@ -230,7 +248,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 10],
+    entries: [ComponentEntry; 12],
 }
 
 impl Default for ComponentRegistry {
@@ -253,6 +271,8 @@ impl ComponentRegistry {
                 ComponentEntry::collider(),
                 ComponentEntry::character_controller(),
                 ComponentEntry::plain::<ScriptComponent>("ScriptComponent"),
+                ComponentEntry::interactable(),
+                ComponentEntry::interactor(),
             ],
         }
     }
@@ -551,6 +571,8 @@ mod tests {
                 "ColliderComponent",
                 "CharacterController",
                 "ScriptComponent",
+                "Interactable",
+                "Interactor",
             ],
         );
     }
@@ -597,6 +619,8 @@ mod tests {
         scene.set_character_controller(src, CharacterController::default())?;
         let script = ScriptComponent::new(r"..\scripts\InvalidAssetPath.luau");
         scene.set_script(src, script.clone())?;
+        scene.set_interactable(src, Interactable::default())?;
+        scene.set_interactor(src, Interactor::default())?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry
