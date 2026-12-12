@@ -49,7 +49,14 @@ local function update(self)
         },
     }
     if authored.fog then
-        patch.fog = { density = authored.fog.density * (1 + 1.15 * night) }
+        -- Fog is exposed HDR; dim its color with the night, or dense fog
+        -- would brighten the horizon again after the sky darkens.
+        local color = authored.fog.color
+        local light = 1 - 0.85 * night
+        patch.fog = {
+            density = authored.fog.density * (1 + 1.15 * night),
+            color = {color[1] * light, color[2] * light, color[3] * light},
+        }
     end
     camera:set_post_process(patch)
 end

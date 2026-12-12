@@ -6828,6 +6828,104 @@
             uuid: "00000000-0000-0000-0000-0000000081d2",
             parent: None,
             components: {
+                "DayCycle": {
+                    "keys": [
+                        {
+                            "at": "00:00",
+                            "color": [
+                                0.58,
+                                0.71,
+                                1.0,
+                            ],
+                            "environment": 0.22,
+                            "illuminance": 80.0,
+                        },
+                        {
+                            "at": "05:30",
+                            "color": [
+                                0.58,
+                                0.71,
+                                1.0,
+                            ],
+                            "environment": 0.22,
+                            "illuminance": 80.0,
+                        },
+                        {
+                            "at": "06:00",
+                            "color": [
+                                1.0,
+                                0.5,
+                                0.25,
+                            ],
+                            "environment": 0.25,
+                            "illuminance": 220.0,
+                        },
+                        {
+                            "at": "08:00",
+                            "color": [
+                                1.0,
+                                0.84,
+                                0.66,
+                            ],
+                            "environment": 0.75,
+                            "illuminance": 6200.0,
+                        },
+                        {
+                            "at": "12:00",
+                            "color": [
+                                1.0,
+                                1.0,
+                                1.0,
+                            ],
+                            "environment": 1.0,
+                            "illuminance": 10000.0,
+                        },
+                        {
+                            "at": "15:00",
+                            "color": [
+                                1.0,
+                                0.96,
+                                0.88,
+                            ],
+                            "environment": 0.92,
+                            "illuminance": 9000.0,
+                        },
+                        {
+                            "at": "18:30",
+                            "color": [
+                                1.0,
+                                0.75,
+                                0.49,
+                            ],
+                            "environment": 0.72,
+                            "illuminance": 4500.0,
+                        },
+                        {
+                            "at": "20:30",
+                            "color": [
+                                1.0,
+                                0.5,
+                                0.25,
+                            ],
+                            "environment": 0.26,
+                            "illuminance": 220.0,
+                        },
+                        {
+                            "at": "21:15",
+                            "color": [
+                                0.58,
+                                0.71,
+                                1.0,
+                            ],
+                            "environment": 0.22,
+                            "illuminance": 80.0,
+                        },
+                    ],
+                    "max_sun_elevation": 60.0,
+                    "sunrise": "06:00",
+                    "sunrise_azimuth": 90.0,
+                    "sunset": "20:30",
+                },
                 "LightComponent": {
                     "color": [
                         1.0,
@@ -7122,6 +7220,80 @@
                         0.074,
                         0.074,
                         0.24,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081dc",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        0.55,
+                        0.25,
+                    ],
+                    "intensity": 620.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 3.8,
+                    },
+                },
+                "Tag": "Left mill lantern",
+                "Transform": {
+                    "position": [
+                        -1.12,
+                        1.9,
+                        -2.72,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081dd",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        0.55,
+                        0.25,
+                    ],
+                    "intensity": 620.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 3.8,
+                    },
+                },
+                "Tag": "Right mill lantern",
+                "Transform": {
+                    "position": [
+                        1.12,
+                        1.9,
+                        -2.72,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
                     ],
                 },
             },

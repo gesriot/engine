@@ -361,6 +361,7 @@ fn village_look_follows_the_clock_and_survives_toggling_scenes_and_slots() -> Re
     let look = |r: &Run| Ok::<_, anyhow::Error>(r.scene().post_process(r.entity("Chase camera")?));
 
     let day = look(&run)?.context("outdoor camera look")?;
+    let day_light = run.sim.day_cycle_sample().context("outdoor daylight rig")?;
     let day_grade = day.grading.context("outdoor grading")?;
     let day_fog = day.fog.context("outdoor fog")?;
     assert!(day.bloom.is_some());
@@ -375,13 +376,29 @@ fn village_look_follows_the_clock_and_survives_toggling_scenes_and_slots() -> Re
     }
     let night = look(&run)?.context("night camera look")?;
     assert!(night.grading.context("night grading")?.temperature < day_grade.temperature);
-    assert!(night.fog.context("night fog")?.density > day_fog.density);
+    let night_fog = night.fog.context("night fog")?;
+    assert!(night_fog.density > day_fog.density);
+    assert!(night_fog.color[0] < day_fog.color[0] * 0.25);
+    let moon = run.sim.day_cycle_sample().context("night daylight rig")?;
+    assert!(moon.illuminance < day_light.illuminance);
+    assert!(moon.environment < day_light.environment);
 
     run.tap(Key::F6)?;
     assert_eq!(look(&run)?, None);
+    assert!(
+        run.sim
+            .day_cycle_sample()
+            .context("F6 only switches post-processing")?
+            .illuminance
+            < day_light.illuminance
+    );
     run.use_target("Mill entrance", 1.2)?;
     run.check_scene(village::MILL);
     assert_eq!(look(&run)?, None, "F6 applies across the door");
+    assert!(
+        run.sim.day_cycle_sample().is_none(),
+        "mill lighting stays authored"
+    );
     run.tap(Key::F6)?;
     let inside = look(&run)?.context("mill camera look")?;
     assert!(inside.fog.is_none() && inside.bloom.is_none());

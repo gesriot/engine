@@ -7,9 +7,10 @@ use engine_assets::{AssetServer, GltfModel, Handle};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
-    CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, Entity, Fog,
-    Interactable, Interactor, LightComponent, MeshComponent, PostProcess, Resident, Scene,
-    SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Transform, Uuid, Waypoint,
+    CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, DayCycle, Entity, Fog,
+    Interactable, Interactor, LightComponent, LightKind, MeshComponent, PostProcess, Resident,
+    Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Transform, Uuid,
+    Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -223,13 +224,16 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    fn sun_and_ui(&mut self, track: &str) -> Result<()> {
+    fn sun_and_ui(&mut self, track: &str, day_cycle: Option<DayCycle>) -> Result<()> {
         let sun = self.entity("Sunlight", Vec3::ZERO)?;
         self.rotate(
             sun,
             Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::new(-0.4, -0.85, -0.35).normalize()),
         )?;
         self.scene.set_light(sun, LightComponent::directional())?;
+        if let Some(day_cycle) = day_cycle {
+            self.scene.set_day_cycle(sun, day_cycle)?;
+        }
         let ui = self.entity("Alderbrook HUD", Vec3::ZERO)?;
         let mut script = ScriptComponent::new("scripts/hud.luau");
         script.props.insert(
@@ -573,6 +577,20 @@ impl<'a> Builder<'a> {
     }
 }
 
+fn street_day_cycle() -> DayCycle {
+    let mut cycle = DayCycle::default();
+    // At the authored camera exposure the stock moon is barely enough
+    // to see the player or the lane. Raise the village's cool fill while
+    // leaving the warm pools of light local to the two door lanterns.
+    for key in &mut cycle.keys {
+        if matches!(key.at.as_str(), "00:00" | "05:30" | "21:15") {
+            key.illuminance = 80.0;
+            key.environment = 0.22;
+        }
+    }
+    cycle
+}
+
 fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile> {
     let mut b = Builder::new(assets, 0x8100);
     b.block("Meadow", [0.0, -0.16, 0.0], [22.0, 0.32, 20.0], Grass)?;
@@ -701,7 +719,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
         Vec3::new(0.0, 0.92, -1.67),
         false,
     )?;
-    b.sun_and_ui("street")?;
+    b.sun_and_ui("street", Some(street_day_cycle()))?;
     // Append fixtures so pre-existing authored UUIDs stay stable.
     for x in [-1.12, 1.12] {
         b.trim(
@@ -723,6 +741,19 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
             [x, 2.11, -2.97],
             [0.074, 0.074, 0.24],
             Slate,
+        )?;
+    }
+    // Two small warm pools are legible at night without turning the entire
+    // square into daylight. Emit just in front of the lantern glass.
+    for (name, x) in [("Left mill lantern", -1.12), ("Right mill lantern", 1.12)] {
+        let lamp = b.entity(name, Vec3::new(x, 1.9, -2.72))?;
+        b.scene.set_light(
+            lamp,
+            LightComponent {
+                kind: LightKind::Point { range: 3.8 },
+                color: Vec3::new(1.0, 0.55, 0.25),
+                intensity: 620.0,
+            },
         )?;
     }
     b.file()
@@ -822,7 +853,7 @@ fn mill(assets: &AssetServer) -> Result<SceneFile> {
     }
     let start = Vec3::new(0.0, 0.92, 3.63);
     b.player(start, start, true)?;
-    b.sun_and_ui("house")?;
+    b.sun_and_ui("house", None)?;
     b.file()
 }
 

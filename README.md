@@ -348,7 +348,23 @@ override malware warnings; managed policy may require a signed build.
 In the village, use WASD and mouse to move, E to interact, Tab for the journal,
 and Escape for the pause menu. Start with Elin by the notice board. **F6**
 compares the camera's stylized look with the baseline, and **]** advances the
-clock an hour to show the warmer evening and cooler, foggier night.
+clock an hour. Outside, the sun rises at 06:00 and sets at 20:30; at night,
+moonlight and warm lanterns light the street. The mill keeps its authored
+lighting. F6 toggles only camera effects, not the daylight cycle.
+
+### Day and night
+
+Add **DayCycle** to the first directional light in hierarchy order. Set
+sunrise and sunset (`HH:MM`), sunrise azimuth (0° points along −Z, 90° along
++X), maximum solar elevation, and time/linear-RGB/lux/environment keys.
+Keys interpolate through midnight. The light and sky disk follow the game
+clock; the direction advances in one in-game-minute steps to keep cascaded
+shadows stable between updates. The authored light does not move, and
+loading a slot restores the same visible light from the saved clock.
+
+In Edit, use the light's **Preview time** slider to see daylight without
+entering Play. It does not dirty the scene. The **Post** toolbar toggle
+continues to control the separate camera-effects preview.
 
 ### Camera post-processing
 
