@@ -57,3 +57,41 @@ fn check_fails_with_a_missing_key_and_an_uncovered_glyph() -> Result<()> {
     assert!(stdout.contains("U+1F980"), "{stdout}");
     Ok(())
 }
+
+#[test]
+fn check_dialogues_identifies_a_node_in_a_broken_project() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path().join("talk"), "Town", None)?;
+    let path = project.assets_root().join("street.dialogue.ron");
+    fs::write(
+        &path,
+        r#"(version: 1, start: "street", nodes: {
+        "street": Say(text: Some("project-welcome"), next: End),
+    })"#,
+    )?;
+    let valid = check(project.root())?;
+    assert!(valid.status.success(), "{valid:?}");
+
+    fs::write(
+        &path,
+        r#"(version: 1, start: "street", nodes: {
+        "street": Say(text: Some("not-in-either-language"), next: Next("removed")),
+    })"#,
+    )?;
+    let broken = check(project.root())?;
+    assert_eq!(broken.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&broken.stdout);
+    assert!(stdout.contains("street.dialogue.ron [street]"), "{stdout}");
+    assert!(stdout.contains("removed"), "{stdout}");
+    assert!(stdout.contains("missing localization key"), "{stdout}");
+    for language in ["en", "ru"] {
+        assert!(stdout.contains(&format!("{language}: missing")), "{stdout}");
+    }
+
+    fs::write(&path, "(version: 1,\n    nodes: { !!!!")?;
+    let malformed = check(project.root())?;
+    assert_eq!(malformed.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&malformed.stdout);
+    assert!(stdout.contains("street.dialogue.ron:2"), "{stdout}");
+    Ok(())
+}

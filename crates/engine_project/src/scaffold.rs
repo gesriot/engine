@@ -15,6 +15,7 @@ use crate::{
 const STARTER_ASSETS: &[(&str, &[u8])] = &[
     (STARTER_SCENE, include_bytes!("starter_scene.ron")),
     ("ui.ron", include_bytes!("../../../ui.ron")),
+    ("facts.ron", b"(version: 1, facts: {}, speaker: {})\n"),
     (
         "fonts/NotoSans-GameUI.ttf",
         include_bytes!("../../../fonts/NotoSans-GameUI.ttf"),
@@ -67,6 +68,7 @@ impl Project {
                 languages: vec!["en".to_owned(), "ru".to_owned()],
                 default_language: "en".to_owned(),
                 actions: Default::default(),
+                dialogue_rules: None,
             },
             ron::ser::PrettyConfig::default(),
         )? + "\n";

@@ -790,7 +790,15 @@ fn run() -> Result<()> {
             project.default_language(),
         );
         game_ui::log_report(&report);
+        let dialogue_problems = engine_game::validate_dialogue_project(&project);
+        for problem in &dialogue_problems {
+            tracing::error!(%problem, "Dialogue validation");
+        }
         anyhow::ensure!(report.is_ok(), "Project UI validation failed");
+        anyhow::ensure!(
+            dialogue_problems.is_empty(),
+            "Project dialogue validation failed"
+        );
         println!("Project check passed: {}", project.name());
         return Ok(());
     }

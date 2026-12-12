@@ -58,6 +58,15 @@ pub struct Localization {
     next_scan: Instant,
 }
 
+/// Keys with values in each declared language. Includes `message.attribute`
+/// references and uses the same parser as the game's live localization.
+pub fn project_message_keys(
+    root: &Path,
+    languages: &[LanguageIdentifier],
+) -> BTreeMap<LanguageIdentifier, BTreeSet<String>> {
+    Catalogs::compile(&Sources::read(root, languages)).messages
+}
+
 impl Localization {
     pub fn load(
         root: &Path,

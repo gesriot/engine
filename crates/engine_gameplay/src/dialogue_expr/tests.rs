@@ -1,0 +1,267 @@
+use super::*;
+
+struct Fixture {
+    catalog: FactsCatalog,
+    nodes: BTreeSet<String>,
+    facts: Facts,
+    speaker: BTreeMap<String, Fact>,
+    memory: BTreeMap<String, Fact>,
+    visits: BTreeMap<String, u64>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            catalog: FactsCatalog {
+                facts: BTreeMap::from([
+                    ("player.eloquence".to_owned(), Fact::Number(30.0)),
+                    ("big".to_owned(), Fact::Number(f64::MAX)),
+                    ("book_read".to_owned(), Fact::Bool(false)),
+                ]),
+                speaker: BTreeMap::from([
+                    ("disposition".to_owned(), Fact::Number(50.0)),
+                    ("greeted".to_owned(), Fact::Bool(false)),
+                ]),
+                ..Default::default()
+            },
+            nodes: ["mill_info".to_owned(), "mill_topic".to_owned()].into(),
+            facts: Facts::default(),
+            speaker: [
+                ("faction".to_owned(), Fact::String("guard".into())),
+                ("имя".to_owned(), Fact::String("Страж".into())),
+            ]
+            .into(),
+            memory: BTreeMap::new(),
+            visits: [("mill_info".to_owned(), 2)].into(),
+        }
+    }
+
+    fn eval_context(&self) -> EvalContext<'_> {
+        EvalContext {
+            facts: &self.facts,
+            catalog: &self.catalog,
+            speaker: &self.speaker,
+            memory: &self.memory,
+            visits: &self.visits,
+        }
+    }
+}
+
+#[test]
+fn precedence_literals_unicode_and_comparisons_evaluate() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    for (condition, expected) in [
+        ("true or false and false", true),
+        ("(true or false) and false", false),
+        (
+            r#"not speaker.faction == "citizen" and speaker.имя == "Страж""#,
+            true,
+        ),
+        ("(not false) != false", true),
+        ("-1.0e2 < -.5 and +.2 <= 0.3", true),
+        (
+            "visits(\"mill_info\") == 2 and visits(\"mill_topic\") == 0",
+            true,
+        ),
+        (
+            "mem.disposition > fact(\"player.eloquence\") and not fact(\"book_read\")",
+            true,
+        ),
+        ("fact(\"player.eloquence\") >= 40", false),
+        (r#""a\n\"я" == "a\u{a}\u{22}я""#, true),
+    ] {
+        let expr = Expr::parse(condition)?;
+        assert_eq!(
+            expr.check(&mut env, Some(FactType::Bool))?,
+            Some(FactType::Bool)
+        );
+        assert_eq!(
+            expr.eval(&fixture.eval_context())?,
+            Fact::Bool(expected),
+            "{condition}"
+        );
+    }
+    assert_eq!(
+        env.speaker_requirements(),
+        [
+            ("faction".to_owned(), Some(FactType::String)),
+            ("имя".to_owned(), Some(FactType::String)),
+        ]
+        .into(),
+    );
+    let literal = Expr::parse(r#""a\n\"я""#)?;
+    assert_eq!(
+        literal.eval(&fixture.eval_context())?,
+        Fact::String("a\n\"я".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_syntax_and_non_finite_literals_are_rejected() {
+    for source in [
+        "",
+        "not",
+        "1.2.3",
+        "true false",
+        "true && false",
+        "10 < 20 < 30",
+        "5e999",
+        "true == nil",
+        "mem.0",
+        "speaker",
+        "unknown(\"x\")",
+        "fact(1)",
+        "fact(\"x\", \"y\")",
+        "(true",
+        "\"bad\\q\"",
+        "\"bad",
+    ] {
+        assert!(
+            matches!(Expr::parse(source), Err(ExpressionError::Syntax { .. })),
+            "{source:?}"
+        );
+    }
+    assert!(matches!(
+        Expr::parse(&"not ".repeat(600)),
+        Err(ExpressionError::Syntax { .. })
+    ));
+}
+
+#[test]
+fn type_errors_distinguish_unknown_names_mixed_types_and_ordering() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    for (source, expected) in [
+        ("mem.disposition", "expected Bool"),
+        (r#"fact("unknown") == 1"#, "unknown fact"),
+        ("mem.unknown == 0", "unknown speaker memory"),
+        (r#"visits("unknown") > 1"#, "unknown dialogue node"),
+        (r#"true == "true""#, "cannot compare Bool and String"),
+        (r#""a" < "z""#, "expected Number"),
+        (r#"false or "true""#, "expected Bool"),
+    ] {
+        let error = Expr::parse(source)?
+            .check(&mut env, Some(FactType::Bool))
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("accepted {source}"))?;
+        assert!(error.to_string().contains(expected), "{source}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn speaker_type_constraints_flow_across_expressions() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    Expr::parse("speaker.faction == speaker.other")?.check(&mut env, Some(FactType::Bool))?;
+    assert_eq!(env.speaker_requirements()["faction"], None);
+    Expr::parse(r#"speaker.other == "guard""#)?.check(&mut env, Some(FactType::Bool))?;
+    assert_eq!(
+        env.speaker_requirements()["faction"],
+        Some(FactType::String)
+    );
+    assert!(
+        Expr::parse("speaker.faction > 10")?
+            .check(&mut env, None)
+            .is_err()
+    );
+
+    let speaker = [("faction".into(), FactType::Bool)].into();
+    let mut strict = ExpressionTypes::new(&fixture.catalog, &fixture.nodes).with_speaker(&speaker);
+    assert!(matches!(
+        Expr::parse(r#"speaker.faction == "guard""#)?.check(&mut strict, None),
+        Err(ExpressionError::DifferentTypes { .. }),
+    ));
+    assert!(matches!(
+        Expr::parse("speaker.name")?.check(&mut strict, None),
+        Err(ExpressionError::UnknownSpeaker(_)),
+    ));
+    Ok(())
+}
+
+#[test]
+fn bool_evaluation_short_circuits_missing_runtime_values() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    assert_eq!(
+        Expr::parse("false and speaker.unset")?.eval(&fixture.eval_context())?,
+        Fact::Bool(false)
+    );
+    assert_eq!(
+        Expr::parse("true or speaker.unset")?.eval(&fixture.eval_context())?,
+        Fact::Bool(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn effects_validate_targets_and_produce_only_explicit_checked_mutations() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    for (source, expected) in [
+        (
+            r#"fact("player.eloquence") += 20"#,
+            EffectAction::Fact("player.eloquence".into(), Fact::Number(50.0)),
+        ),
+        (
+            "mem.disposition -= 10",
+            EffectAction::Memory("disposition".into(), Fact::Number(40.0)),
+        ),
+        (
+            "mem.greeted = true",
+            EffectAction::Memory("greeted".into(), Fact::Bool(true)),
+        ),
+        (
+            r#"close("mill_topic")"#,
+            EffectAction::Close("mill_topic".into()),
+        ),
+        (r#"event("greet")"#, EffectAction::Event("greet".into())),
+    ] {
+        let effect = Effect::parse(source)?;
+        effect.check(&mut env)?;
+        assert_eq!(effect.eval(&fixture.eval_context())?, expected);
+    }
+    assert!(Effect::parse(r#"speaker.faction = "guard""#).is_err());
+    assert!(Effect::parse(r#"event("")"#).is_err());
+    assert!(
+        Effect::parse(r#"close("unknown")"#)?
+            .check(&mut env)
+            .is_err()
+    );
+    assert!(Effect::parse("mem.greeted += 1")?.check(&mut env).is_err());
+    assert!(matches!(
+        Effect::parse(r#"fact("big") += fact("big")"#)?.eval(&fixture.eval_context()),
+        Err(ExpressionError::Overflow(_)),
+    ));
+    assert_eq!(
+        fixture.catalog.get_fact(&fixture.facts, "big")?,
+        Some(&Fact::Number(f64::MAX))
+    );
+    Ok(())
+}
+
+#[test]
+fn usage_search_includes_writes_and_rhs() -> anyhow::Result<()> {
+    let effect = Effect::parse(r#"mem.disposition -= fact("player.eloquence")"#)?;
+    let mut references = Vec::new();
+    effect.visit_references(|reference| references.push(reference));
+    assert_eq!(
+        references,
+        [
+            Reference::Memory("disposition"),
+            Reference::Fact("player.eloquence")
+        ]
+    );
+    let expr = Expr::parse(r#"not speaker.friendly or visits("mill_info") > 0"#)?;
+    references.clear();
+    expr.visit_references(|reference| references.push(reference));
+    assert_eq!(
+        references,
+        [
+            Reference::Speaker("friendly"),
+            Reference::Visits("mill_info")
+        ]
+    );
+    Ok(())
+}

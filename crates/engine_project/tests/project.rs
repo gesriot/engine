@@ -6,7 +6,7 @@ use engine_assets::AssetServer;
 use engine_project::{Project, ProjectError};
 use engine_scene::{ComponentRegistry, DeserializeContext, LightKind, SceneFile};
 
-const TARGETS: [&str; 11] = [
+const TARGETS: [&str; 12] = [
     "project.ron",
     "assets/scenes/main.ron",
     "locales/en/main.ftl",
@@ -14,6 +14,7 @@ const TARGETS: [&str; 11] = [
     ".gitignore",
     ".gitattributes",
     "ui.ron",
+    "facts.ron",
     "fonts/NotoSans-GameUI.ttf",
     "fonts/NotoSansMath-GameUI.ttf",
     "fonts/OFL.txt",
@@ -79,6 +80,11 @@ fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> 
         assert!(text.contains("\ninteraction-use = "));
         assert!(text.contains("\ninteraction-use-hint = "));
     }
+    assert_eq!(
+        fs::read_to_string(root.join("facts.ron"))?,
+        "(version: 1, facts: {}, speaker: {})\n"
+    );
+    assert!(project.dialogue_rules().is_none());
     let reopened = Project::open(&root)?;
     assert_eq!(project.startup_scene_path(), reopened.startup_scene_path());
     assert_eq!(project.data_dir(), reopened.data_dir());
@@ -456,5 +462,45 @@ fn validates_action_names_and_sources_before_opening_project() -> anyhow::Result
         let chain = format!("{:#}", anyhow::Error::new(error));
         assert!(chain.contains(expected), "{chain}: missing {expected:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn dialogue_rules_names_a_plain_luau_asset_and_is_optional() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path(), "Dialogue workshop", None)?;
+    assert!(project.dialogue_rules().is_none());
+    let file = dir.path().join("project.ron");
+    let manifest = fs::read_to_string(&file)?;
+    let template = manifest
+        .trim_end()
+        .strip_suffix(')')
+        .context("RON manifest")?;
+    for bad in [
+        "../rules.luau",
+        "builtin://sphere",
+        "scripts/rules.ron",
+        "scripts/rules.luau#x",
+        "/tmp/rules.luau",
+    ] {
+        fs::write(
+            &file,
+            format!("{template}    dialogue_rules: Some({bad:?}),\n)"),
+        )?;
+        assert!(
+            matches!(Project::open(dir.path()), Err(ProjectError::DialogueRulesPath(path)) if path == bad)
+        );
+    }
+    fs::write(
+        &file,
+        format!(r#"{template}    dialogue_rules: Some("scripts/dialogue_rules.luau"), )"#),
+    )?;
+    assert_eq!(
+        Project::open(dir.path())?
+            .dialogue_rules()
+            .context("configured rules")?
+            .to_string(),
+        "scripts/dialogue_rules.luau"
+    );
     Ok(())
 }

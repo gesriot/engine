@@ -1,11 +1,24 @@
 //! Authoritative game facts and portable project save slots.
 
+mod dialogue_expr;
+mod dialogue_graph;
 mod error;
 mod facts;
+mod facts_catalog;
 mod slots;
 mod snapshot;
 
+pub use dialogue_expr::{
+    Effect, EffectAction, EvalContext, Expr, ExpressionError, ExpressionTypes, Reference,
+};
 pub use error::GameplayError;
 pub use facts::{Fact, Facts};
+pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError};
 pub use slots::{SaveInfo, SlotStore, validate_slot};
 pub use snapshot::{BodyVelocity, GameSnapshot, SceneSnapshot, ScriptState, StateValue};
+
+pub use dialogue_graph::{
+    BranchCase, Choice, CompiledCase, CompiledChoice, CompiledContinuation, CompiledDialogue,
+    CompiledNode, DIALOGUE_END, DIALOGUE_VERSION, DialogueFileError, DialogueGraph, DialogueNode,
+    DialogueProblem, DialogueProblemKind, DialogueUsage, SayNext,
+};

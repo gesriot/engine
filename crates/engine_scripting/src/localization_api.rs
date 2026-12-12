@@ -15,10 +15,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     let value = match value {
                         Value::Integer(n) => LocValue::Number(n as f64),
                         Value::Number(n) if n.is_finite() => LocValue::Number(n),
+                        Value::Boolean(value) => LocValue::Text(value.to_string()),
                         Value::String(s) => LocValue::Text(s.to_str()?.to_owned()),
                         _ => {
                             return Err(mlua::Error::runtime(format!(
-                                "Loc.t argument {name:?} must be text or a finite number"
+                                "Loc.t argument {name:?} must be text, a boolean, or a finite number"
                             )));
                         }
                     };

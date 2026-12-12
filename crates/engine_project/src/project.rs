@@ -65,6 +65,8 @@ pub enum ProjectError {
     ExpectedDirectory(PathBuf),
     #[error("expected a regular file at {}", dunce::simplified(.0).display())]
     ExpectedFile(PathBuf),
+    #[error("invalid dialogue_rules path {0:?}: expected a relative .luau asset path")]
+    DialogueRulesPath(String),
     #[error("expected a .ron scene path, got {0}")]
     SceneExtension(PathBuf),
     #[error("cannot create project over existing file or link {}", dunce::simplified(.0).display())]
@@ -84,6 +86,8 @@ pub(crate) struct Manifest {
     pub(crate) default_language: String,
     #[serde(default)]
     pub(crate) actions: ManifestActions,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dialogue_rules: Option<String>,
 }
 
 pub(crate) fn default_assets() -> String {
@@ -104,6 +108,7 @@ pub struct Project {
     languages: Vec<LanguageIdentifier>,
     default_language: LanguageIdentifier,
     actions: ActionMap,
+    dialogue_rules: Option<AssetPath>,
 }
 
 impl Project {
@@ -130,6 +135,11 @@ impl Project {
         validate_name(&manifest.name)?;
         let (languages, default_language) = language_settings(&manifest)?;
         let actions = manifest.actions.compile()?;
+        let dialogue_rules = manifest
+            .dialogue_rules
+            .as_deref()
+            .map(dialogue_rules_path)
+            .transpose()?;
         let dirs = system_dirs(&manifest.id)?;
         let relative_assets = manifest.asset_root.trim_end_matches(['/', '\\']);
         let asset_path = if relative_assets == "." {
@@ -166,6 +176,7 @@ impl Project {
             languages,
             default_language,
             actions,
+            dialogue_rules,
         })
     }
 
@@ -239,6 +250,11 @@ impl Project {
 
     pub fn default_language(&self) -> &LanguageIdentifier {
         &self.default_language
+    }
+
+    /// Optional game-supplied Luau module, relative to the project asset root.
+    pub fn dialogue_rules(&self) -> Option<&AssetPath> {
+        self.dialogue_rules.as_ref()
     }
 
     pub fn actions(&self) -> &ActionMap {
@@ -348,6 +364,22 @@ fn relative_path(path: &Path) -> Result<PathBuf, ProjectError> {
         return Err(invalid());
     }
     Ok(PathBuf::from(normalized))
+}
+
+fn dialogue_rules_path(path: &str) -> Result<AssetPath, ProjectError> {
+    let invalid = || ProjectError::DialogueRulesPath(path.to_owned());
+    let relative = relative_path(Path::new(path)).map_err(|_| invalid())?;
+    if !relative
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("luau"))
+    {
+        return Err(invalid());
+    }
+    relative
+        .to_str()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(invalid)
 }
 
 fn resolve_scene(root: &Path, assets: &Path, path: &Path) -> Result<PathBuf, ProjectError> {

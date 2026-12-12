@@ -4,7 +4,7 @@ mod catalog;
 mod diagnostic;
 mod theme;
 
-pub use catalog::{LocArgs, LocValue, Localization, LocalizationError};
+pub use catalog::{LocArgs, LocValue, Localization, LocalizationError, project_message_keys};
 pub use diagnostic::{Diagnostic, ProjectUiReport, Severity};
 pub use theme::load_theme;
 
