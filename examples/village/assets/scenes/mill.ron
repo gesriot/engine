@@ -1,0 +1,1968 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000009100",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill floor",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.15,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        8.8,
+                        0.3,
+                        11.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009101",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -4.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009102",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -3.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009103",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -3.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009104",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -2.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009105",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -2.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009106",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -1.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009107",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -1.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009108",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        -0.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009109",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000910a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        0.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000910b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        1.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000910c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        1.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000910d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        2.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000910e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        2.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000910f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        3.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009110",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        3.5,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009111",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Floorboard seam",
+                "Transform": {
+                    "position": [
+                        4.0,
+                        0.006,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.018,
+                        0.011,
+                        11.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009112",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Back wall",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.6,
+                        -5.8,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        8.8,
+                        3.2,
+                        0.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009113",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Side wall",
+                "Transform": {
+                    "position": [
+                        -4.32,
+                        1.6,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.22,
+                        3.2,
+                        11.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009114",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        -4.16,
+                        1.58,
+                        -5.62,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009115",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        -4.16,
+                        1.58,
+                        -2.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009116",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        -4.16,
+                        1.58,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009117",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        -4.16,
+                        1.58,
+                        3.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009118",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Side wall",
+                "Transform": {
+                    "position": [
+                        4.32,
+                        1.6,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.22,
+                        3.2,
+                        11.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009119",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        4.16,
+                        1.58,
+                        -5.62,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000911a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        4.16,
+                        1.58,
+                        -2.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000911b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        4.16,
+                        1.58,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000911c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill wall beam",
+                "Transform": {
+                    "position": [
+                        4.16,
+                        1.58,
+                        3.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        3.16,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000911d",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "Interactable": {
+                    "hint": "village-open-door-hint",
+                    "range": 2.25,
+                    "verb": "village-open-door",
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat11",
+                    "mesh": "builtin://cube",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/door.luau",
+                    "props": {
+                        "destination": {
+                            "kind": "Asset",
+                            "value": "scenes/village.ron",
+                        },
+                    },
+                },
+                "Tag": "Mill exit",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.1,
+                        5.52,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.32,
+                        2.2,
+                        0.16,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000911e",
+            parent: Some("00000000-0000-0000-0000-00000000911d"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Door iron strap 0",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.28,
+                        -0.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.99,
+                        0.06,
+                        0.2,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000911f",
+            parent: Some("00000000-0000-0000-0000-00000000911d"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Door iron strap 1",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.32,
+                        -0.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.99,
+                        0.06,
+                        0.2,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009120",
+            parent: Some("00000000-0000-0000-0000-00000000911d"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Door brass latch",
+                "Transform": {
+                    "position": [
+                        0.29,
+                        -0.045,
+                        -0.6,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.06,
+                        0.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009121",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Workbench",
+                "Transform": {
+                    "position": [
+                        -1.65,
+                        0.44,
+                        -1.55,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.77,
+                        0.88,
+                        0.88,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009122",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Workbench plank",
+                "Transform": {
+                    "position": [
+                        -1.65,
+                        0.91,
+                        -1.55,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.88,
+                        0.15,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009123",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-token-hint",
+                    "range": 2.2,
+                    "verb": "village-take-token",
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/counterweight.luau",
+                },
+                "Tag": "Brass counterweight",
+                "Transform": {
+                    "position": [
+                        -1.65,
+                        1.15,
+                        -1.43,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.38,
+                        0.48,
+                        0.38,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009124",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Flour sack",
+                "Transform": {
+                    "position": [
+                        0.22,
+                        0.43459997,
+                        -1.78,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.82,
+                        0.93479997,
+                        0.82,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009125",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Sack knot",
+                "Transform": {
+                    "position": [
+                        0.22,
+                        0.9266,
+                        -1.78,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.17,
+                        0.15,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009126",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Flour sack",
+                "Transform": {
+                    "position": [
+                        0.95,
+                        0.5035,
+                        -1.92,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        1.083,
+                        0.95,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009127",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Sack knot",
+                "Transform": {
+                    "position": [
+                        0.95,
+                        1.0735,
+                        -1.92,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.17,
+                        0.15,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009128",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Flour sack",
+                "Transform": {
+                    "position": [
+                        0.49,
+                        0.55649996,
+                        -2.56,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.05,
+                        1.1969999,
+                        1.05,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009129",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Sack knot",
+                "Transform": {
+                    "position": [
+                        0.49,
+                        1.1865,
+                        -2.56,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.17,
+                        0.15,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000912a",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Tools bench",
+                "Transform": {
+                    "position": [
+                        3.55,
+                        0.47,
+                        -3.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        0.94,
+                        2.7,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000912b",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Clay jar",
+                "Transform": {
+                    "position": [
+                        3.52,
+                        1.17,
+                        -4.25,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.48,
+                        0.42,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000912c",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Clay jar",
+                "Transform": {
+                    "position": [
+                        3.52,
+                        1.17,
+                        -3.42,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.48,
+                        0.42,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000912d",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Clay jar",
+                "Transform": {
+                    "position": [
+                        3.52,
+                        1.17,
+                        -2.58,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.48,
+                        0.42,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000912e",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Shaft support",
+                "Transform": {
+                    "position": [
+                        1.81,
+                        0.56,
+                        -4.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.6,
+                        1.12,
+                        0.9,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000912f",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Grinding stone",
+                "Transform": {
+                    "position": [
+                        1.81,
+                        1.31,
+                        -4.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.77,
+                        0.44,
+                        1.47,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009130",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Window surround",
+                "Transform": {
+                    "position": [
+                        -1.57,
+                        2.06,
+                        -5.635,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.18,
+                        1.12,
+                        0.11,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009131",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat6",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill glass",
+                "Transform": {
+                    "position": [
+                        -1.57,
+                        2.06,
+                        -5.565,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.88,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009132",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Window muntin",
+                "Transform": {
+                    "position": [
+                        -1.99,
+                        2.06,
+                        -5.53,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.046,
+                        0.93,
+                        0.07,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009133",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Window muntin",
+                "Transform": {
+                    "position": [
+                        -1.71,
+                        2.06,
+                        -5.53,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.046,
+                        0.93,
+                        0.07,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009134",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Window muntin",
+                "Transform": {
+                    "position": [
+                        -1.4300001,
+                        2.06,
+                        -5.53,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.046,
+                        0.93,
+                        0.07,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009135",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Window muntin",
+                "Transform": {
+                    "position": [
+                        -1.15,
+                        2.06,
+                        -5.53,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.046,
+                        0.93,
+                        0.07,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009136",
+            parent: None,
+            components: {
+                "Tag": "Arrival",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.92,
+                        3.63,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009137",
+            parent: None,
+            components: {
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.8,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
+                },
+                "Interactor": {
+                    "cone_degrees": 70.0,
+                    "use_camera": true,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/player.luau",
+                },
+                "Tag": "Player",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.92,
+                        3.63,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009138",
+            parent: Some("00000000-0000-0000-0000-000000009137"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat11",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Player coat",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.07,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.6,
+                        1.42,
+                        0.6,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009139",
+            parent: Some("00000000-0000-0000-0000-000000009137"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Player hood",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.67,
+                        -0.015,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.39,
+                        0.42,
+                        0.39,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000913a",
+            parent: Some("00000000-0000-0000-0000-000000009137"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Traveler\'s pack",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.075,
+                        0.265,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.34,
+                        0.4,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000913b",
+            parent: Some("00000000-0000-0000-0000-000000009137"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Traveler\'s bedroll",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.3,
+                        0.271,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.45,
+                        0.14,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000913c",
+            parent: None,
+            components: {
+                "AudioListener": (),
+                "CameraComponent": {
+                    "ev100": 9.7,
+                    "far": 100.0,
+                    "near": 0.1,
+                    "vertical_fov": 1.0471976,
+                },
+                "ScriptComponent": {
+                    "path": "scripts/std/third_person_camera.luau",
+                    "props": {
+                        "distance": {
+                            "kind": "Number",
+                            "value": 3.1,
+                        },
+                        "target": {
+                            "kind": "Entity",
+                            "value": Some("00000000-0000-0000-0000-000000009137"),
+                        },
+                    },
+                },
+                "Tag": "Chase camera",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.984333,
+                        5.1804924,
+                    ],
+                    "rotation": [
+                        -0.17364818,
+                        0.0,
+                        0.0,
+                        0.9848077,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000913d",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "intensity": 10000.0,
+                    "kind": {
+                        "kind": "Directional",
+                    },
+                },
+                "Tag": "Sunlight",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        -0.5161719,
+                        0.2429044,
+                        0.0,
+                        0.82131857,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000913e",
+            parent: None,
+            components: {
+                "ScriptComponent": {
+                    "path": "scripts/hud.luau",
+                    "props": {
+                        "music": {
+                            "kind": "Asset",
+                            "value": "audio/house.ogg",
+                        },
+                    },
+                },
+                "Tag": "Alderbrook HUD",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

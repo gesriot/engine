@@ -1,0 +1,62 @@
+# Alderbrook / Ольховый ручей
+
+This public example is self-contained. No asset is fetched when the game runs.
+No content from a private game is used.
+
+| Art or audio | Source | License |
+|---|---|---|
+| Village and mill geometry, palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/engine_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations and cloth palettes, copied into this project from the engine's public example pack. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
+| Lua scripts and software generators | This repository, including adaptations of the public engine demo. | [MIT](https://gitlab.com/gesriot/engine/-/blob/main/LICENSE) |
+
+## Play and regenerate
+
+```sh
+cargo run --release --locked -p engine_runtime -- --project examples/village
+```
+
+Look and walk with the mouse and WASD, interact with E, open the journal with
+Tab, and pause with Escape. F5/F9 save/load the quick slot; `]` waits one hour.
+In the morning, start with Elin by the notice board. Ask about the mill bell,
+retrieve the brass counterweight from the mill, then return it to Elin. An
+insult lowers reputation and hides the bell topic. Repair the crooked sign
+near the starting path (or apologize) to regain trust.
+
+To regenerate checked-in geometry, from the repository root:
+
+```sh
+python3 tools/generate_village_palette.py
+cargo run --locked -p engine_game --example write_village
+```
+
+To regenerate the copied original assets, run
+`cargo run --locked -p engine_assets --example write_skinned_townsfolk` and
+`python3 tools/generate_save_demo_audio.py`, then copy the model and the six
+audio files into `assets/models/` and `assets/audio/` in this directory.
+FFmpeg with libvorbis is only needed to regenerate the audio.
+
+## MIT notice for the copied Lua scripts
+
+MIT License
+
+Copyright (c) 2026 gesriot
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

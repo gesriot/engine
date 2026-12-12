@@ -1,0 +1,5 @@
+{
+    "name": String("village-elin"),
+    "role": String("steward"),
+    "dialogue": Asset("dialogues/alderbrook.dialogue.ron"),
+}

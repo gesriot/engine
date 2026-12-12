@@ -1,0 +1,9 @@
+(
+    version: 1,
+    entries: [
+        (at: "06:00", point: "bridge", activity: "inspect_water"),
+        (at: "08:00", point: "mill_yard", activity: "work"),
+        (at: "16:00", point: "bridge", activity: "inspect_water"),
+        (at: "20:00", point: "well", activity: "rest"),
+    ],
+)

@@ -1,0 +1,115 @@
+(
+    version: 1,
+    start: "arrival",
+    nodes: {
+        "arrival": Branch(
+            cases: [(condition: "mem.greetings > 0", target: "greet_again")],
+            otherwise: "greet",
+        ),
+        "greet": Say(
+            text: Some("village-dlg-greet"), args: {"speaker_name": "speaker.name"},
+            effects: ["mem.greetings += 1"], next: Next("hub"),
+        ),
+        "greet_again": Say(
+            text: Some("village-dlg-greet-again"), args: {"speaker_name": "speaker.name"},
+            effects: ["mem.greetings += 1"], next: Next("hub"),
+        ),
+        "hub": Say(
+            text: Some("village-dlg-hub"), args: {"speaker_name": "speaker.name"},
+            next: Choices([
+                (id: "bell", text: "village-dlg-ask-bell", target: "bell_progress",
+                    condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") >= 0 and not fact(\"bell.restored\")")),
+                (id: "refusal", text: "village-dlg-ask-trust", target: "refusal",
+                    condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") < 0")),
+                (id: "weather", text: "village-dlg-ask-weather", target: "weather"),
+                (id: "rumor", text: "village-dlg-ask-rumor", target: "rumor",
+                    condition: Some("speaker.role == \"miller\"")),
+                (id: "insult", text: "village-dlg-choose-insult", target: "insult",
+                    condition: Some("not mem.insulted and not fact(\"bell.restored\")")),
+                (id: "goodbye", text: "village-dlg-goodbye", target: "end"),
+            ]),
+        ),
+        "bell_progress": Branch(cases: [
+            (condition: "fact(\"bell.weight_found\")", target: "offer_return"),
+            (condition: "fact(\"bell.briefed\")", target: "reminder"),
+        ], otherwise: "briefing"),
+        "briefing": Say(
+            text: Some("village-dlg-briefing"), args: {"speaker_name": "speaker.name"},
+            effects: ["fact(\"bell.briefed\") = true", "journal(\"mill-bell\", \"journal-bell-briefing\")"],
+            next: Next("hub"),
+        ),
+        "reminder": Say(
+            text: Some("village-dlg-reminder"), args: {"speaker_name": "speaker.name"},
+            next: Next("hub"),
+        ),
+        "offer_return": Say(
+            text: Some("village-dlg-offer-return"), args: {"speaker_name": "speaker.name"},
+            next: Choices([
+                (id: "return", text: "village-dlg-return", target: "restored"),
+                (id: "back", text: "village-dlg-back", target: "hub"),
+            ]),
+        ),
+        "restored": Say(
+            text: Some("village-dlg-restored"), args: {"speaker_name": "speaker.name"},
+            effects: [
+                "fact(\"bell.restored\") = true",
+                "fact(\"village.reputation\") += 2",
+                "journal(\"mill-bell\", \"journal-bell-restored\")",
+                "journal_status(\"mill-bell\", \"done\")",
+                "event(\"bell_restored\")",
+            ],
+            next: End,
+        ),
+        "refusal": Say(
+            text: Some("village-dlg-refusal"), args: {"speaker_name": "speaker.name"},
+            next: Choices([
+                (id: "apologize", text: "village-dlg-apologize", target: "apology",
+                    condition: Some("mem.insulted")),
+                (id: "back", text: "village-dlg-back", target: "hub"),
+            ]),
+        ),
+        "apology": Say(
+            text: Some("village-dlg-apology"), args: {"speaker_name": "speaker.name"},
+            effects: ["fact(\"village.reputation\") += 1", "mem.insulted = false"],
+            next: Next("hub"),
+        ),
+        "insult": Say(
+            text: Some("village-dlg-insult"), args: {"speaker_name": "speaker.name"},
+            effects: ["mem.insulted = true", "fact(\"village.reputation\") -= 1"],
+            next: Next("hub"),
+        ),
+        "weather": Branch(cases: [
+            (condition: "fact(\"time.hour\") >= 20 or fact(\"time.hour\") < 6", target: "night"),
+        ], otherwise: "day"),
+        "day": Say(
+            text: Some("village-dlg-day"), args: {"speaker_name": "speaker.name"},
+            next: Next("hub"),
+        ),
+        "night": Say(
+            text: Some("village-dlg-night"), args: {"speaker_name": "speaker.name"},
+            next: Next("hub"),
+        ),
+        "rumor": Say(
+            text: Some("village-dlg-rumor"), args: {"speaker_name": "speaker.name"},
+            next: Next("hub"),
+        ),
+    },
+    positions: {
+        "arrival": (-930.0, -60.0),
+        "greet": (-650.0, -280.0),
+        "greet_again": (-650.0, 130.0),
+        "hub": (-350.0, -60.0),
+        "bell_progress": (0.0, -400.0),
+        "briefing": (320.0, -610.0),
+        "reminder": (320.0, -395.0),
+        "offer_return": (320.0, -175.0),
+        "restored": (652.0, -175.0),
+        "refusal": (0.0, 0.0),
+        "apology": (320.0, 80.0),
+        "insult": (0.0, 325.0),
+        "weather": (0.0, 595.0),
+        "day": (320.0, 515.0),
+        "night": (320.0, 750.0),
+        "rumor": (0.0, 1020.0),
+    },
+)

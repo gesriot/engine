@@ -8,6 +8,8 @@ mod save_demo_tests;
 #[cfg(test)]
 mod script_tests;
 mod simulation;
+#[cfg(test)]
+mod village_tests;
 
 pub use dialogue_content::{
     ProjectProblem, ProjectProblem as DialogueProblem, dialogue_project_files,

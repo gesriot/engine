@@ -1,0 +1,15 @@
+// Game UI theme. Font paths are relative to this project's root.
+(
+    text: (249, 242, 222, 255),
+    panel: (29, 34, 29, 246),
+    button: (40, 49, 68, 255),
+    button_hovered: (51, 69, 92, 255),
+    button_active: (64, 87, 115, 255),
+    field: (12, 16, 26, 255),
+    accent: (206, 166, 100, 255),
+    font_size: 17.0,
+    spacing: 8.0,
+    padding: 14.0,
+    rounding: 9,
+    fonts: ["fonts/NotoSans-GameUI.ttf", "fonts/NotoSansMath-GameUI.ttf"],
+)

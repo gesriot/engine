@@ -1,0 +1,353 @@
+//! Exercise the published project with the same interaction and UI events as a host.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result};
+use engine_assets::AssetServer;
+use engine_core::{InputState, Key};
+use engine_gameplay::{Fact, JournalContent, JournalStatus, SlotStore};
+use engine_project::Project;
+use engine_scene::{ComponentRegistry, DeserializeContext, Entity, Scene, SceneFile, Transform};
+use engine_ui::UiEvent;
+use glam::{EulerRot, Vec2, Vec3};
+
+use crate::Simulation;
+
+#[path = "../examples/support/village.rs"]
+mod village;
+
+const TICK: Duration = Duration::from_nanos(16_666_667);
+const NOTE: &str = "Верстак слева от мешков.\nBring the weight back to Elin.";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/village")
+}
+
+#[test]
+fn village_project_is_independent_and_matches_generator() -> Result<()> {
+    // Match the exporters' and the --check entry point's project validators.
+    let project = Project::open(root())?;
+    assert_eq!(project.id(), "village");
+    let report = engine_localization::validate_project_ui(
+        project.root(),
+        project.languages(),
+        project.default_language(),
+    );
+    assert!(report.is_ok(), "{:#?}", report.diagnostics());
+    let dialogue = crate::validate_dialogue_project(&project);
+    let navigation = crate::validate_navigation_project(&project);
+    assert!(dialogue.is_empty(), "{dialogue:#?}");
+    assert!(navigation.is_empty(), "{navigation:#?}");
+    for (path, scene) in village::build(project.assets_root())? {
+        assert_eq!(
+            scene.to_ron()?.as_bytes(),
+            fs::read(project.assets_root().join(path))?,
+            "regenerate {path} with write_village",
+        );
+    }
+    Ok(())
+}
+
+struct Run {
+    sim: Simulation,
+    assets: AssetServer,
+    input: InputState<Key>,
+}
+
+impl Run {
+    fn open(project: &Project, store: SlotStore) -> Result<Self> {
+        let mut assets = AssetServer::with_root(project.assets_root())?;
+        let path = project.startup_scene().clone();
+        let scene = SceneFile::read(&assets.root().join(path.to_string()))?.into_scene(
+            &mut DeserializeContext::new(&mut assets),
+            &ComponentRegistry::new(),
+        )?;
+        let mut sim = Simulation::for_project_with_slots(scene, project, Some(path), store);
+        sim.require_runtime_camera();
+        let mut run = Self {
+            sim,
+            assets,
+            input: InputState::default(),
+        };
+        run.tick()?;
+        Ok(run)
+    }
+
+    fn tick(&mut self) -> Result<()> {
+        self.sim
+            .tick_project_with_input(TICK, &mut self.assets, &mut self.input)?;
+        Ok(())
+    }
+
+    fn tap(&mut self, key: Key) -> Result<()> {
+        self.input.press(key);
+        self.tick()?;
+        self.input.release(key);
+        self.tick()
+    }
+
+    fn scene(&self) -> &Scene {
+        self.sim.scene()
+    }
+
+    fn entity(&self, name: &str) -> Result<Entity> {
+        self.scene()
+            .find_by_name(name)
+            .and_then(|uuid| self.scene().entity_by_uuid(uuid))
+            .with_context(|| format!("No village entity {name}"))
+    }
+
+    fn use_target(&mut self, name: &str, from_z: f32) -> Result<()> {
+        let target = self
+            .scene()
+            .world_position_now(self.entity(name)?)
+            .context("target position")?;
+        let player = self.entity("Player")?;
+        let pose = *self
+            .scene()
+            .component::<Transform>(player)
+            .context("player transform")?;
+        self.sim.scene_mut().set_transform(
+            player,
+            Transform {
+                position: Vec3::new(target.x, 0.91, target.z + from_z),
+                ..pose
+            },
+        )?;
+        self.sim.scene_mut().mark_physics_teleport(player)?;
+        let camera = self.entity("Chase camera")?;
+        let (yaw, _, _) = self
+            .scene()
+            .component::<Transform>(camera)
+            .context("camera transform")?
+            .rotation
+            .to_euler(EulerRot::YXZ);
+        let forward = if from_z < 0.0 {
+            std::f32::consts::PI
+        } else {
+            0.0
+        };
+        self.input
+            .add_mouse_delta(Vec2::new((yaw - forward) / 0.002, 0.0));
+        self.tick()?;
+        assert_eq!(
+            self.sim
+                .interaction_target()
+                .map(|selected| selected.target),
+            self.scene().uuid(self.entity(name)?),
+            "camera must be able to target {name}",
+        );
+        self.tap(Key::E)?;
+        Ok(())
+    }
+
+    fn widget(&self, panel_id: &str, widget: &str) -> bool {
+        self.sim.presentation().model.panels().iter().any(|panel| {
+            panel.id == panel_id && panel.widgets().iter().any(|w| w.id() == Some(widget))
+        })
+    }
+
+    fn ui(&mut self, panel_id: &str, widget: &str, event: UiEvent) -> Result<()> {
+        assert!(self.widget(panel_id, widget), "missing {panel_id}/{widget}");
+        let panel = self
+            .sim
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .find(|panel| panel.id == panel_id)
+            .context("visible village panel")?;
+        let id = panel.widget_id(widget);
+        self.sim.presentation_mut().events.insert(id, event);
+        self.tick()?;
+        self.tick()
+    }
+
+    fn click(&mut self, panel: &str, widget: &str) -> Result<()> {
+        self.ui(panel, widget, UiEvent::Click)
+    }
+
+    fn check_node(&self, node: &str) {
+        assert_eq!(
+            self.sim.dialogue().map(|state| state.node.as_str()),
+            Some(node)
+        );
+    }
+
+    fn check_scene(&self, path: &str) {
+        assert_eq!(
+            self.sim.active_scene().map(ToString::to_string).as_deref(),
+            Some(path)
+        );
+    }
+
+    fn fact(&self, key: &str, value: &Fact) -> Result<()> {
+        assert_eq!(self.sim.facts().get(key)?, Some(value), "{key}");
+        Ok(())
+    }
+
+    fn journal(&self, keys: &[&str], status: JournalStatus) {
+        assert_eq!(
+            self.sim.journal().groups().collect::<Vec<_>>(),
+            [("mill-bell", status)]
+        );
+        let entries = self
+            .sim
+            .journal()
+            .entries(Some("mill-bell"))
+            .collect::<Vec<_>>();
+        let actual_keys = entries
+            .iter()
+            .filter_map(|entry| match &entry.content {
+                JournalContent::Game { key, .. } => Some(key.as_str()),
+                JournalContent::Note(_) => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual_keys.as_slice(), keys);
+    }
+
+    fn check_note(&self) {
+        assert!(matches!(
+            &self.sim.journal().all_entries()[0].content,
+            JournalContent::Game { edited: Some(edit), .. } if edit == NOTE
+        ));
+    }
+}
+
+#[test]
+fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store.clone())?;
+    assert_eq!(run.sim.presentation().game_title(), Some("Alderbrook"));
+    assert!(run.sim.journal().all_entries().is_empty());
+
+    run.use_target("Elin", 1.05)?;
+    run.check_node("greet");
+    run.click("dialogue:greet", "next")?;
+    run.click("dialogue:hub", "choice-insult")?;
+    run.fact("village.reputation", &Fact::Number(-1.0))?;
+    run.click("dialogue:insult", "next")?;
+    assert!(!run.widget("dialogue:hub", "choice-bell"));
+    assert!(run.widget("dialogue:hub", "choice-refusal"));
+    run.click("dialogue:hub", "choice-goodbye")?;
+
+    run.use_target("Repair the sign", 1.10)?;
+    run.fact("village.reputation", &Fact::Number(1.0))?;
+    assert!(run.scene().find_by_name("Repair the sign").is_none());
+    run.use_target("Elin", 1.05)?;
+    run.check_node("greet_again");
+    run.click("dialogue:greet_again", "next")?;
+    run.click("dialogue:hub", "choice-bell")?;
+    run.check_node("briefing");
+    run.fact("bell.briefed", &Fact::Bool(true))?;
+    let briefing = "journal-bell-briefing";
+    let pickup = "journal-bell-weight";
+    let ending = "journal-bell-restored";
+    run.journal(&[briefing], JournalStatus::Active);
+
+    // In the dialogue, edit the existing game entry using the actual journal
+    // text-area, then load the live conversation in a fresh Simulation.
+    run.tap(Key::Tab)?;
+    run.ui("journal", "entry-1", UiEvent::Text(NOTE.into()))?;
+    run.check_note();
+    run.tap(Key::F5)?;
+    let saved = store.load("quick")?;
+    assert_eq!(saved.active_scene, village::STREET);
+    assert_eq!(saved.journal.all_entries(), run.sim.journal().all_entries());
+    drop(run);
+
+    let mut run = Run::open(&project, store.clone())?;
+    run.tap(Key::F9)?;
+    run.check_node("briefing");
+    run.check_note();
+    run.fact("village.reputation", &Fact::Number(1.0))?;
+    run.click("dialogue:briefing", "next")?;
+    run.click("dialogue:hub", "choice-goodbye")?;
+    if run.widget("journal", "close-journal") {
+        run.click("journal", "close-journal")?;
+    }
+
+    run.use_target("Mill entrance", 1.2)?;
+    run.check_scene(village::MILL);
+    run.use_target("Brass counterweight", 1.35)?;
+    run.fact("bell.weight_found", &Fact::Bool(true))?;
+    assert!(run.scene().find_by_name("Brass counterweight").is_none());
+    run.journal(&[briefing, pickup], JournalStatus::Active);
+    run.tap(Key::F5)?;
+    assert_eq!(store.load("quick")?.active_scene, village::MILL);
+
+    run.use_target("Mill exit", -1.32)?;
+    run.check_scene(village::STREET);
+    run.use_target("Mill entrance", 1.2)?;
+    assert!(
+        run.scene().find_by_name("Brass counterweight").is_none(),
+        "item respawned at scene entry"
+    );
+
+    drop(run);
+    let mut run = Run::open(&project, store)?;
+    run.tap(Key::F9)?;
+    run.check_scene(village::MILL);
+    assert!(
+        run.scene().find_by_name("Brass counterweight").is_none(),
+        "item respawned from slot"
+    );
+    run.check_note();
+    run.journal(&[briefing, pickup], JournalStatus::Active);
+    run.use_target("Mill exit", -1.32)?;
+    run.use_target("Elin", 1.05)?;
+    run.click("dialogue:greet_again", "next")?;
+    run.click("dialogue:hub", "choice-bell")?;
+    run.click("dialogue:offer_return", "choice-return")?;
+    run.check_node("restored");
+    run.journal(&[briefing, pickup, ending], JournalStatus::Done);
+    run.check_note();
+    run.fact("bell.restored", &Fact::Bool(true))?;
+    run.fact("village.reputation", &Fact::Number(3.0))?;
+    for name in [
+        "Elin",
+        "Rowan",
+        "Player",
+        "Chase camera",
+        "Alderbrook HUD",
+        "Working waterwheel",
+    ] {
+        let uuid = run.scene().uuid(run.entity(name)?).context("script UUID")?;
+        assert!(!run.sim.is_script_faulted(uuid), "{name} script faulted");
+    }
+    Ok(())
+}
+
+#[test]
+fn village_chatter_changes_after_nightfall() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let mut run = Run::open(
+        &project,
+        SlotStore::new(slots.path().into(), project.id().into()),
+    )?;
+
+    run.use_target("Elin", 1.05)?;
+    run.click("dialogue:greet", "next")?;
+    run.click("dialogue:hub", "choice-weather")?;
+    run.check_node("day");
+    run.tap(Key::Escape)?;
+    assert!(run.sim.dialogue().is_none());
+
+    // The sample's wait binding moves from 07:59 to 20:59. Elin has come
+    // back to the notice board by this time; the night branch is visible.
+    for _ in 0..13 {
+        run.tap(Key::BracketRight)?;
+    }
+    assert_eq!(run.sim.clock().time().hour, 20);
+    run.use_target("Elin", 1.05)?;
+    run.click("dialogue:greet_again", "next")?;
+    run.click("dialogue:hub", "choice-weather")?;
+    run.check_node("night");
+    Ok(())
+}

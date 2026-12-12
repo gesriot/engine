@@ -1,0 +1,9 @@
+(
+    version: 1,
+    entries: [
+        (at: "07:00", point: "notice_board", activity: "welcome"),
+        (at: "12:00", point: "orchard", activity: "rest"),
+        (at: "17:00", point: "notice_board", activity: "welcome"),
+        (at: "21:00", point: "well", activity: "watch"),
+    ],
+)

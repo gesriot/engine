@@ -1,0 +1,26 @@
+(
+    version: 1,
+    id: "village",
+    name: "Alderbrook",
+    start_scene: "assets/scenes/village.ron",
+    asset_root: "assets",
+    languages: ["en", "ru"],
+    default_language: "en",
+    clock: (day: 1, time: "07:59", scale: 30.0),
+    actions: (
+        buttons: {
+            "jump": [Key("Space")],
+            "interact": [Key("E")],
+            "menu": [Key("Escape")],
+            "journal": [Key("Tab")],
+            "advance_hour": [Key("BracketRight")],
+        },
+        axes: {
+            "move_x": Keys(negative: "A", positive: "D"),
+            "move_y": Keys(negative: "S", positive: "W"),
+            "look_x": MouseDelta(axis: X, sensitivity: 0.002),
+            "look_y": MouseDelta(axis: Y, sensitivity: 0.002),
+            "zoom": MouseWheel(sensitivity: 0.5),
+        },
+    ),
+)
