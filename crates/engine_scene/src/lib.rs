@@ -7,6 +7,7 @@ mod components;
 mod error;
 mod gltf_scene;
 mod interaction;
+mod navigation;
 mod physics_components;
 mod prefab;
 mod registry;
@@ -24,6 +25,7 @@ pub use components::{
 pub use error::SceneError;
 pub use hecs::Entity;
 pub use interaction::{Interactable, Interactor};
+pub use navigation::{Resident, Waypoint};
 pub use physics_components::{
     BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,
     RigidBodyComponent, RigidBodyKind,

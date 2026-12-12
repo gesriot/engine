@@ -587,10 +587,8 @@ impl EditorState {
         self.finish_edit()?;
         self.require_structure_unlocked(uuid)?;
         let entity = self.resolve(uuid)?;
-        if self.mode() == EditorMode::Edit
-            && crate::prefab_editor::contains_instance(self.scene(), entity)
-        {
-            return self.delete_with_prefabs(uuid);
+        if self.mode() == EditorMode::Edit && self.delete_linked_or_prefab_subtrees(&[uuid])? {
+            return Ok(());
         }
         let subtree = SubtreeSnapshot::capture(self.scene(), &self.assets, &self.components, uuid)?;
         self.scene_mut().despawn_recursive(entity)?;
@@ -679,6 +677,12 @@ impl EditorState {
 
     pub(crate) fn remove_component(&mut self, uuid: Uuid, component: &'static str) -> Result<()> {
         self.finish_edit()?;
+        if self.mode() == EditorMode::Edit
+            && component == "Waypoint"
+            && self.remove_linked_waypoint(uuid)?
+        {
+            return Ok(());
+        }
         let Some(value) = self.serialize(uuid, component)? else {
             return Ok(());
         };

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     BoneAttachment, ComponentRegistry, DeserializeContext, Entity, Scene, SceneError, SceneFile,
     ScriptComponent, ScriptPropValue, SerializeContext, SerializedEntity, Transform, Uuid,
+    Waypoint,
 };
 
 pub(crate) const MARKER: &str = "PrefabInstance";
@@ -339,6 +340,9 @@ fn remap_components(
     if let Some(value) = components.get_mut("BoneAttachment") {
         remap_bone_attachment(value, mapping)?;
     }
+    if let Some(value) = components.get_mut("Waypoint") {
+        remap_waypoint(value, mapping)?;
+    }
     Ok(())
 }
 
@@ -352,6 +356,21 @@ fn remap_bone_attachment(
         *value = wire(&attachment)?;
     }
     Ok(())
+}
+
+fn remap_waypoint(value: &mut Value, mapping: &BTreeMap<Uuid, Uuid>) -> Result<(), SceneError> {
+    let mut waypoint = value.clone().into_rust::<Waypoint>()?;
+    remap_links(&mut waypoint.links, mapping);
+    *value = wire(&waypoint)?;
+    Ok(())
+}
+
+fn remap_links(links: &mut [Uuid], mapping: &BTreeMap<Uuid, Uuid>) {
+    for link in links {
+        if let Some(&mapped) = mapping.get(link) {
+            *link = mapped;
+        }
+    }
 }
 
 fn remap_instance_overrides(
@@ -386,6 +405,21 @@ fn remap_instance_overrides(
                         && let Some(&owner) = mapping.get(&owner)
                     {
                         *value = wire(&owner)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        match components.get_mut("Waypoint") {
+            Some(PrefabOverride::Replace(value)) => remap_waypoint(value, mapping)?,
+            Some(PrefabOverride::Fields(fields)) => {
+                for (path, value) in fields {
+                    if path.as_slice() == ["links"]
+                        && let Some(value) = value
+                    {
+                        let mut links = value.clone().into_rust::<Vec<Uuid>>()?;
+                        remap_links(&mut links, mapping);
+                        *value = wire(&links)?;
                     }
                 }
             }

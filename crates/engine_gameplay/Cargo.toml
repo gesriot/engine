@@ -6,7 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+engine_assets.workspace = true
+engine_core.workspace = true
 engine_scene.workspace = true
+glam.workspace = true
+pathfinding.workspace = true
+ordered-float.workspace = true
 ron.workspace = true
 serde.workspace = true
 tempfile.workspace = true

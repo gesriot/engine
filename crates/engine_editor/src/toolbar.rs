@@ -24,6 +24,7 @@ pub(crate) enum Action {
     SaveAs,
     Load(AssetPath),
     CreatePrefab(Uuid),
+    WaypointLink { a: Uuid, b: Uuid, linked: bool },
     Play,
     Pause,
     Stop,
@@ -57,6 +58,7 @@ impl Toolbar {
         ui: &mut Ui,
         state: &EditorState,
         collider_wireframe: &mut bool,
+        show_waypoints: &mut bool,
     ) -> Option<Action> {
         let mode = state.mode();
         let edit = mode == EditorMode::Edit;
@@ -65,6 +67,8 @@ impl Toolbar {
         ui.horizontal_wrapped(|ui| {
             ui.strong(mode.label());
             ui.checkbox(collider_wireframe, "Collider wireframe");
+            action =
+                crate::waypoints::toolbar_controls(ui, state, show_waypoints, edit && available);
             ui.separator();
             for (label, operation) in [
                 ("New", Action::New),
@@ -272,6 +276,7 @@ impl Toolbar {
                 self.open_save_as(state);
                 Ok(())
             }
+            Action::WaypointLink { a, b, linked } => state.set_waypoint_link(a, b, linked),
             Action::Play => state.play(),
             Action::Pause => state.pause(),
             Action::Stop => {

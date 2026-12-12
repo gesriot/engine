@@ -794,10 +794,18 @@ fn run() -> Result<()> {
         for problem in &dialogue_problems {
             tracing::error!(%problem, "Dialogue validation");
         }
+        let navigation_problems = engine_game::validate_navigation_project(&project);
+        for problem in &navigation_problems {
+            tracing::error!(%problem, "Navigation validation");
+        }
         anyhow::ensure!(report.is_ok(), "Project UI validation failed");
         anyhow::ensure!(
             dialogue_problems.is_empty(),
             "Project dialogue validation failed"
+        );
+        anyhow::ensure!(
+            navigation_problems.is_empty(),
+            "Project navigation validation failed"
         );
         println!("Project check passed: {}", project.name());
         return Ok(());

@@ -134,3 +134,60 @@ fn check_rejects_reserved_clock_fact_declarations() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn check_navigation_catches_graph_edges_and_unknown_schedule_points() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path().join("routes"), "Routes", None)?;
+    let root = project.assets_root();
+    fs::create_dir(root.join("schedules"))?;
+    let schedule = root.join("schedules/town.schedule.ron");
+    fs::write(
+        &schedule,
+        r#"(version:1, entries:[
+        (at:"08:00",point:"elsewhere",activity:"shop"),
+    ])"#,
+    )?;
+    let scene = root.join("scenes/routes.ron");
+    fs::write(
+        &scene,
+        r#"(
+        version: 1,
+        entities: [
+          (uuid:"00000000-0000-0000-0000-000000000001",parent:None,components:{
+            "Waypoint": (name:"market",links:[
+              "00000000-0000-0000-0000-000000000002",
+              "00000000-0000-0000-0000-000000000003",
+            ]),
+            "Resident": (schedule:"schedules/town.schedule.ron"),
+          }),
+          (uuid:"00000000-0000-0000-0000-000000000002",parent:None,components:{
+            "Waypoint": (name:"market"),
+          }),
+        ],
+    )"#,
+    )?;
+
+    let result = check(project.root())?;
+    assert_eq!(result.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    for expected in [
+        "routes.ron",
+        "duplicate waypoint name",
+        "links to missing waypoint",
+        "is not symmetric",
+        "schedules/town.schedule.ron",
+        "unknown waypoint",
+        "elsewhere",
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+
+    fs::remove_file(scene)?;
+    fs::write(schedule, "(version:1, entries:[\n   @@@")?;
+    let result = check(project.root())?;
+    assert_eq!(result.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("town.schedule.ron:2"), "{stdout}");
+    Ok(())
+}

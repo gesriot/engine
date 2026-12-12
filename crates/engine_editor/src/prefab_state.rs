@@ -370,20 +370,63 @@ impl EditorState {
         self.commit_staged(before, staged, None)
     }
 
-    pub(super) fn delete_with_prefabs(&mut self, uuid: Uuid) -> Result<()> {
+    pub(crate) fn delete_linked_or_prefab_subtrees(&mut self, roots: &[Uuid]) -> Result<bool> {
+        let scene = self.scene();
+        let entities = roots
+            .iter()
+            .map(|&uuid| self.resolve(uuid))
+            .collect::<Result<Vec<_>>>()?;
+        let removed = |mut entity, _: Uuid| loop {
+            if entities.contains(&entity) {
+                return true;
+            }
+            if let Some(parent) = scene.parent(entity) {
+                entity = parent;
+            } else {
+                return false;
+            }
+        };
+        let changes = crate::waypoints::removed_links(scene, removed);
+        if changes.is_empty()
+            && !entities
+                .iter()
+                .any(|&entity| prefab_editor::contains_instance(scene, entity))
+        {
+            return Ok(false);
+        }
         let (before, mut staged) = self.staged_document()?;
-        let entity = staged
+        crate::waypoints::apply_links(&mut staged, &changes, true)?;
+        for uuid in roots {
+            let entity = staged
+                .entity_by_uuid(*uuid)
+                .context("entity no longer exists")?;
+            staged.despawn_recursive(entity)?;
+        }
+        self.commit_staged(before, staged, None)?;
+        Ok(true)
+    }
+
+    pub(super) fn remove_linked_waypoint(&mut self, uuid: Uuid) -> Result<bool> {
+        let scene = self.scene();
+        let point = self.resolve(uuid)?;
+        if scene.component::<engine_scene::Waypoint>(point).is_none() {
+            return Ok(false);
+        }
+        let changes = crate::waypoints::removed_links(scene, |_, removed| removed == uuid);
+        if changes.is_empty() {
+            return Ok(false);
+        }
+        let (before, mut staged) = self.staged_document()?;
+        crate::waypoints::apply_links(&mut staged, &changes, true)?;
+        let point = staged
             .entity_by_uuid(uuid)
-            .context("entity no longer exists")?;
-        staged.despawn_recursive(entity)?;
-        let after = SceneFile::from_scene(
-            &staged,
-            &SerializeContext {
-                assets: &self.assets,
-            },
-            &self.components,
-        )?;
-        self.replace_document(before, after)
+            .context("waypoint no longer exists")?;
+        self.components
+            .get("Waypoint")
+            .context("registered waypoint component")?
+            .remove(&mut staged, point)?;
+        self.commit_staged(before, staged, None)?;
+        Ok(true)
     }
 }
 

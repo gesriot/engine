@@ -4,13 +4,15 @@ use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioSource, BoneAttachment, CameraComponent, CharacterController, ColliderComponent,
     ColliderShape, EnvironmentComponent, Interactable, Interactor, LightComponent, LightKind,
-    MeshComponent, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform, Uuid,
+    MeshComponent, Resident, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform,
+    Uuid, Waypoint,
 };
 use glam::{EulerRot, Quat, Vec3};
 
 use crate::state::EditorState;
 
 mod animation;
+mod navigation;
 mod script_props;
 
 #[derive(Clone, Copy)]
@@ -20,7 +22,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 16],
+    entries: [InspectorEntry; 18],
 }
 
 impl Default for InspectorRegistry {
@@ -88,6 +90,14 @@ impl Default for InspectorRegistry {
                     draw: draw_audio_source,
                 },
                 InspectorEntry {
+                    name: "Waypoint",
+                    draw: navigation::draw_waypoint,
+                },
+                InspectorEntry {
+                    name: "Resident",
+                    draw: navigation::draw_resident,
+                },
+                InspectorEntry {
                     name: "AudioListener",
                     draw: |ui, _, _| {
                         ui.label("Overrides the active camera for spatial audio.");
@@ -110,6 +120,8 @@ pub(crate) struct InspectorSession {
     script_props: script_props::SchemaCache,
     interaction_keys: Option<InteractionKeys>,
     audio_path: Option<(Uuid, String, String)>,
+    waypoint_name: Option<(Uuid, String, String)>,
+    resident_schedule: Option<(Uuid, String, String)>,
 }
 
 #[derive(Default)]
@@ -200,6 +212,8 @@ enum Update {
     Script(ScriptComponent),
     Interactable(Interactable),
     Interactor(Interactor),
+    WaypointName(String),
+    Resident(Resident),
     Audio(AudioSource),
     Animator(Animator),
     BoneAttachment(BoneAttachment),
@@ -307,6 +321,13 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Script(script) => state.scene_mut().set_script(entity, script)?,
                     Update::Interactable(config) => state.scene_mut().set_interactable(entity, config)?,
                     Update::Interactor(config) => state.scene_mut().set_interactor(entity, config)?,
+                    Update::WaypointName(name) => {
+                        let mut waypoint = (*state.scene().component::<Waypoint>(entity)
+                            .context("registered Waypoint is present")?).clone();
+                        waypoint.name = name;
+                        state.scene_mut().set_waypoint(entity, waypoint)?;
+                    }
+                    Update::Resident(value) => state.scene_mut().set_resident(entity, value)?,
                     Update::Audio(source) => state.scene_mut().set_audio_source(entity, source)?,
                     Update::Animator(animator) => state.scene_mut().set_animator(entity, animator)?,
                     Update::BoneAttachment(attachment) => state.scene_mut().set_bone_attachment(entity, attachment)?,

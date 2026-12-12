@@ -19,14 +19,14 @@ use engine_scripting::ScriptPropSchema;
 const EXTENSION: &str = ".dialogue.ron";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DialogueProblem {
+pub struct ProjectProblem {
     pub file: PathBuf,
     pub node: Option<String>,
     pub line: Option<usize>,
     pub message: String,
 }
 
-impl fmt::Display for DialogueProblem {
+impl fmt::Display for ProjectProblem {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}", self.file.display())?;
         if let Some(line) = self.line {
@@ -39,8 +39,8 @@ impl fmt::Display for DialogueProblem {
     }
 }
 
-fn issue(file: &Path, message: impl Into<String>) -> DialogueProblem {
-    DialogueProblem {
+pub(crate) fn issue(file: &Path, message: impl Into<String>) -> ProjectProblem {
+    ProjectProblem {
         file: file.into(),
         node: None,
         line: None,
@@ -48,7 +48,7 @@ fn issue(file: &Path, message: impl Into<String>) -> DialogueProblem {
     }
 }
 
-fn error_with_causes(error: &dyn std::error::Error) -> String {
+pub(crate) fn error_with_causes(error: &dyn std::error::Error) -> String {
     use std::fmt::Write as _;
     let mut message = error.to_string();
     let mut source = error.source();
@@ -59,7 +59,7 @@ fn error_with_causes(error: &dyn std::error::Error) -> String {
     message
 }
 
-fn has_suffix(path: &Path, suffix: &str) -> bool {
+pub(crate) fn has_suffix(path: &Path, suffix: &str) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| {
@@ -76,7 +76,7 @@ pub fn dialogue_project_files(project: &Project) -> Vec<PathBuf> {
     files
 }
 
-fn project_files(root: &Path) -> (Vec<PathBuf>, Vec<DialogueProblem>) {
+pub(crate) fn project_files(root: &Path) -> (Vec<PathBuf>, Vec<ProjectProblem>) {
     let mut files = Vec::new();
     let mut problems = Vec::new();
     let canonical_root = match fs::canonicalize(root) {
@@ -126,7 +126,7 @@ fn project_files(root: &Path) -> (Vec<PathBuf>, Vec<DialogueProblem>) {
     (files, problems)
 }
 
-pub fn validate_dialogue_project(project: &Project) -> Vec<DialogueProblem> {
+pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
     let root = project.assets_root();
     let (files, mut problems) = project_files(root);
     let facts = match FactsCatalog::read_project(project.root()) {
@@ -311,8 +311,8 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<DialogueProblem> {
     problems
 }
 
-fn graph_problem(file: &Path, error: GraphProblem) -> DialogueProblem {
-    DialogueProblem {
+fn graph_problem(file: &Path, error: GraphProblem) -> ProjectProblem {
+    ProjectProblem {
         file: file.into(),
         node: error.node,
         line: None,

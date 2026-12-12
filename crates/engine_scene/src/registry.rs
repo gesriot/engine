@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
     ColliderComponent, ColliderShape, Entity, EnvironmentComponent, Interactable, Interactor,
-    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag,
-    Transform,
+    LightComponent, MeshComponent, Resident, RigidBodyComponent, Scene, SceneError,
+    ScriptComponent, Tag, Transform, Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -156,6 +156,13 @@ impl ComponentEntry {
             has: has_component::<MeshComponent>,
         }
     }
+    fn waypoint() -> Self {
+        Self {
+            default: |scene, entity, _| scene.set_waypoint(entity, scene.default_waypoint()),
+            ..Self::plain::<Waypoint>("Waypoint")
+        }
+    }
+
     fn rigid_body() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -313,7 +320,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 16],
+    entries: [ComponentEntry; 18],
 }
 
 impl Default for ComponentRegistry {
@@ -342,6 +349,8 @@ impl ComponentRegistry {
                 ComponentEntry::plain::<AudioListener>("AudioListener"),
                 ComponentEntry::animator(),
                 ComponentEntry::bone_attachment(),
+                ComponentEntry::waypoint(),
+                ComponentEntry::plain::<Resident>("Resident"),
             ],
         }
     }
@@ -646,6 +655,8 @@ mod tests {
                 "AudioListener",
                 "Animator",
                 "BoneAttachment",
+                "Waypoint",
+                "Resident",
             ],
         );
     }
@@ -706,6 +717,21 @@ mod tests {
         scene.set_audio_listener(src, AudioListener)?;
         scene.set_animator(src, Animator::default())?;
         scene.set_bone_attachment(src, BoneAttachment::default())?;
+        scene.set_waypoint(
+            src,
+            Waypoint {
+                name: "start".into(),
+                links: vec![scene.uuid(dst).expect("destination was spawned")],
+            },
+        )?;
+        scene.set_resident(
+            src,
+            Resident {
+                schedule: "schedules/town.schedule.ron".into(),
+                walk_clip: Some("walk".into()),
+                ..Default::default()
+            },
+        )?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry

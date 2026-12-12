@@ -20,6 +20,7 @@ use crate::{
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     toolbar::Toolbar,
+    waypoints,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,7 @@ pub struct EditorDock {
     toolbar: Toolbar,
     gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
+    show_waypoints: bool,
     navigation: PointerNavigation,
     game_capture: bool,
     render_stats: RenderStats,
@@ -77,6 +79,7 @@ pub struct ViewportInput {
     pub navigation: NavigationFrame,
     pub pick_uv: Option<Vec2>,
     pub(crate) pick_toggle: bool,
+    pub(crate) pick_waypoint: Option<engine_scene::Uuid>,
     pub(crate) placement: crate::placement::ViewportActions,
 }
 
@@ -288,6 +291,7 @@ impl Default for EditorDock {
             toolbar: Toolbar::default(),
             gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
+            show_waypoints: false,
             navigation: PointerNavigation::default(),
             game_capture: false,
             render_stats: RenderStats::default(),
@@ -354,8 +358,12 @@ impl EditorDock {
         editor.reconcile_selection();
         let action = egui::Panel::top(Id::new("toolbar"))
             .show(ui, |ui| {
-                self.toolbar
-                    .buttons(ui, editor, &mut self.viewport_settings.collider_wireframe)
+                self.toolbar.buttons(
+                    ui,
+                    editor,
+                    &mut self.viewport_settings.collider_wireframe,
+                    &mut self.show_waypoints,
+                )
             })
             .inner;
         let mut viewer = Viewer {
@@ -373,6 +381,7 @@ impl EditorDock {
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             navigation: &mut self.navigation,
             settings: &mut self.viewport_settings,
+            show_waypoints: self.show_waypoints,
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
             blueprint: &mut self.blueprint,
@@ -456,6 +465,7 @@ impl EditorDock {
             viewer.input.game_focus = false;
             viewer.input.capture_requested = false;
             viewer.input.pick_uv = None;
+            viewer.input.pick_waypoint = None;
             *viewer.prefab_drop = None;
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
                 tracing::error!(%error, "Could not finish gizmo edit before dialog");
@@ -503,6 +513,7 @@ struct Viewer<'a> {
     game_capture: bool,
     navigation: &'a mut PointerNavigation,
     settings: &'a mut ViewportSettings,
+    show_waypoints: bool,
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
     blueprint: &'a mut BlueprintEditor,
@@ -634,6 +645,24 @@ impl TabViewer for Viewer<'_> {
             return;
         }
         let clicked = response.clicked_by(PointerButton::Primary);
+        let waypoint_overlay = self.show_waypoints && self.editor.mode() == EditorMode::Edit;
+        let waypoint = if waypoint_overlay {
+            let aspect = target_aspect(self.input.pixels, self.max_target_dimension);
+            waypoints::overlay(
+                ui,
+                self.editor,
+                rect,
+                self.camera,
+                aspect,
+                if clicked {
+                    response.interact_pointer_pos()
+                } else {
+                    None
+                },
+            )
+        } else {
+            None
+        };
         let hovered = response.contains_pointer();
         if ui.ctx().current_pass_index() == 0
             && self.input_allowed
@@ -720,7 +749,8 @@ impl TabViewer for Viewer<'_> {
             && let Some(position) = response.interact_pointer_pos()
             && rect.contains(position)
         {
-            self.input.pick_uv = Some(pointer_uv(rect, position));
+            self.input.pick_waypoint = waypoint;
+            self.input.pick_uv = waypoint.is_none().then(|| pointer_uv(rect, position));
             self.input.pick_toggle = ui.input(|input| input.modifiers.command);
         }
     }
@@ -887,6 +917,78 @@ mod tests {
         let (_, enabled, distance) = draw_header(vec![pointer_button(false)]);
         assert!(enabled);
         assert_eq!(distance, 320.0);
+        Ok(())
+    }
+
+    #[test]
+    fn waypoint_toolbar_switch_routes_viewport_marker_clicks() -> anyhow::Result<()> {
+        use anyhow::Context;
+        use egui::{Modifiers, Shape};
+
+        let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        let camera = EditorCamera::default();
+        let entity = state.scene_mut().spawn()?;
+        let id = state
+            .scene()
+            .uuid(entity)
+            .context("fixture waypoint UUID")?;
+        state
+            .scene_mut()
+            .set_waypoint(entity, engine_scene::Waypoint::default())?;
+        state.scene_mut().set_transform(
+            entity,
+            engine_scene::Transform {
+                position: camera.position + camera.forward() * 3.0,
+                ..Default::default()
+            },
+        )?;
+        let ctx = egui::Context::default();
+        let mut step = |events| {
+            let mut viewport = ViewportInput::default();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 540.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    viewport = dock.show(ui, TextureId::User(3), &mut state, false, camera, 8192);
+                },
+            );
+            let toggle = output.shapes.iter().find_map(|paint| match &paint.shape {
+                Shape::Text(text) if text.galley.text() == "Waypoints" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            (viewport, toggle)
+        };
+        let (viewport, toggle) = step(vec![]);
+        let toggle = toggle.context("the toolbar paints a Waypoints toggle")?;
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let point = viewport.rect.context("the viewport is visible")?.center();
+        step(vec![Event::PointerMoved(point)]);
+        step(vec![click(point, true)]);
+        let (hidden, _) = step(vec![click(point, false)]);
+        assert!(hidden.pick_waypoint.is_none());
+        assert!(hidden.pick_uv.is_some());
+
+        step(vec![Event::PointerMoved(toggle)]);
+        step(vec![click(toggle, true)]);
+        let (viewport, _) = step(vec![click(toggle, false)]);
+        let point = viewport.rect.context("the viewport is visible")?.center();
+        step(vec![Event::PointerMoved(point)]);
+        step(vec![click(point, true)]);
+        let (visible, _) = step(vec![click(point, false)]);
+        assert_eq!(visible.pick_waypoint, Some(id));
+        assert!(visible.pick_uv.is_none());
         Ok(())
     }
 

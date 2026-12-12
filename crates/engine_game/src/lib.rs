@@ -1,6 +1,7 @@
 //! Headless game simulation shared by the editor and standalone runtime.
 
 mod dialogue_content;
+mod navigation_content;
 mod prefab_watcher;
 #[cfg(test)]
 mod save_demo_tests;
@@ -8,6 +9,10 @@ mod save_demo_tests;
 mod script_tests;
 mod simulation;
 
-pub use dialogue_content::{DialogueProblem, dialogue_project_files, validate_dialogue_project};
+pub use dialogue_content::{
+    ProjectProblem, ProjectProblem as DialogueProblem, dialogue_project_files,
+    validate_dialogue_project,
+};
+pub use navigation_content::validate_navigation_project;
 pub use prefab_watcher::PrefabWatcher;
 pub use simulation::{FIXED_DT, Simulation, SimulationError, SimulationTimings};

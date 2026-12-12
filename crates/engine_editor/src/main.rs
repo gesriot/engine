@@ -23,6 +23,7 @@ mod state;
 mod stats;
 mod toolbar;
 mod undo;
+mod waypoints;
 
 use std::{
     env,
@@ -487,6 +488,15 @@ impl EditorWindow {
         // The egui image the user clicked is the last completed viewport frame.
         // Ignore a result belonging to another loaded scene or simulation world.
         if !self.flying
+            && !self.play_focused
+            && !interaction.navigation.blocked
+            && self.focused
+            && let Some(id) = interaction.pick_waypoint
+        {
+            if let Err(error) = state.select_viewport(Some(id), interaction.pick_toggle) {
+                tracing::error!(error = %format_args!("{error:#}"), "Could not select waypoint");
+            }
+        } else if !self.flying
             && !self.play_focused
             && !interaction.navigation.blocked
             && self.focused
