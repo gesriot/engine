@@ -423,6 +423,7 @@
             uuid: "00000000-0000-0000-0000-0000000007db",
             parent: None,
             components: {
+                "AudioListener": (),
                 "CameraComponent": {
                     "ev100": 9.7,
                     "far": 80.0,
@@ -505,6 +506,12 @@
             components: {
                 "ScriptComponent": {
                     "path": "scripts/save_demo_ui.luau",
+                    "props": {
+                        "music": {
+                            "kind": "Asset",
+                            "value": "audio/save_demo/house.ogg",
+                        },
+                    },
                 },
                 "Tag": "Save demo HUD",
                 "Transform": {

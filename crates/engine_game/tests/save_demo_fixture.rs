@@ -2,7 +2,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_scene::{ColliderComponent, ComponentRegistry, DeserializeContext, SceneFile};
+use engine_scene::{
+    AudioListener, AudioSource, ColliderComponent, ComponentRegistry, DeserializeContext,
+    SceneFile, ScriptComponent, ScriptPropValue,
+};
 
 #[path = "../examples/support/save_demo.rs"]
 mod save_demo;
@@ -31,9 +34,41 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
         assert_eq!(regenerated.to_ron()?, ron);
         let scene = SceneFile::from_ron(ron)?
             .into_scene(&mut DeserializeContext::new(&mut assets), &registry)?;
-        scene
-            .first_render_camera()
+        let camera = scene
+            .first_render_camera_uuid()
+            .and_then(|uuid| scene.entity_by_uuid(uuid))
             .context("missing chase camera")?;
+        assert!(scene.component::<AudioListener>(camera).is_some());
+        let hud = scene
+            .find_by_name("Save demo HUD")
+            .and_then(|uuid| scene.entity_by_uuid(uuid))
+            .context("missing save demo HUD")?;
+        let script = scene
+            .component::<ScriptComponent>(hud)
+            .context("missing HUD script")?;
+        let track = if path == save_demo::STREET {
+            "street"
+        } else {
+            "house"
+        };
+        let music_path = format!("audio/save_demo/{track}.ogg");
+        assert!(root.join(&music_path).is_file());
+        assert_eq!(
+            script.props.get("music"),
+            Some(&ScriptPropValue::Asset(music_path))
+        );
+        let fountain = scene
+            .find_by_name("Fountain basin")
+            .and_then(|uuid| scene.entity_by_uuid(uuid));
+        if path == save_demo::STREET {
+            let source = fountain
+                .and_then(|entity| scene.component::<AudioSource>(entity))
+                .context("missing street fountain audio source")?;
+            assert!(source.looped && source.spatial && source.autoplay);
+            assert!(root.join(&source.clip).is_file());
+        } else {
+            assert!(fountain.is_none());
+        }
         for name in ["Player", "Arrival", door, "Door frame"] {
             assert!(
                 scene.find_by_name(name).is_some(),

@@ -999,6 +999,7 @@ dependencies = [
  "egui-winit",
  "egui_dock",
  "engine_assets",
+ "engine_audio",
  "engine_core",
  "engine_game",
  "engine_gameplay",

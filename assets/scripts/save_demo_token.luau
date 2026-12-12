@@ -1,5 +1,6 @@
 return {
     on_interact = function(self, _actor)
+        Audio.play("audio/save_demo/token.wav", "sfx")
         Game.state.inventory = Game.state.inventory or {}
         table.insert(Game.state.inventory, "brass_token")
         State.set("house.item_taken", true)

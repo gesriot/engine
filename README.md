@@ -94,9 +94,16 @@ Aim the camera at a door or the item within reach and follow the localized HUD p
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
 
+The turquoise street fountain is a positional sound source; approach and
+circle it with stereo headphones. The doors and token play short cues, and
+the street and house scores crossfade when you travel. The pause menu leaves
+music and UI sounds active while freezing the fountain. The demo audio is
+[synthesized and CC0](assets/audio/save_demo/README.md); regenerate it with
+`python3 tools/generate_save_demo_audio.py`.
+
 **Saves contain full snapshots of visited scenes.** Editing an authoring
 scene later does not update that scene inside an existing save. Unvisited
-scenes still load from their current authored files. Use a fresh slot to see the latest demo; old full snapshots may lack the menu/HUD or sound sources. Slots remember the current music track, not its playback time or one-shot effects.
+scenes still load from their current authored files. Start a fresh game to hear all demo sounds: old snapshots may lack the HUD, fountain, or music assignments. Slots remember the current music track, not its playback time or one-shot effects.
 
 ### Game audio
 

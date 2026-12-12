@@ -795,6 +795,44 @@ mod tests {
     }
 
     #[test]
+    fn stop_drops_the_play_session_with_live_audio() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let project = Project::create(directory.path().join("audio"), "Audio Stop", None)?;
+        let assets = project.assets_root().to_owned();
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/audio/save_demo/fountain.wav"
+            ),
+            assets.join("loop.wav"),
+        )?;
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        let emitter = state.scene_mut().spawn()?;
+        state.scene_mut().set_audio_source(
+            emitter,
+            engine_scene::AudioSource {
+                clip: "loop.wav".into(),
+                looped: true,
+                ..Default::default()
+            },
+        )?;
+        state.play()?;
+        state
+            .simulation_mut()
+            .context("play opened a Simulation")?
+            .set_audio_mixer(engine_audio::AudioMixer::mock(assets));
+        state.update_scene(Duration::ZERO, &mut InputState::default())?;
+        assert_eq!(
+            state.simulation().map(Simulation::active_audio_voices),
+            Some(1)
+        );
+        state.stop();
+        assert!(state.simulation().is_none());
+        assert_eq!(state.mode(), EditorMode::Edit);
+        Ok(())
+    }
+
+    #[test]
     fn project_startup_opens_the_saved_scene_and_preserves_the_root_in_play() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let root = directory.path().join("Новый проект");

@@ -426,6 +426,7 @@
             uuid: "00000000-0000-0000-0000-0000000003f2",
             parent: None,
             components: {
+                "AudioListener": (),
                 "CameraComponent": {
                     "ev100": 9.7,
                     "far": 80.0,
@@ -466,6 +467,88 @@
             uuid: "00000000-0000-0000-0000-0000000003f3",
             parent: None,
             components: {
+                "AudioSource": {
+                    "attenuation": "linear",
+                    "autoplay": true,
+                    "bus": "sfx",
+                    "clip": "audio/save_demo/fountain.wav",
+                    "looped": true,
+                    "max_distance": 5.0,
+                    "min_distance": 1.2,
+                    "spatial": true,
+                    "volume": 0.75,
+                },
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fountain basin",
+                "Transform": {
+                    "position": [
+                        -3.1,
+                        0.25,
+                        -1.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.3,
+                        0.5,
+                        1.3,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f4",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fountain water",
+                "Transform": {
+                    "position": [
+                        -3.1,
+                        0.53,
+                        -1.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.15,
+                        0.06,
+                        1.15,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f5",
+            parent: None,
+            components: {
                 "LightComponent": {
                     "color": [
                         1.0,
@@ -499,11 +582,17 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000003f4",
+            uuid: "00000000-0000-0000-0000-0000000003f6",
             parent: None,
             components: {
                 "ScriptComponent": {
                     "path": "scripts/save_demo_ui.luau",
+                    "props": {
+                        "music": {
+                            "kind": "Asset",
+                            "value": "audio/save_demo/street.ogg",
+                        },
+                    },
                 },
                 "Tag": "Save demo HUD",
                 "Transform": {

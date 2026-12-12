@@ -25,3 +25,7 @@ save-demo-rebind-prompt = Press a key. Escape cancels.
 save-demo-reset = Restore project defaults
 save-demo-quit = Quit
 save-demo-unbound = Unbound
+save-demo-volume-master = Master volume
+save-demo-volume-music = Music volume
+save-demo-volume-sfx = Effects volume
+save-demo-volume-ui = Interface volume

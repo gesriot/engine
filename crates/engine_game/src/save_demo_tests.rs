@@ -231,6 +231,9 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
 
     let mut first_run = DemoRun::start(&project, store.clone())?;
     first_run.tick()?;
+    let street_music: AssetPath = "audio/save_demo/street.ogg".parse()?;
+    let house_music: AssetPath = "audio/save_demo/house.ogg".parse()?;
+    assert_eq!(first_run.simulation.current_music(), Some(&street_music));
     let changed_cube = Vec3::new(-2.8, 0.8, 0.25);
     first_run.move_body("Street cube 1", changed_cube)?;
     first_run.use_target("Street door")?;
@@ -239,10 +242,12 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
     first_run.tick()?;
     first_run.check_arrival()?;
     first_run.check_player_visible()?;
+    assert_eq!(first_run.simulation.current_music(), Some(&house_music));
     first_run.use_target("House item")?;
     first_run.check_inventory()?;
 
     first_run.cross_door("House door", STREET)?;
+    assert_eq!(first_run.simulation.current_music(), Some(&street_music));
     assert!((first_run.position("Street cube 1")?.x - changed_cube.x).abs() < 1e-4);
     first_run.cross_door("Street door", HOUSE)?;
     first_run.check_inventory()?;
@@ -255,7 +260,9 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
         Some("Quick save" | "Быстрое сохранение")
     ));
     assert_eq!(quick.scene, HOUSE);
-    assert_eq!(store.load("quick")?.scenes.len(), 2);
+    let snapshot = store.load("quick")?;
+    assert_eq!(snapshot.scenes.len(), 2);
+    assert_eq!(snapshot.music, Some(house_music.to_string()));
     let size = fs::metadata(temp.path().join("slot-quick.ron"))?.len();
     println!("V2-2 demo quick slot with both scenes: {size} bytes");
     drop(first_run);
@@ -263,6 +270,7 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
     let mut second_run = DemoRun::start(&project, store)?;
     second_run.tap(Key::F9)?;
     second_run.check_scene(HOUSE)?;
+    assert_eq!(second_run.simulation.current_music(), Some(&house_music));
     second_run.tick()?;
     second_run.check_inventory()?;
     assert!(second_run.scene().first_render_camera().is_some());
@@ -297,6 +305,8 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
 
 #[test]
 fn save_demo_pause_menu_accepts_cyrillic_and_saves_with_physics_frozen() -> Result<()> {
+    use engine_core::AudioBus;
+    use engine_project::PlayerSettings;
     use engine_ui::UiEvent;
 
     let _demo = DEMO_TEST
@@ -307,6 +317,10 @@ fn save_demo_pause_menu_accepts_cyrillic_and_saves_with_physics_frozen() -> Resu
     let temp = tempfile::tempdir()?;
     let store = SlotStore::new(temp.path().into(), project.id().into());
     let mut demo = DemoRun::start(&project, store.clone())?;
+    let settings_path = temp.path().join("settings.ron");
+    demo.simulation
+        .presentation_mut()
+        .set_player_settings(PlayerSettings::load_at(&project, settings_path.clone()));
     demo.tick()?;
     assert!(
         demo.simulation
@@ -338,6 +352,10 @@ fn save_demo_pause_menu_accepts_cyrillic_and_saves_with_physics_frozen() -> Resu
         demo.tick()
     };
     send(&mut demo, "name", UiEvent::Text("Алёна".into()))?;
+    send(&mut demo, "volume_music", UiEvent::Number(0.35))?;
+    let changed = PlayerSettings::load_at(&project, settings_path);
+    assert_eq!(changed.volume(AudioBus::Music), 0.35);
+    assert_eq!(changed.volume(AudioBus::Sfx), 1.0);
     send(&mut demo, "save", UiEvent::Click)?;
     let slot = store.load("quick")?;
     assert_eq!(

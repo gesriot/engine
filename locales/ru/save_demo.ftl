@@ -27,3 +27,7 @@ save-demo-rebind-prompt = Нажмите клавишу. Escape отменяет
 save-demo-reset = Восстановить настройки проекта
 save-demo-quit = Выйти
 save-demo-unbound = Не назначено
+save-demo-volume-master = Общая громкость
+save-demo-volume-music = Громкость музыки
+save-demo-volume-sfx = Громкость эффектов
+save-demo-volume-ui = Громкость интерфейса

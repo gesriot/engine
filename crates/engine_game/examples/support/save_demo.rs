@@ -2,10 +2,12 @@ use std::path::Path;
 
 use anyhow::Result;
 use engine_assets::AssetServer;
+use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
-    CameraComponent, CharacterController, ColliderComponent, ComponentRegistry, Entity,
-    Interactable, Interactor, LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile,
-    ScriptComponent, ScriptPropValue, SerializeContext, Tag, Transform, Uuid,
+    AudioListener, AudioSource, CameraComponent, CharacterController, ColliderComponent,
+    ComponentRegistry, Entity, Interactable, Interactor, LightComponent, MeshComponent,
+    RigidBodyComponent, Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag,
+    Transform, Uuid,
 };
 use glam::{Quat, Vec3};
 
@@ -170,10 +172,41 @@ impl Demo<'_> {
             },
         )?;
         self.scene.set_script(camera, script)?;
+        self.scene.set_audio_listener(camera, AudioListener)?;
         Ok(camera)
     }
 
-    fn finish(mut self) -> Result<SceneFile> {
+    fn fountain(&mut self) -> Result<()> {
+        let fountain = self.collider_block(
+            "Fountain basin",
+            Vec3::new(-3.1, 0.25, -1.0),
+            Vec3::new(1.3, 0.5, 1.3),
+            3,
+        )?;
+        self.scene.set_audio_source(
+            fountain,
+            AudioSource {
+                clip: "audio/save_demo/fountain.wav".into(),
+                bus: AudioBus::Sfx,
+                volume: 0.75,
+                looped: true,
+                spatial: true,
+                autoplay: true,
+                min_distance: 1.2,
+                max_distance: 5.0,
+                attenuation: AudioAttenuation::Linear,
+            },
+        )?;
+        self.block(
+            "Fountain water",
+            Vec3::new(-3.1, 0.53, -1.0),
+            Vec3::new(1.15, 0.06, 1.15),
+            7,
+        )?;
+        Ok(())
+    }
+
+    fn finish(mut self, music: &str) -> Result<SceneFile> {
         let sun = self.entity(
             "Sun",
             Transform {
@@ -186,8 +219,12 @@ impl Demo<'_> {
         )?;
         self.scene.set_light(sun, LightComponent::directional())?;
         let ui = self.entity("Save demo HUD", Transform::default())?;
-        self.scene
-            .set_script(ui, ScriptComponent::new("scripts/save_demo_ui.luau"))?;
+        let mut script = ScriptComponent::new("scripts/save_demo_ui.luau");
+        script.props.insert(
+            "music".into(),
+            ScriptPropValue::Asset(format!("audio/save_demo/{music}.ogg")),
+        );
+        self.scene.set_script(ui, script)?;
         Ok(SceneFile::from_scene(
             &self.scene,
             &SerializeContext {
@@ -221,7 +258,8 @@ fn street(assets: &AssetServer) -> Result<SceneFile> {
             .set_rigid_body(cube, RigidBodyComponent::default())?;
     }
     demo.actor_and_camera(Vec3::new(0.0, 1.0, 3.0), Vec3::new(0.0, 1.0, 0.5), None)?;
-    demo.finish()
+    demo.fountain()?;
+    demo.finish("street")
 }
 
 fn house(assets: &AssetServer) -> Result<SceneFile> {
@@ -287,7 +325,7 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
     // on_late_update. Keep that first frame in front of the closed door too.
     pose.position -= pose.rotation * Vec3::Z * (WANTED_ARM - INITIAL_ARM);
     demo.scene.set_transform(camera, pose)?;
-    demo.finish()
+    demo.finish("house")
 }
 
 pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 2]> {

@@ -23,18 +23,50 @@ local function hud(ui)
     end
 end
 
+local function button(panel, id, label)
+    if panel:button(id, label) then
+        Audio.play("audio/save_demo/ui_click.wav", "ui", 0.65)
+        return true
+    end
+    return false
+end
+
+local buses = {
+    { "master", "save-demo-volume-master" },
+    { "music", "save-demo-volume-music" },
+    { "sfx", "save-demo-volume-sfx" },
+    { "ui", "save-demo-volume-ui" },
+}
+local function sound_settings(panel)
+    for _, entry in ipairs(buses) do
+        local bus, label = entry[1], entry[2]
+        local volume = Audio.volume(bus)
+        local edited = panel:slider("volume_" .. bus, Loc.t(label), volume, 0, 1, true)
+        if edited ~= volume then
+            Audio.set_volume(bus, edited)
+        end
+    end
+end
+
+local function music(self)
+    local track = self.props.music
+    if track then
+        Audio.music(track, 1.25)
+    end
+end
+
 local function menu(ui)
     local panel = ui:panel("pause", "center", 320)
     panel:text(Loc.t("save-demo-paused"))
-    if panel:button("continue", Loc.t("save-demo-continue")) then
+    if button(panel, "continue", Loc.t("save-demo-continue")) then
         set_paused(false)
         return
     end
 
-    if panel:button("save", Loc.t("save-demo-save")) then
+    if button(panel, "save", Loc.t("save-demo-save")) then
         Game.save("quick", Loc.t("save-demo-quick-label"))
     end
-    if panel:button("load", Loc.t("save-demo-load")) then
+    if button(panel, "load", Loc.t("save-demo-load")) then
         Game.load("quick")
     end
 
@@ -46,10 +78,10 @@ local function menu(ui)
     end
 
     panel:text(Loc.t("save-demo-language"))
-    if panel:button("language_en", Loc.t("save-demo-language-en")) then
+    if button(panel, "language_en", Loc.t("save-demo-language-en")) then
         Loc.set_language("en")
     end
-    if panel:button("language_ru", Loc.t("save-demo-language-ru")) then
+    if button(panel, "language_ru", Loc.t("save-demo-language-ru")) then
         Loc.set_language("ru")
     end
     local scale = Settings.ui_scale()
@@ -58,25 +90,29 @@ local function menu(ui)
         Settings.set_ui_scale(edited_scale)
     end
 
+    sound_settings(panel)
+
     if Settings.rebinding() ~= nil then
         panel:text(Loc.t("save-demo-rebind-prompt"))
     else
-        if panel:button("bind_jump", Loc.t("save-demo-rebind-jump", { key = key("jump") })) then
+        if button(panel, "bind_jump", Loc.t("save-demo-rebind-jump", { key = key("jump") })) then
             Settings.rebind("jump")
         end
-        if panel:button("bind_interact", Loc.t("save-demo-rebind-interact", { key = key("interact") })) then
+        if button(panel, "bind_interact", Loc.t("save-demo-rebind-interact", { key = key("interact") })) then
             Settings.rebind("interact")
         end
     end
-    if panel:button("reset", Loc.t("save-demo-reset")) then
+    if button(panel, "reset", Loc.t("save-demo-reset")) then
         Settings.reset()
     end
-    if panel:button("quit", Loc.t("save-demo-quit")) then
+    if button(panel, "quit", Loc.t("save-demo-quit")) then
         Game.quit()
     end
 end
 
 return {
+    on_start = music,
+    on_scene_enter = music,
     on_update = function()
         if Input.action_just_pressed("menu") then
             set_paused(true)
