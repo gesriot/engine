@@ -6,8 +6,8 @@ use engine_core::{InputState, Key};
 use engine_game::{PrefabWatcher, Simulation};
 use engine_project::Project;
 use engine_scene::{
-    ComponentRegistry, DeserializeContext, PrefabAsset, PrefabInstance, Scene, SceneFile,
-    ScriptComponent, ScriptPropValue, Tag, Transform, Uuid, prefab_node_uuid,
+    ComponentRegistry, DeserializeContext, MeshComponent, PrefabAsset, PrefabInstance, Scene,
+    SceneFile, ScriptComponent, ScriptPropValue, Tag, Transform, Uuid, prefab_node_uuid,
 };
 use glam::Vec3;
 
@@ -32,6 +32,17 @@ fn prefab_demo_fixtures_round_trip_and_p_spawns_a_new_instance_after_the_hook() 
         &mut DeserializeContext::new(&mut assets),
         &ComponentRegistry::new(),
     )?;
+    for (instance, tint) in [(0x401, 4), (0x402, 5), (0x403, 7)] {
+        let vane = prefab_node_uuid(Uuid::from_u128(instance), Uuid::from_u128(0x111));
+        let entity = scene.entity_by_uuid(vane).context("projected vane")?;
+        let mesh = scene
+            .component::<MeshComponent>(entity)
+            .context("vane mesh")?;
+        assert_eq!(
+            assets.material_path(mesh.material),
+            Some(&format!("models/demo_level.glb#mat{tint}").parse()?)
+        );
+    }
     let count = scene.entity_count();
     let first = prefab_node_uuid(Uuid::from_u128(0x401), Uuid::from_u128(0x110));
     let second = prefab_node_uuid(Uuid::from_u128(0x402), Uuid::from_u128(0x110));

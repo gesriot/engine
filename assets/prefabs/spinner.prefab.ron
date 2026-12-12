@@ -34,7 +34,7 @@
             parent: Some("00000000-0000-0000-0000-000000000110"),
             components: {
                 "MeshComponent": {
-                    "material": "builtin://default_material",
+                    "material": "models/demo_level.glb#mat7",
                     "mesh": "builtin://cube",
                 },
                 "Tag": "Vane",

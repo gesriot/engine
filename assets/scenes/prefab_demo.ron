@@ -6,7 +6,7 @@
             parent: None,
             components: {
                 "MeshComponent": {
-                    "material": "builtin://default_material",
+                    "material": "models/demo_level.glb#mat3",
                     "mesh": "builtin://plane",
                 },
                 "Tag": "Ground",
@@ -80,14 +80,14 @@
                 "Transform": {
                     "position": [
                         0.0,
-                        4.2,
-                        7.5,
+                        2.45,
+                        4.9,
                     ],
                     "rotation": [
-                        -0.21104954,
-                        0.0,
-                        0.0,
-                        0.97747546,
+                        -0.17200352,
+                        0.013308432,
+                        0.0023239474,
+                        0.9850037,
                     ],
                     "scale": [
                         1.0,
@@ -146,6 +146,16 @@
                                 "kind": "Fields",
                             },
                         },
+                        "00000000-0000-0000-0000-000000000111": {
+                            "MeshComponent": {
+                                "fields": {
+                                    [
+                                        "material",
+                                    ]: Some("models/demo_level.glb#mat4"),
+                                },
+                                "kind": "Fields",
+                            },
+                        },
                     },
                     "path": "prefabs/spinner.prefab.ron",
                     "root_transform": {
@@ -186,6 +196,16 @@
                                         "kind": "Number",
                                         "value": -2.0,
                                     }),
+                                },
+                                "kind": "Fields",
+                            },
+                        },
+                        "00000000-0000-0000-0000-000000000111": {
+                            "MeshComponent": {
+                                "fields": {
+                                    [
+                                        "material",
+                                    ]: Some("models/demo_level.glb#mat5"),
                                 },
                                 "kind": "Fields",
                             },
