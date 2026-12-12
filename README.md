@@ -238,7 +238,9 @@ The previous day's final entry applies before the first entry today.
 `entity:follow_schedule()` resumes the schedule.
 `entity:resident()` reports `point`, `activity`, `moving`, and `scheduled`.
 A script can handle `on_arrive(self, point, activity)`; manual arrival has
-no activity. Routes use authored edges, not a navmesh. Game State shows the
+no activity. Routes use authored edges, not a navmesh. Schedules reload in Play
+and the runtime; an invalid edit keeps the last working one. Residents turn
+with a fixed angular speed limit while walking or speaking. Game State shows the
 clock and residents in Play; `engine_runtime --check` validates the graph
 and schedule references. Slot v3 saves the clock and resident intent;
 routes are rebuilt. v2 slots use the project's starting time.
@@ -301,6 +303,50 @@ The workspace pins one compatible egui/wgpu/winit stack. The editor and
 runtime share the game UI host; dock, node graph, and gizmo adapters stay
 editor-only. The `engine_ui` model does not depend on the windowing or
 rendering stack.
+
+## Alderbrook village and standalone export
+
+`examples/village/` is a complete English/Russian game project. Its scenes,
+fonts, scripts, schedules, dialogue, journal, and sound work without the
+engine demo's `assets/`. The asset sources and generation commands are in
+[village credits](examples/village/CREDITS.md).
+
+```sh
+cargo run --locked -p engine_runtime -- --project examples/village --check
+cargo run --release --locked -p engine_runtime -- --project examples/village --stats
+cargo run --locked -p xtask -- export --project examples/village --out dist
+```
+
+Export on the platform you want to ship, using its native Rust toolchain.
+Open `village.exe` on Windows or `village.app` on macOS 14.2+ in
+`dist/village-<target>/`. Keep the exported project alongside the executable
+(on macOS it is inside the app). Neither the checkout nor the working
+directory matters. The player needs no Rust, Cargo, or editor. `BUILD.txt`
+records the engine revision, target triple, and build date. The package also
+contains the engine license, separately from any project license. With no console,
+look for `runtime.log` in the game's [system data directory](#open-or-create-a-project); saves and player settings are not included in the exported folder.
+
+An existing output is never replaced by default. To rebuild an export,
+pass `--force`; the destination must contain a matching export marker. Do not
+put personal files in that folder: replacing a package replaces the entire
+marked folder.
+
+The builds are not signed for distribution or notarized. Only open a build
+you made or whose source and integrity you trust. If macOS Gatekeeper warns,
+try opening the app, then use **System Settings → Privacy & Security →
+Open Anyway** for that app, as described in
+[Apple's instructions](https://support.apple.com/en-us/102445).
+If [Windows SmartScreen](https://support.microsoft.com/en-gb/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
+reports an unrecognized app, verify the publisher/source before choosing
+**More info → Run anyway** if available. Do not turn off protections or
+override malware warnings; managed policy may require a signed build.
+
+In the village, use WASD and mouse to move, E to interact, Tab for the journal,
+and Escape for the pause menu. Start with Elin by the notice board.
+
+`--stats` logs FPS and frame timings after 60 presented frames; `--frames N`
+can also limit the run for repeatable measurements. See
+[BENCHMARKS.md](BENCHMARKS.md) for what the CPU and GPU intervals include.
 
 ## License
 

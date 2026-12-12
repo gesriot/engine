@@ -29,7 +29,7 @@ impl Window {
         cpu: Duration,
         acquire: Duration,
     ) -> bool {
-        let start = *self.start.get_or_insert(begin);
+        let start = *self.start.get_or_insert(self.last_present.unwrap_or(begin));
         self.last_present = Some(presented);
         self.frames += 1;
         self.cpu += cpu;
@@ -183,6 +183,7 @@ impl LiveStats {
     ) {
         if self.warmup != 0 {
             self.warmup -= 1;
+            self.window.last_present = Some(presented);
         } else if self.window.record(begin, presented, cpu, acquire) {
             self.publish(false);
         }
@@ -191,14 +192,19 @@ impl LiveStats {
     pub(crate) fn pause(&mut self) {
         // Do not count suspension or occlusion as frame time on resume.
         self.publish(false);
+        self.window.last_present = None;
     }
 
     fn publish(&mut self, final_batch: bool) {
         if self.window.frames == 0 {
             return;
         }
+        let window = std::mem::take(&mut self.window);
+        // Keep the boundary interval: time from this last presentation to
+        // the next presentation belongs to the next measured window.
+        self.window.last_present = window.last_present;
         let batch = SampleBatch {
-            window: std::mem::take(&mut self.window),
+            window,
             probe: self.probe.take(),
         };
         let Some(sender) = &self.sender else {
@@ -240,7 +246,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn report_window_includes_upload_and_acquire_but_not_time_between_windows() {
+    fn frame_window_counts_inter_frame_wait_until_explicitly_paused() {
         let start = Instant::now();
         let mut window = Window::default();
         let cpu = Duration::from_millis(5);
@@ -258,6 +264,14 @@ mod tests {
         assert_eq!(window.acquire, acquire * 2);
 
         let after_hidden = start + Duration::from_secs(20);
+        let mut next_window = Window {
+            last_present: window.last_present,
+            ..Default::default()
+        };
+        let next = start + Duration::from_millis(1012);
+        assert!(!next_window.record(next, next + Duration::from_millis(9), cpu, acquire));
+        assert_eq!(next_window.elapsed(), Duration::from_millis(14));
+
         let mut new_window = Window::default();
         assert!(!new_window.record(
             after_hidden,
