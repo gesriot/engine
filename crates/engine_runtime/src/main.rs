@@ -513,6 +513,11 @@ impl ApplicationHandler for RuntimeApp {
             WindowEvent::MouseInput { state, button, .. } if !self.world.is_stress() => {
                 window.mouse_event(button, state, &self.actions);
             }
+            WindowEvent::MouseWheel { delta, .. } if window.cursor.captured() => {
+                window
+                    .input
+                    .add_mouse_wheel(game_input::wheel_lines(delta, window.window.scale_factor()));
+            }
             WindowEvent::RedrawRequested => {
                 let time_gpu_frame = self
                     .profile

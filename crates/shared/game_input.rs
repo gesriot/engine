@@ -18,6 +18,17 @@ pub(crate) fn map_mouse(button: event::MouseButton) -> MouseButton {
     }
 }
 
+/// Normalize wheel notches and trackpad pixel deltas to vertical wheel lines.
+pub(crate) fn wheel_lines(delta: event::MouseScrollDelta, scale_factor: f64) -> f32 {
+    match delta {
+        event::MouseScrollDelta::LineDelta(_, lines) => lines,
+        event::MouseScrollDelta::PixelDelta(position) => {
+            // Match the editor camera's smooth-scroll conversion.
+            (position.y / scale_factor / 40.0) as f32
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct GameCursor {
     captured: bool,
@@ -89,6 +100,7 @@ const ALIASES: &[(KeyCode, KeyCode, Key)] = &[
     (KeyCode::Digit8, KeyCode::Numpad8, Key::Digit8),
     (KeyCode::Digit9, KeyCode::Numpad9, Key::Digit9),
     (KeyCode::ShiftLeft, KeyCode::ShiftRight, Key::Shift),
+    (KeyCode::AltLeft, KeyCode::AltRight, Key::Alt),
     (KeyCode::ControlLeft, KeyCode::ControlRight, Key::Ctrl),
     (KeyCode::Enter, KeyCode::NumpadEnter, Key::Enter),
 ];
@@ -146,8 +158,37 @@ pub(crate) fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::ArrowRight => Key::ArrowRight,
         KeyCode::Space => Key::Space,
         KeyCode::Escape => Key::Escape,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Delete => Key::Delete,
+        KeyCode::Insert => Key::Insert,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::F1 => Key::F1,
+        KeyCode::F2 => Key::F2,
+        KeyCode::F3 => Key::F3,
+        KeyCode::F4 => Key::F4,
         KeyCode::F5 => Key::F5,
+        KeyCode::F6 => Key::F6,
+        KeyCode::F7 => Key::F7,
+        KeyCode::F8 => Key::F8,
         KeyCode::F9 => Key::F9,
+        KeyCode::F10 => Key::F10,
+        KeyCode::F11 => Key::F11,
+        KeyCode::F12 => Key::F12,
+        KeyCode::Minus => Key::Minus,
+        KeyCode::Equal => Key::Equal,
+        KeyCode::BracketLeft => Key::BracketLeft,
+        KeyCode::BracketRight => Key::BracketRight,
+        KeyCode::Semicolon => Key::Semicolon,
+        KeyCode::Quote => Key::Quote,
+        KeyCode::Comma => Key::Comma,
+        KeyCode::Period => Key::Period,
+        KeyCode::Slash => Key::Slash,
+        KeyCode::Backslash => Key::Backslash,
+        KeyCode::Backquote => Key::Backquote,
         _ => return alias(code).map(|(_, key)| key),
     })
 }
@@ -188,18 +229,64 @@ mod tests {
             (KeyCode::Space, Key::Space),
             (KeyCode::ShiftLeft, Key::Shift),
             (KeyCode::ShiftRight, Key::Shift),
+            (KeyCode::AltLeft, Key::Alt),
+            (KeyCode::AltRight, Key::Alt),
             (KeyCode::ControlLeft, Key::Ctrl),
             (KeyCode::ControlRight, Key::Ctrl),
             (KeyCode::Escape, Key::Escape),
+            (KeyCode::Tab, Key::Tab),
+            (KeyCode::Backspace, Key::Backspace),
+            (KeyCode::Delete, Key::Delete),
+            (KeyCode::Insert, Key::Insert),
+            (KeyCode::Home, Key::Home),
+            (KeyCode::End, Key::End),
+            (KeyCode::PageUp, Key::PageUp),
+            (KeyCode::PageDown, Key::PageDown),
+            (KeyCode::F1, Key::F1),
+            (KeyCode::F2, Key::F2),
+            (KeyCode::F3, Key::F3),
+            (KeyCode::F4, Key::F4),
             (KeyCode::F5, Key::F5),
+            (KeyCode::F6, Key::F6),
+            (KeyCode::F7, Key::F7),
+            (KeyCode::F8, Key::F8),
             (KeyCode::F9, Key::F9),
+            (KeyCode::F10, Key::F10),
+            (KeyCode::F11, Key::F11),
+            (KeyCode::F12, Key::F12),
+            (KeyCode::Minus, Key::Minus),
+            (KeyCode::Equal, Key::Equal),
+            (KeyCode::BracketLeft, Key::BracketLeft),
+            (KeyCode::BracketRight, Key::BracketRight),
+            (KeyCode::Semicolon, Key::Semicolon),
+            (KeyCode::Quote, Key::Quote),
+            (KeyCode::Comma, Key::Comma),
+            (KeyCode::Period, Key::Period),
+            (KeyCode::Slash, Key::Slash),
+            (KeyCode::Backslash, Key::Backslash),
+            (KeyCode::Backquote, Key::Backquote),
             (KeyCode::Enter, Key::Enter),
             (KeyCode::NumpadEnter, Key::Enter),
         ] {
             assert_eq!(map_key(physical), Some(game));
         }
         assert_eq!(map_key(KeyCode::Fn), None);
-        assert_eq!(map_key(KeyCode::AltLeft), None);
+    }
+
+    #[test]
+    fn wheel_lines_are_relative_to_logical_pixels_not_dpi() {
+        use event::MouseScrollDelta::{LineDelta, PixelDelta};
+        use winit::dpi::PhysicalPosition;
+
+        assert_eq!(wheel_lines(LineDelta(99.0, -1.0), 2.0), -1.0);
+        assert_eq!(
+            wheel_lines(PixelDelta(PhysicalPosition::new(8.0, 60.0)), 2.0),
+            0.75
+        );
+        assert_eq!(
+            wheel_lines(PixelDelta(PhysicalPosition::new(0.0, 30.0)), 1.0),
+            0.75
+        );
     }
 
     #[test]

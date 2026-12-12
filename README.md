@@ -65,6 +65,7 @@ actions: (
         "move_y": Keys(negative: "S", positive: "W"),
         "look_x": MouseDelta(axis: X, sensitivity: 0.002),
         "look_y": MouseDelta(axis: Y, sensitivity: 0.002),
+        "zoom": MouseWheel(sensitivity: 0.5),
     },
 ),
 ```

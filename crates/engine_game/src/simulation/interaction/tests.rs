@@ -131,6 +131,27 @@ fn camera_aim_uses_view_orientation_but_actor_reach() -> Result<()> {
 }
 
 #[test]
+fn camera_ignores_a_closer_target_between_it_and_the_actor() -> Result<()> {
+    let mut scene = Scene::new();
+    let actor = at(&mut scene, 1, Vec3::ZERO)?;
+    scene.set_interactor(actor, Interactor::default())?;
+    let camera = at(&mut scene, 2, Vec3::Z * 4.0)?;
+    scene.set_camera(camera, CameraComponent::default())?;
+    let behind = at(&mut scene, 3, Vec3::Z * 0.5)?;
+    let ahead = at(&mut scene, 4, Vec3::NEG_Z)?;
+    scene.set_interactable(behind, Interactable::default())?;
+    scene.set_interactable(ahead, Interactable::default())?;
+    let actor = scene.first_interactor().context("camera actor")?;
+    let physics = PhysicsWorld::new();
+    let target =
+        |scene: &Scene| choose_target(scene, &physics, None, actor).map(|selected| selected.target);
+    assert_eq!(target(&scene), scene.uuid(ahead));
+    scene.despawn_recursive(ahead)?;
+    assert_eq!(target(&scene), None);
+    Ok(())
+}
+
+#[test]
 fn held_or_repeated_key_delivers_only_the_edge_to_the_target_script() -> Result<()> {
     let root = tempfile::tempdir()?;
     fs::create_dir_all(root.path().join("scripts"))?;

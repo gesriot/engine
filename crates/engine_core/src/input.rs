@@ -2,56 +2,106 @@ use std::{collections::HashSet, hash::Hash};
 
 use glam::Vec2;
 
-/// Physical game controls, independent of the active keyboard layout or OS.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Key {
-    A,
-    B,
-    C,
-    D,
-    E,
-    F,
-    G,
-    H,
-    I,
-    J,
-    K,
-    L,
-    M,
-    N,
-    O,
-    P,
-    Q,
-    R,
-    S,
-    T,
-    U,
-    V,
-    W,
-    X,
-    Y,
-    Z,
-    Digit0,
-    Digit1,
-    Digit2,
-    Digit3,
-    Digit4,
-    Digit5,
-    Digit6,
-    Digit7,
-    Digit8,
-    Digit9,
-    ArrowUp,
-    ArrowDown,
-    ArrowLeft,
-    ArrowRight,
-    Space,
-    Shift,
-    Ctrl,
-    Escape,
-    Enter,
-    F5,
-    F9,
+// Keep the enum, stable names and lookup table in sync when adding a key.
+macro_rules! physical_keys {
+    ($($key:ident => $name:literal),+ $(,)?) => {
+        /// Physical game controls, independent of the active keyboard layout or OS.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Key {
+            $($key),+
+        }
+
+        impl Key {
+            const NAMES: &[(&str, Self)] = &[$(($name, Self::$key)),+];
+
+            /// Canonical key name used by project manifests and user settings.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$key => $name),+
+                }
+            }
+        }
+    };
+}
+
+physical_keys! {
+    A => "A",
+    B => "B",
+    C => "C",
+    D => "D",
+    E => "E",
+    F => "F",
+    G => "G",
+    H => "H",
+    I => "I",
+    J => "J",
+    K => "K",
+    L => "L",
+    M => "M",
+    N => "N",
+    O => "O",
+    P => "P",
+    Q => "Q",
+    R => "R",
+    S => "S",
+    T => "T",
+    U => "U",
+    V => "V",
+    W => "W",
+    X => "X",
+    Y => "Y",
+    Z => "Z",
+    Digit0 => "0",
+    Digit1 => "1",
+    Digit2 => "2",
+    Digit3 => "3",
+    Digit4 => "4",
+    Digit5 => "5",
+    Digit6 => "6",
+    Digit7 => "7",
+    Digit8 => "8",
+    Digit9 => "9",
+    ArrowUp => "ArrowUp",
+    ArrowDown => "ArrowDown",
+    ArrowLeft => "ArrowLeft",
+    ArrowRight => "ArrowRight",
+    Space => "Space",
+    Tab => "Tab",
+    Shift => "Shift",
+    Ctrl => "Ctrl",
+    Alt => "Alt",
+    Escape => "Escape",
+    Enter => "Enter",
+    Backspace => "Backspace",
+    Delete => "Delete",
+    Insert => "Insert",
+    Home => "Home",
+    End => "End",
+    PageUp => "PageUp",
+    PageDown => "PageDown",
+    F1 => "F1",
+    F2 => "F2",
+    F3 => "F3",
+    F4 => "F4",
+    F5 => "F5",
+    F6 => "F6",
+    F7 => "F7",
+    F8 => "F8",
+    F9 => "F9",
+    F10 => "F10",
+    F11 => "F11",
+    F12 => "F12",
+    Minus => "Minus",
+    Equal => "Equal",
+    BracketLeft => "BracketLeft",
+    BracketRight => "BracketRight",
+    Semicolon => "Semicolon",
+    Quote => "Quote",
+    Comma => "Comma",
+    Period => "Period",
+    Slash => "Slash",
+    Backslash => "Backslash",
+    Backquote => "Backquote",
 }
 
 impl Key {
@@ -66,32 +116,22 @@ impl Key {
         const DIGITS: [Key; 10] = [
             Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
         ];
-        const NAMES: &[(&str, Key)] = &[
+        const ALIASES: &[(&str, Key)] = &[
             ("Up", ArrowUp),
-            ("ArrowUp", ArrowUp),
             ("Down", ArrowDown),
-            ("ArrowDown", ArrowDown),
             ("Left", ArrowLeft),
-            ("ArrowLeft", ArrowLeft),
             ("Right", ArrowRight),
-            ("ArrowRight", ArrowRight),
-            ("Space", Space),
-            ("Shift", Shift),
-            ("Ctrl", Ctrl),
             ("Control", Ctrl),
-            ("Escape", Escape),
             ("Esc", Escape),
-            ("Enter", Enter),
-            ("F5", F5),
-            ("F9", F9),
         ];
         match name.as_bytes() {
             [letter] if letter.is_ascii_alphabetic() => {
                 Some(LETTERS[(letter.to_ascii_uppercase() - b'A') as usize])
             }
             [digit] if digit.is_ascii_digit() => Some(DIGITS[(digit - b'0') as usize]),
-            _ => NAMES
+            _ => Self::NAMES
                 .iter()
+                .chain(ALIASES)
                 .find_map(|&(candidate, key)| name.eq_ignore_ascii_case(candidate).then_some(key)),
         }
     }
@@ -123,6 +163,7 @@ pub struct InputState<K> {
     mouse_held: HashSet<MouseButton>,
     button_changes: Vec<(Button<K>, bool)>,
     mouse_delta: Vec2,
+    mouse_wheel: f32,
 }
 
 impl<K> Default for InputState<K> {
@@ -134,6 +175,7 @@ impl<K> Default for InputState<K> {
             mouse_held: HashSet::new(),
             button_changes: Vec::new(),
             mouse_delta: Vec2::ZERO,
+            mouse_wheel: 0.0,
         }
     }
 }
@@ -146,6 +188,15 @@ impl<K> InputState<K> {
 
     pub fn mouse_delta(&self) -> Vec2 {
         self.mouse_delta
+    }
+
+    /// Accumulates vertical scroll in wheel lines; positive values scroll up.
+    pub fn add_mouse_wheel(&mut self, lines: f32) {
+        self.mouse_wheel += lines;
+    }
+
+    pub fn mouse_wheel(&self) -> f32 {
+        self.mouse_wheel
     }
 }
 
@@ -183,6 +234,7 @@ impl<K: Copy + Eq + Hash> InputState<K> {
         self.released.clear();
         self.button_changes.clear();
         self.mouse_delta = Vec2::ZERO;
+        self.mouse_wheel = 0.0;
     }
 
     /// Prevent stuck keys and stale mouse motion when a window loses focus.
@@ -197,6 +249,7 @@ impl<K: Copy + Eq + Hash> InputState<K> {
                 .map(|button| (Button::Mouse(button), false)),
         );
         self.mouse_delta = Vec2::ZERO;
+        self.mouse_wheel = 0.0;
     }
 
     /// Reset both devices without publishing synthetic button edges when input
@@ -261,6 +314,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canonical_key_names_round_trip() {
+        for &(name, key) in Key::NAMES {
+            assert_eq!(Key::from_name(name), Some(key));
+            assert_eq!(Key::from_name(&name.to_ascii_lowercase()), Some(key));
+            assert_eq!(key.name(), name);
+        }
+    }
+
+    #[test]
     fn names_are_case_insensitive_and_unknown_keys_are_rejected() {
         for (name, key) in [
             ("A", Key::A),
@@ -282,7 +344,7 @@ mod tests {
         ] {
             assert_eq!(Key::from_name(name), Some(key));
         }
-        for unknown in ["", "F12", "Any", "Привет", "7a", "Enter "] {
+        for unknown in ["", "F13", "Any", "Привет", "7a", "Enter "] {
             assert_eq!(Key::from_name(unknown), None);
         }
     }

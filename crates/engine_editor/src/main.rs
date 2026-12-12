@@ -890,6 +890,11 @@ impl ApplicationHandler for EditorApp {
                     window.stop_flight();
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } if window.gameplay_cursor.captured() => {
+                window
+                    .gameplay_input
+                    .add_mouse_wheel(game_input::wheel_lines(delta, window.window.scale_factor()));
+            }
             WindowEvent::RedrawRequested => {
                 if let Err(error) =
                     window.redraw(event_loop, &mut self.state, self.gpu_loss.as_ref())

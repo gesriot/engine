@@ -2,6 +2,9 @@ use engine_physics::PhysicsWorld;
 use engine_scene::{Entity, Interactor, Scene, Uuid};
 use engine_scripting::InteractionTarget;
 
+// Tolerate a centimeter of overlap with the actor's forward plane.
+const FORWARD_TOLERANCE_METERS: f32 = 0.01;
+
 pub(super) fn choose_target(
     scene: &Scene,
     physics: &PhysicsWorld,
@@ -24,7 +27,13 @@ pub(super) fn choose_target(
         let Some(position) = scene.world_position_now(entity) else {
             return;
         };
-        let reach = position.distance(actor_position);
+        let relative_to_actor = position - actor_position;
+        // A trailing camera can see targets between itself and the actor.
+        // They are in the view cone but are not in front of the actor.
+        if relative_to_actor.dot(forward) < -FORWARD_TOLERANCE_METERS {
+            return;
+        }
+        let reach = relative_to_actor.length();
         if !reach.is_finite()
             || reach > target.range
             || best.is_some_and(|key| (reach, uuid) >= key)

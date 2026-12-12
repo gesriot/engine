@@ -35,6 +35,7 @@ enum Mouse {
 enum Axis {
     Keys { negative: String, positive: String },
     MouseDelta { axis: MotionAxis, sensitivity: f32 },
+    MouseWheel { sensitivity: f32 },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -80,6 +81,7 @@ impl Default for ManifestActions {
                         sensitivity: 0.002,
                     },
                 ),
+                ("zoom".into(), Axis::MouseWheel { sensitivity: 0.5 }),
             ]),
         }
     }
@@ -112,6 +114,7 @@ impl ManifestActions {
                         negative: parse_key(&name, negative)?,
                         positive: parse_key(&name, positive)?,
                     },
+                    Axis::MouseWheel { sensitivity } => AxisBinding::MouseWheel { sensitivity },
                     Axis::MouseDelta { axis, sensitivity } => AxisBinding::MouseDelta {
                         axis: match axis {
                             MotionAxis::X => MouseAxis::X,

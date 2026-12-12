@@ -162,3 +162,47 @@ return {
     assert!(!simulation.is_script_faulted(camera_id));
     Ok(())
 }
+
+#[test]
+fn standard_camera_wheel_uses_project_axis_and_authored_distance_limits() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let target_id = Uuid::from_u128(1);
+    let target = scene.spawn_with_uuid(target_id)?;
+    let camera = Fixture::camera(&mut scene, target_id)?;
+    let mut script = ScriptComponent::new("scripts/camera.luau");
+    script
+        .props
+        .insert("target".into(), ScriptPropValue::Entity(Some(target_id)));
+    script
+        .props
+        .insert("min_distance".into(), ScriptPropValue::Number(2.0));
+    script
+        .props
+        .insert("max_distance".into(), ScriptPropValue::Number(6.0));
+    scene.set_script(camera, script)?;
+
+    let mut simulation = Simulation::new(scene);
+    let mut input = InputState::<Key>::default();
+    input.add_mouse_wheel(1.0);
+    simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+    let distance = |simulation: &Simulation| -> Result<f32> {
+        Ok((visible(simulation.scene(), camera)? - visible(simulation.scene(), target)?).z)
+    };
+    assert!((distance(&simulation)? - 4.0).abs() < 1e-4);
+
+    // Without another wheel event the target distance does not change.
+    simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+    assert!((distance(&simulation)? - 4.0).abs() < 1e-4);
+
+    input.add_mouse_wheel(100.0);
+    simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+    assert!((distance(&simulation)? - 2.0).abs() < 1e-4);
+
+    input.add_mouse_wheel(-100.0);
+    for _ in 0..100 {
+        simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+    }
+    assert!((distance(&simulation)? - 6.0).abs() < 1e-4);
+    Ok(())
+}

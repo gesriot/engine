@@ -14,11 +14,12 @@ pub enum MouseAxis {
     Y,
 }
 
-/// An unclamped one-dimensional axis: two opposing keys or scaled relative motion.
+/// An unclamped one-dimensional axis: two opposing keys, scaled motion, or scroll.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AxisBinding {
     Keys { negative: Key, positive: Key },
     MouseDelta { axis: MouseAxis, sensitivity: f32 },
+    MouseWheel { sensitivity: f32 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -84,7 +85,10 @@ impl ActionMap {
                 AxisBinding::Keys { negative, positive } if negative == positive => {
                     return Err(ActionMapError::SameAxisKey(name.clone()));
                 }
-                AxisBinding::MouseDelta { sensitivity, .. } if !sensitivity.is_finite() => {
+                AxisBinding::MouseDelta { sensitivity, .. }
+                | AxisBinding::MouseWheel { sensitivity }
+                    if !sensitivity.is_finite() =>
+                {
                     return Err(ActionMapError::InvalidSensitivity(name.clone()));
                 }
                 _ => {}
@@ -114,6 +118,7 @@ impl ActionMap {
             AxisBinding::Keys { negative, positive } => {
                 (i8::from(input.is_down(positive)) - i8::from(input.is_down(negative))) as f32
             }
+            AxisBinding::MouseWheel { sensitivity } => input.mouse_wheel() * sensitivity,
             AxisBinding::MouseDelta { axis, sensitivity } => {
                 let delta = input.mouse_delta();
                 match axis {
@@ -162,6 +167,7 @@ impl Default for ActionMap {
                         sensitivity: 0.002,
                     },
                 ),
+                ("zoom".into(), AxisBinding::MouseWheel { sensitivity: 0.5 }),
             ]),
         )
         .expect("the engine's standard input actions have distinct valid names and bindings")
@@ -231,6 +237,21 @@ mod tests {
         assert!(!input.is_down(Key::Space));
         assert!(!input.just_pressed(Key::Space));
         assert!(!input.just_released(Key::W));
+    }
+
+    #[test]
+    fn wheel_axis_accumulates_for_one_frame_and_is_cleared_on_reset() {
+        let map = ActionMap::default();
+        let mut input = InputState::default();
+        input.add_mouse_wheel(2.5);
+        input.add_mouse_wheel(-0.5);
+        assert_eq!(map.axis(&input, "zoom"), Some(1.0));
+        input.end_frame();
+        assert_eq!(map.axis(&input, "zoom"), Some(0.0));
+        input.add_mouse_wheel(-2.0);
+        assert_eq!(map.axis(&input, "zoom"), Some(-1.0));
+        input.reset();
+        assert_eq!(map.axis(&input, "zoom"), Some(0.0));
     }
 
     #[test]

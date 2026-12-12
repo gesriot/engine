@@ -1,5 +1,6 @@
 -- Attach to a root camera. The authored orientation is its initial heading;
--- min_pitch and max_pitch are in degrees, and look axes are in radians.
+-- min_pitch/max_pitch are in degrees, the look axes are in radians and
+-- distance limits and the zoom axis are in meters.
 local camera_radius = 0.22
 local wall_clearance = 0.06
 local return_rate = 12.0
@@ -37,7 +38,16 @@ return {
         local by = -math.sin(pitch)
         local bz = math.cos(yaw) * cos_pitch
         local shoulder = y + self.props.height
-        local wanted = math.max(0, self.props.distance)
+        local min_distance = math.max(0.1, math.min(self.props.min_distance, self.props.max_distance))
+        local max_distance = math.max(min_distance, self.props.min_distance, self.props.max_distance)
+        local zoom = Input.axis("zoom")
+        local wanted = math.clamp(self.props.distance + (self.state.zoom_offset or 0) - zoom,
+            min_distance, max_distance)
+        if zoom ~= 0 then
+            -- Persist the wheel offset, not the authored distance. Wall
+            -- clipping still affects only the actual arm length below.
+            self.state.zoom_offset = wanted - self.props.distance
+        end
         local hit = Scene.sphere_cast(x, shoulder, z, bx, by, bz, camera_radius, wanted, target)
         local limit = if hit then math.max(0, hit.distance - wall_clearance) else wanted
 
