@@ -1,8 +1,4 @@
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, io, rc::Rc, time::Duration};
 
 use mlua::{Lua, VmState};
 
@@ -25,8 +21,8 @@ impl Kind {
 
     fn error(self) -> mlua::Error {
         let message = match self {
-            Self::Hook => "Luau script hook exceeded the 100 ms time budget",
-            Self::Module => "Luau module evaluation exceeded the 2 s time budget",
+            Self::Hook => "Luau script hook exceeded the 100 ms time budget (thread CPU time)",
+            Self::Module => "Luau module evaluation exceeded the 2 s time budget (thread CPU time)",
         };
         mlua::Error::runtime(message)
     }
@@ -35,7 +31,7 @@ impl Kind {
 #[derive(Clone, Copy)]
 struct Deadline {
     kind: Kind,
-    at: Instant,
+    at: Duration,
 }
 
 pub(crate) struct ExecutionBudget {
@@ -43,7 +39,7 @@ pub(crate) struct ExecutionBudget {
     // Unit tests drive the interrupt clock explicitly instead of depending on
     // OS scheduling, disk latency, or the speed of the machine running them.
     #[cfg(test)]
-    time: Cell<Instant>,
+    time: Option<Cell<Duration>>,
 }
 
 impl ExecutionBudget {
@@ -51,7 +47,7 @@ impl ExecutionBudget {
         Self {
             active: Cell::new(None),
             #[cfg(test)]
-            time: Cell::new(Instant::now()),
+            time: Some(Cell::new(Duration::ZERO)),
         }
     }
 
@@ -63,20 +59,17 @@ impl ExecutionBudget {
         });
     }
 
-    fn now(&self) -> Instant {
-        #[cfg(not(test))]
-        {
-            Instant::now()
-        }
+    fn now(&self) -> mlua::Result<Duration> {
         #[cfg(test)]
-        {
-            self.time.get()
+        if let Some(time) = &self.time {
+            return Ok(time.get());
         }
+        thread_cpu_time().map_err(|error| mlua::Error::external(ThreadClockError(error)))
     }
 
     pub(crate) fn check(&self) -> mlua::Result<()> {
         if let Some(deadline) = self.active.get()
-            && self.now() >= deadline.at
+            && self.now()? >= deadline.at
         {
             return Err(deadline.kind.error());
         }
@@ -110,7 +103,7 @@ impl ExecutionBudget {
         self.suspend(|| {
             self.active.set(Some(Deadline {
                 kind,
-                at: self.now() + kind.limit(),
+                at: self.now()? + kind.limit(),
             }));
             run_and_check()
         })
@@ -120,7 +113,10 @@ impl ExecutionBudget {
     /// its remaining time. Used for source reads and nested module loading
     /// from a live hook. The scope is restored even when the inner work fails.
     pub(crate) fn suspend<T>(&self, run: impl FnOnce() -> T) -> T {
-        let previous = self.active.take().map(|deadline| (deadline, self.now()));
+        let previous = self
+            .active
+            .take()
+            .map(|deadline| (deadline, self.now().ok()));
         let _restore = Restore {
             budget: self,
             previous,
@@ -130,13 +126,17 @@ impl ExecutionBudget {
 
     #[cfg(test)]
     pub(crate) fn advance(&self, duration: Duration) {
-        self.time.set(self.now() + duration);
+        let time = self
+            .time
+            .as_ref()
+            .expect("only a synthetic clock can advance");
+        time.set(time.get() + duration);
     }
 }
 
 struct Restore<'a> {
     budget: &'a ExecutionBudget,
-    previous: Option<(Deadline, Instant)>,
+    previous: Option<(Deadline, Option<Duration>)>,
 }
 
 impl Drop for Restore<'_> {
@@ -144,15 +144,91 @@ impl Drop for Restore<'_> {
         self.budget
             .active
             .set(self.previous.map(|(mut deadline, start)| {
-                deadline.at += self.budget.now().duration_since(start);
+                // If a sample fails, keep the old deadline rather than
+                // silently allowing unlimited CPU time. Checks surface any
+                // continuing clock failure as a Lua error.
+                if let Some(start) = start
+                    && let Ok(now) = self.budget.now()
+                {
+                    deadline.at += now.saturating_sub(start);
+                }
                 deadline
             }));
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("could not read current thread's CPU time: {0}")]
+struct ThreadClockError(#[source] io::Error);
+
+#[cfg(unix)]
+fn thread_cpu_time() -> io::Result<Duration> {
+    let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: the OS writes a timespec into the writable pointer on success.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: clock_gettime succeeded and initialized the whole timespec.
+    let time = unsafe { time.assume_init() };
+    Ok(Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
+}
+
+#[cfg(windows)]
+fn thread_cpu_time() -> io::Result<Duration> {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentThread, GetThreadTimes},
+    };
+
+    fn elapsed(time: FILETIME) -> Duration {
+        const TICKS_PER_SECOND: u64 = 10_000_000;
+        let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        Duration::new(
+            ticks / TICKS_PER_SECOND,
+            (ticks % TICKS_PER_SECOND) as u32 * 100,
+        )
+    }
+
+    let [mut creation, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: GetCurrentThread is a valid, non-owning pseudo-handle for
+    // this call; all four output pointers refer to disjoint writable values.
+    if unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(elapsed(kernel) + elapsed(user))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_budget_does_not_count_time_when_the_thread_is_asleep() -> anyhow::Result<()> {
+        let budget = Rc::new(ExecutionBudget {
+            active: Cell::new(None),
+            time: None,
+        });
+        let lua = Lua::new();
+        budget.install_interrupt(&lua);
+        lua.globals().set(
+            "wait_for_thread_wakeup",
+            lua.create_function(|_, ()| {
+                std::thread::sleep(HOOK_BUDGET * 2);
+                Ok(())
+            })?,
+        )?;
+        budget.run_hook(|| lua.load("wait_for_thread_wakeup()").exec())?;
+        Ok(())
+    }
 
     #[test]
     fn require_uses_a_shared_module_budget_without_charging_hook_or_io() -> anyhow::Result<()> {
