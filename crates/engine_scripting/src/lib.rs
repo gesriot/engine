@@ -5,6 +5,7 @@ mod blueprint;
 mod commands;
 mod game;
 mod loader;
+mod props;
 mod source;
 mod state_value;
 mod vm;
@@ -15,4 +16,5 @@ pub use blueprint::{
     PinRef, PinType, StateVariable, Value, ValueType, compile,
 };
 pub use game::{GameApi, GameCommand};
+pub use props::{ScriptPropSchema, read_script_props};
 pub use vm::{ScriptPhase, ScriptRuntime, ScriptingError};

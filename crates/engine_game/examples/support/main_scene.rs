@@ -114,12 +114,7 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
             ..Default::default()
         },
     )?;
-    scene.set_script(
-        player,
-        ScriptComponent {
-            path: "scripts/player.luau".into(),
-        },
-    )?;
+    scene.set_script(player, ScriptComponent::new("scripts/player.luau"))?;
     let player_visual = spawn(
         &mut scene,
         "Player visual",
@@ -170,12 +165,7 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
             ..Default::default()
         },
     )?;
-    scene.set_script(
-        camera,
-        ScriptComponent {
-            path: "scripts/camera_follow.luau".into(),
-        },
-    )?;
+    scene.set_script(camera, ScriptComponent::new("scripts/camera_follow.luau"))?;
 
     let mover = spawn(
         &mut scene,
@@ -201,12 +191,7 @@ pub(crate) fn generate(root: &Path) -> Result<SceneFile> {
             assets.material_handle(&"models/demo_level.glb#mat6".parse()?)?,
         ),
     )?;
-    scene.set_script(
-        mover,
-        ScriptComponent {
-            path: "blueprints/mover.luau".into(),
-        },
-    )?;
+    scene.set_script(mover, ScriptComponent::new("blueprints/mover.luau"))?;
 
     let mut file = SceneFile::from_scene(
         &scene,

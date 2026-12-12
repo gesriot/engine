@@ -14,6 +14,10 @@ pub(crate) enum AssetAction {
     NewBlueprint,
 }
 
+/// A non-glTF Asset Browser row. glTF still uses the Hierarchy import
+/// payload; asset reference fields accept either kind.
+pub(crate) struct AssetDrag(pub(crate) AssetPath);
+
 struct ListedEntry {
     name: String,
     kind: EntryKind,
@@ -89,17 +93,19 @@ impl AssetBrowser {
                             }
                         }
                         EntryKind::File(path) => {
-                            let mut row = egui::Button::selectable(
+                            let row = egui::Button::selectable(
                                 self.selected.as_ref() == Some(path),
                                 &entry.name,
-                            );
-                            let importable = is_gltf(path);
-                            if importable {
-                                row = row.sense(egui::Sense::click_and_drag());
-                            }
+                            )
+                            .sense(egui::Sense::click_and_drag());
                             let response = ui.add(row).on_hover_text(path.to_string());
-                            if importable && response.drag_started() {
-                                response.dnd_set_drag_payload(HierarchyDrag::Gltf(path.clone()));
+                            if response.drag_started() {
+                                if is_gltf(path) {
+                                    response
+                                        .dnd_set_drag_payload(HierarchyDrag::Gltf(path.clone()));
+                                } else {
+                                    response.dnd_set_drag_payload(AssetDrag(path.clone()));
+                                }
                             }
                             if response.clicked() {
                                 self.selected = Some(path.clone());

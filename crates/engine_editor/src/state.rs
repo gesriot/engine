@@ -811,12 +811,9 @@ mod tests {
         state.create_entity(None, None)?;
         let author_only = state.selected.context("the new entity is selected")?;
         let author_entity = state.resolve(author_only)?;
-        state.scene_mut().set_script(
-            author_entity,
-            ScriptComponent {
-                path: "scripts/visit.luau".into(),
-            },
-        )?;
+        state
+            .scene_mut()
+            .set_script(author_entity, ScriptComponent::new("scripts/visit.luau"))?;
 
         state.play()?;
         let play_revision = state.scene_revision();

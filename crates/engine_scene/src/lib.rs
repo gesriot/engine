@@ -7,10 +7,11 @@ mod physics_components;
 mod registry;
 mod scene;
 mod scene_file;
+mod script_props;
 
 pub use components::{
     CameraComponent, Children, EnvironmentComponent, GlobalTransform, LightComponent, LightKind,
-    MeshComponent, Parent, RenderGlobalTransform, ScriptComponent, Tag, Transform, TransformDirty,
+    MeshComponent, Parent, RenderGlobalTransform, Tag, Transform, TransformDirty,
 };
 pub use error::SceneError;
 pub use hecs::Entity;
@@ -21,4 +22,5 @@ pub use physics_components::{
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
 pub use scene::{RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};
+pub use script_props::{ScriptComponent, ScriptPropValue};
 pub use uuid::Uuid;

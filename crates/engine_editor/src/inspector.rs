@@ -9,6 +9,8 @@ use glam::{EulerRot, Quat, Vec3};
 
 use crate::state::EditorState;
 
+mod script_props;
+
 #[derive(Clone, Copy)]
 struct InspectorEntry {
     name: &'static str,
@@ -71,6 +73,7 @@ pub(crate) struct InspectorSession {
     environment: Option<EnvironmentFields>,
     collider_path: Option<(Uuid, String, String)>,
     script_path: Option<(Uuid, String, String)>,
+    script_props: script_props::SchemaCache,
 }
 
 #[derive(Default)]
@@ -807,12 +810,12 @@ fn drag_positive(ui: &mut Ui, label: &str, value: &mut f32, edit: &mut Edit) -> 
 }
 
 fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
-    let saved = state
+    let mut script = (*state
         .scene()
         .component::<ScriptComponent>(state.resolve(uuid)?)
-        .context("registered ScriptComponent is present")?
-        .path
-        .clone();
+        .context("registered ScriptComponent is present")?)
+    .clone();
+    let saved = script.path.clone();
     let field = state
         .inspector_session
         .script_path
@@ -847,10 +850,18 @@ fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit>
     if use_browser && let Some(choice) = choice {
         field.2 = choice;
     }
-    if (response.lost_focus() || enter || use_browser) && field.2 != saved {
-        edit.update = Some(Update::Script(ScriptComponent {
-            path: field.2.clone(),
-        }));
+    let changed = (response.lost_focus() || enter || use_browser) && field.2 != saved;
+    if changed {
+        script.path.clone_from(&field.2);
+    }
+
+    // Load only the selected script's schema, at a limited rate. Edit mode
+    // has no VM, so an external edit is visible in the Inspector there too.
+    let mut schema = std::mem::take(&mut state.inspector_session.script_props);
+    let props_changed = schema.show(ui, state, uuid, &mut script, &mut edit);
+    state.inspector_session.script_props = schema;
+    if changed || props_changed {
+        edit.update = Some(Update::Script(script));
     }
     Ok(edit)
 }

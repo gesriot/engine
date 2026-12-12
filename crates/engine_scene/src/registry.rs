@@ -569,9 +569,7 @@ mod tests {
         scene.set_environment(src, environment.clone())?;
         scene.set_rigid_body(src, RigidBodyComponent::default())?;
         scene.set_collider(src, ColliderComponent::default())?;
-        let script = ScriptComponent {
-            path: r"..\scripts\InvalidAssetPath.luau".into(),
-        };
+        let script = ScriptComponent::new(r"..\scripts\InvalidAssetPath.luau");
         scene.set_script(src, script.clone())?;
         scene.propagate_transforms();
         for entry in registry.entries() {

@@ -664,12 +664,7 @@ mod tests {
         let actor_id = scene
             .uuid(actor)
             .context("fixture actor must have a UUID")?;
-        scene.set_script(
-            actor,
-            ScriptComponent {
-                path: "scripts/actor.luau".into(),
-            },
-        )?;
+        scene.set_script(actor, ScriptComponent::new("scripts/actor.luau"))?;
         SceneFile::from_scene(&scene, &SerializeContext { assets: &assets }, &registry)?
             .write_atomic(project.startup_scene_path())?;
 

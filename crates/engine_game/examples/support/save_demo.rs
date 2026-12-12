@@ -130,9 +130,7 @@ impl Demo<'_> {
         )?;
         self.scene.set_script(
             player,
-            ScriptComponent {
-                path: "scripts/save_demo_player.luau".into(),
-            },
+            ScriptComponent::new("scripts/save_demo_player.luau"),
         )?;
         let visual = self.entity(
             "Player visual",
@@ -163,12 +161,8 @@ impl Demo<'_> {
                 ..Default::default()
             },
         )?;
-        self.scene.set_script(
-            camera,
-            ScriptComponent {
-                path: "scripts/camera_follow.luau".into(),
-            },
-        )?;
+        self.scene
+            .set_script(camera, ScriptComponent::new("scripts/camera_follow.luau"))?;
         Ok(())
     }
 

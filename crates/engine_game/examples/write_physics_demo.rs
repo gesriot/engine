@@ -77,12 +77,7 @@ fn main() -> anyhow::Result<()> {
         box_shape(),
     )?;
     scene.set_mesh(platform, MeshComponent::new(cube, material))?;
-    scene.set_script(
-        platform,
-        ScriptComponent {
-            path: "scripts/platform.luau".into(),
-        },
-    )?;
+    scene.set_script(platform, ScriptComponent::new("scripts/platform.luau"))?;
 
     let relief = demo_entity(
         &mut scene,
@@ -152,12 +147,7 @@ fn main() -> anyhow::Result<()> {
             ..Default::default()
         },
     )?;
-    scene.set_script(
-        player,
-        ScriptComponent {
-            path: "scripts/player.luau".into(),
-        },
-    )?;
+    scene.set_script(player, ScriptComponent::new("scripts/player.luau"))?;
     let visual = demo_entity(
         &mut scene,
         10,

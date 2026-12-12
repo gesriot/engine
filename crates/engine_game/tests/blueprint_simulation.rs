@@ -48,12 +48,7 @@ impl Fixture {
     fn attach(&self, graph: &Blueprint, scene: &mut Scene) -> Result<(Entity, Uuid)> {
         self.save(graph)?;
         let actor = scene.spawn()?;
-        scene.set_script(
-            actor,
-            ScriptComponent {
-                path: SCRIPT.into(),
-            },
-        )?;
+        scene.set_script(actor, ScriptComponent::new(SCRIPT))?;
         Ok((actor, scene.uuid(actor).context("test actor has no UUID")?))
     }
 }

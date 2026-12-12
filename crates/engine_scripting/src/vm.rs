@@ -9,13 +9,14 @@ use std::{
 use engine_assets::{AssetError, AssetPath};
 use engine_gameplay::{ScriptState, StateValue};
 use engine_physics::CollisionEvent;
-use engine_scene::{Entity, Scene, ScriptComponent, Tag, Uuid};
+use engine_scene::{Entity, Scene, ScriptComponent, ScriptPropValue, Tag, Uuid};
 use mlua::{Function, Lua, Table, Value, VmState};
 
 use crate::{
     api::{EntityHandle, ScriptContext, install_api},
     game::install_game_api,
     loader::ModuleLoader,
+    props::{ScriptPropSchema, ScriptSelf, make_writers, parse_schema, sidecar_path},
     source::parse_script_path,
     state_value::{capture_value, restore_value},
 };
@@ -34,6 +35,20 @@ pub enum ScriptingError {
     AssetPath(#[from] AssetError),
     #[error("script path must name a relative .luau file, with no sub-asset label")]
     NotScriptPath,
+    #[error("could not read script property schema {path}")]
+    PropsRead {
+        path: AssetPath,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("invalid script property schema {path}")]
+    PropsParse {
+        path: AssetPath,
+        #[source]
+        source: Box<ron::error::SpannedError>,
+    },
+    #[error("script property {name:?} has an invalid name or default in {path}")]
+    InvalidProp { path: AssetPath, name: String },
     #[error("cannot save {owner} at {key}: {problem}")]
     State {
         owner: String,
@@ -112,6 +127,9 @@ struct Module {
     source_revision: Option<u64>,
     version: u64,
     hooks: Option<Result<Hooks, ScriptingError>>,
+    props_path: Option<AssetPath>,
+    props_fingerprint: Option<u64>,
+    schema: ScriptPropSchema,
 }
 
 impl Module {
@@ -122,6 +140,21 @@ impl Module {
         loader: &Rc<ModuleLoader>,
         path: &AssetPath,
     ) {
+        let props_path = self.props_path.get_or_insert_with(|| sidecar_path(path));
+        let source = loader.read_sidecar(props_path);
+        if self.props_fingerprint.replace(source.fingerprint) != Some(source.fingerprint) {
+            match parse_schema(props_path, source.bytes) {
+                Ok(schema) => {
+                    self.schema = schema;
+                    self.version = self.version.wrapping_add(1);
+                }
+                Err(error) => {
+                    // Editors may publish several writes. Retain the last
+                    // valid schema, deduplicated by the source fingerprint.
+                    tracing::warn!(%error, detail = ?error, "Ignoring invalid script property schema");
+                }
+            }
+        }
         let revision = loader.revision(path);
         if self.source_revision == Some(revision) {
             return;
@@ -149,7 +182,9 @@ impl Module {
 struct Instance {
     raw_path: String,
     path: Option<AssetPath>,
-    self_table: Option<Table>,
+    self_table: Option<ScriptSelf>,
+    props: BTreeMap<String, ScriptPropValue>,
+    props_dirty: bool,
     seen: bool,
     version: u64,
     started: bool,
@@ -157,24 +192,32 @@ struct Instance {
 }
 
 impl Instance {
-    fn new(lua: &Lua, uuid: Uuid, raw_path: &str) -> Self {
+    fn new(
+        lua: &Lua,
+        uuid: Uuid,
+        script: &ScriptComponent,
+        reject_props: &Function,
+        write_self: &Function,
+    ) -> Self {
         let mut instance = Self {
-            raw_path: raw_path.into(),
+            raw_path: script.path.clone(),
             path: None,
             self_table: None,
+            props: script.props.clone(),
+            props_dirty: true,
             seen: true,
             version: 0,
             started: false,
             faulted: false,
         };
-        match parse_script_path(raw_path) {
+        match parse_script_path(&script.path) {
             Ok(path) => instance.path = Some(path),
             Err(error) => {
                 instance.fault(uuid, &error);
                 return instance;
             }
         }
-        match make_self(lua, uuid) {
+        match ScriptSelf::new(lua, uuid, reject_props, write_self) {
             Ok(table) => instance.self_table = Some(table),
             Err(error) => instance.fault(uuid, &error),
         }
@@ -199,6 +242,8 @@ struct Collision {
 pub struct ScriptRuntime {
     lua: Lua,
     game_state: Table,
+    reject_props: Function,
+    write_self: Function,
     deadline: Rc<Cell<Option<Instant>>>,
     loader: Rc<ModuleLoader>,
     requested_reload: HashSet<AssetPath>,
@@ -215,6 +260,7 @@ impl ScriptRuntime {
         let lua = Lua::new();
         install_api(&lua)?;
         let game_state = install_game_api(&lua)?;
+        let (reject_props, write_self) = make_writers(&lua)?;
         lua.set_app_data::<Option<ScriptContext>>(None);
         // Remove Luau's generic loaders. Each script environment receives its
         // own require bound to ModuleLoader, which reads through Sources.
@@ -251,6 +297,8 @@ impl ScriptRuntime {
         Ok(Self {
             lua,
             game_state,
+            reject_props,
+            write_self,
             deadline,
             loader: Rc::new(ModuleLoader::new(assets_root).map_err(ScriptingError::SourceRoot)?),
             requested_reload: HashSet::new(),
@@ -309,7 +357,12 @@ impl ScriptRuntime {
                 Some(tag) => format!("entity {:?} ({uuid})", tag.0),
                 None => format!("entity {uuid}"),
             };
-            let state = capture_value(&self.lua, table.raw_get("state")?, &owner, "self.state")?;
+            let state = capture_value(
+                &self.lua,
+                table.values.raw_get("state")?,
+                &owner,
+                "self.state",
+            )?;
             states.insert(
                 uuid,
                 ScriptState {
@@ -370,7 +423,7 @@ impl ScriptRuntime {
             if let Some(instance) = self.instances.get_mut(&uuid)
                 && let Some(table) = &instance.self_table
             {
-                table.raw_set("state", value)?;
+                table.values.raw_set("state", value)?;
                 instance.started = started;
             }
         }
@@ -418,13 +471,28 @@ impl ScriptRuntime {
                 Entry::Occupied(mut entry) => {
                     let instance = entry.get_mut();
                     if instance.raw_path != script.path {
-                        *instance = Instance::new(&self.lua, uuid, &script.path);
+                        *instance = Instance::new(
+                            &self.lua,
+                            uuid,
+                            script,
+                            &self.reject_props,
+                            &self.write_self,
+                        );
                         scripts_changed = true;
+                    } else if instance.props != script.props {
+                        instance.props.clone_from(&script.props);
+                        instance.props_dirty = true;
                     }
                     instance.seen = true;
                 }
                 Entry::Vacant(entry) => {
-                    entry.insert(Instance::new(&self.lua, uuid, &script.path));
+                    entry.insert(Instance::new(
+                        &self.lua,
+                        uuid,
+                        script,
+                        &self.reject_props,
+                        &self.write_self,
+                    ));
                     scripts_changed = true;
                 }
             }
@@ -476,12 +544,26 @@ impl ScriptRuntime {
                 .modules
                 .get(path)
                 .expect("reconciliation marked every valid source active");
-            if instance.version == module.version || instance.self_table.is_none() {
+            let Some(table) = &instance.self_table else {
+                continue;
+            };
+            if instance.version == module.version && !instance.props_dirty {
                 continue;
             }
             let reload = instance.version != 0;
             instance.version = module.version;
+            instance.props_dirty = false;
             instance.faulted = false;
+            if let Err(error) = table.update_props(
+                &self.lua,
+                uuid,
+                &instance.raw_path,
+                &module.schema,
+                &instance.props,
+            ) {
+                instance.fault(uuid, &error);
+                continue;
+            }
             let result = module
                 .hooks
                 .as_ref()
@@ -566,13 +648,6 @@ impl ScriptRuntime {
     }
 }
 
-fn make_self(lua: &Lua, uuid: Uuid) -> mlua::Result<Table> {
-    let table = lua.create_table()?;
-    table.raw_set("entity", lua.create_userdata(EntityHandle(uuid))?)?;
-    table.raw_set("state", lua.create_table()?)?;
-    Ok(table)
-}
-
 fn dispatch(
     lua: &Lua,
     deadline: &Cell<Option<Instant>>,
@@ -624,13 +699,13 @@ fn invoke(
     }
     deadline.set(Some(Instant::now() + HOOK_BUDGET));
     let result = match hook {
-        Hook::Start | Hook::Reload => function.call::<()>(table.clone()),
+        Hook::Start | Hook::Reload => function.call::<()>(table.public.clone()),
         Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
-            function.call::<()>((table.clone(), dt))
+            function.call::<()>((table.public.clone(), dt))
         }
         Hook::Enter(other) | Hook::Exit(other) | Hook::SceneEnter(other) => lua
             .create_userdata(EntityHandle(other))
-            .and_then(|other| function.call::<()>((table.clone(), other))),
+            .and_then(|other| function.call::<()>((table.public.clone(), other))),
     };
     deadline.set(None);
     {
@@ -679,12 +754,7 @@ mod tests {
         let a = scene.spawn()?;
         let b = scene.spawn()?;
         for entity in [a, b] {
-            scene.set_script(
-                entity,
-                ScriptComponent {
-                    path: source_path.into(),
-                },
-            )?;
+            scene.set_script(entity, ScriptComponent::new(source_path))?;
         }
         let a = scene
             .uuid(a)
@@ -702,6 +772,7 @@ mod tests {
                 .self_table
                 .as_ref()
                 .expect("successful instance owns its self table")
+                .values
                 .raw_get("state")
         };
         let a_state = state(&runtime, a)?;
@@ -905,12 +976,7 @@ mod tests {
         fs::write(&file, source)?;
         let mut scene = Scene::new();
         let entity = scene.spawn()?;
-        scene.set_script(
-            entity,
-            ScriptComponent {
-                path: "scripts/reload.luau".into(),
-            },
-        )?;
+        scene.set_script(entity, ScriptComponent::new("scripts/reload.luau"))?;
         let uuid = scene
             .uuid(entity)
             .expect("the scripted entity is still alive");
@@ -938,13 +1004,14 @@ mod tests {
             .self_table
             .as_ref()
             .expect("reload retains the original instance table")
+            .values
             .raw_get("state")?;
         assert_eq!(state.raw_get::<i32>("count")?, 2);
         Ok(())
     }
     fn attach_script(scene: &mut Scene, path: &str) -> anyhow::Result<Uuid> {
         let entity = scene.spawn()?;
-        scene.set_script(entity, ScriptComponent { path: path.into() })?;
+        scene.set_script(entity, ScriptComponent::new(path))?;
         Ok(scene
             .uuid(entity)
             .expect("a live scripted entity has a UUID"))
@@ -955,6 +1022,7 @@ mod tests {
             .self_table
             .as_ref()
             .expect("a valid script path gets an instance table")
+            .values
             .raw_get("state")
     }
 
@@ -977,6 +1045,206 @@ mod tests {
                 .expect("a file below the fixture root has a parent"),
         )?;
         fs::write(path, bytes)
+    }
+
+    #[test]
+    fn prop_defaults_and_overrides_resolve_after_loading_a_scene() -> anyhow::Result<()> {
+        use engine_assets::AssetServer;
+        use engine_core::logging::LogBuffer;
+        use engine_scene::{ComponentRegistry, DeserializeContext, SceneFile, SerializeContext};
+        use tracing_subscriber::prelude::*;
+
+        let root = tempfile::tempdir()?;
+        let mut scene = Scene::new();
+        let actor = scene.spawn()?;
+        let target = scene.spawn()?;
+        let target_id = scene.uuid(target).expect("the created target is alive");
+        let actor_id = scene.uuid(actor).expect("the created actor is alive");
+        scene.set_tag(target, Tag("authored target".into()))?;
+        let path = "scripts/props.luau";
+        write(
+            root.path(),
+            path,
+            r#"
+            return { on_start = function(self)
+                local props = self.props
+                assert(props.speed == 7 and props.name == "default")
+                assert(props.talkative == false)
+                assert(props.asset == "builtin://cube")
+                assert(props.default_target:is_valid() and props.target:is_valid())
+                assert(props.no_target == nil and props.obsolete == nil)
+                self.state.ready = true
+            end }
+            "#,
+        )?;
+        write(
+            root.path(),
+            "scripts/props.props.ron",
+            &format!(
+                r#"{{
+                    "speed": Number(2.0), "name": String("default"),
+                    "talkative": Bool(true), "asset": Asset("builtin://cube"),
+                    "target": Entity(None), "default_target": Entity(Some("{target_id}")),
+                    "no_target": Entity(None)
+                }}"#,
+            ),
+        )?;
+        let mut script = ScriptComponent::new(path);
+        script.props.extend([
+            ("speed".into(), ScriptPropValue::Number(7.0)),
+            ("talkative".into(), ScriptPropValue::Bool(false)),
+            ("target".into(), ScriptPropValue::Entity(Some(target_id))),
+            ("no_target".into(), ScriptPropValue::Entity(None)),
+            // Legacy data remains on disk but does not override the current types.
+            ("name".into(), ScriptPropValue::Number(123.0)),
+            ("asset".into(), ScriptPropValue::Asset("../outside".into())),
+            (
+                "obsolete".into(),
+                ScriptPropValue::String("don't lose me".into()),
+            ),
+        ]);
+        scene.set_script(actor, script.clone())?;
+        let mut assets = AssetServer::with_root(root.path())?;
+        let registry = ComponentRegistry::new();
+        let saved =
+            SceneFile::from_scene(&scene, &SerializeContext { assets: &assets }, &registry)?;
+        let saved = ron::to_string(&saved)?;
+        let restored = ron::from_str::<SceneFile>(&saved)?
+            .into_scene(&mut DeserializeContext::new(&mut assets), &registry)?;
+        let restored_actor = restored
+            .entity_by_uuid(actor_id)
+            .expect("scene preserves UUIDs");
+        assert_eq!(
+            restored
+                .component::<ScriptComponent>(restored_actor)
+                .as_deref(),
+            Some(&script)
+        );
+        let mut runtime = ScriptRuntime::new(root.path())?;
+        let log = LogBuffer::new(32);
+        let subscriber = tracing_subscriber::registry().with(log.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            let context = runtime.run_phase(ScriptContext::new(restored), ScriptPhase::Begin);
+            let _context = runtime.run_phase(context, ScriptPhase::Begin);
+        });
+        assert!(!runtime.is_faulted(actor_id));
+        assert!(state(&runtime, actor_id)?.raw_get::<bool>("ready")?);
+        let entries = log.snapshot();
+        for name in ["name", "asset", "obsolete"] {
+            let key = format!("key={name}");
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|entry| entry.level == tracing::Level::WARN
+                        && entry.message.contains(&actor_id.to_string())
+                        && entry.message.contains(&key))
+                    .count(),
+                1,
+                "the stale override is warned once: {entries:?}",
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn props_cannot_be_written_or_replaced_from_luau() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = "scripts/guard.luau";
+        write(
+            root.path(),
+            path,
+            r#"
+            return {
+                on_start = function(self)
+                    local ok, err = pcall(function() self.props.speed = 99 end)
+                    assert(not ok and string.find(tostring(err), "self.props is read-only", 1, true))
+                    ok, err = pcall(function() self.props = {} end)
+                    assert(not ok and string.find(tostring(err), "self.props is read-only", 1, true))
+                    assert(not pcall(function() rawset(self.props, "speed", 1) end))
+                    assert(not pcall(function() rawset(self, "props", {}) end))
+                    assert(getmetatable(self.props) == false and getmetatable(self) == false)
+                    assert(self.props.speed == 2)
+                    self.state = { test = true }
+                    assert(self.state.test)
+                end,
+                on_update = function(self)
+                    self.props.speed = 4
+                end,
+            }
+            "#,
+        )?;
+        write(
+            root.path(),
+            "scripts/guard.props.ron",
+            r#"{"speed": Number(2.0)}"#,
+        )?;
+        let mut scene = Scene::new();
+        let actor = attach_script(&mut scene, path)?;
+        let mut runtime = ScriptRuntime::new(root.path())?;
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(actor));
+        assert!(state(&runtime, actor)?.raw_get::<bool>("test")?);
+        let _context = runtime.run_phase(context, ScriptPhase::Update(0.1));
+        assert!(runtime.is_faulted(actor));
+        Ok(())
+    }
+
+    #[test]
+    fn sidecar_edits_use_the_watcher_and_reload_all_instances_without_restart() -> anyhow::Result<()>
+    {
+        let root = tempfile::tempdir()?;
+        let path = "scripts/guard.luau";
+        let sidecar = "scripts/guard.props.ron";
+        write(
+            root.path(),
+            path,
+            r#"
+            local executes = (Game.state.executes or 0) + 1
+            return {
+                on_start = function(self)
+                    assert(self.props.speed == nil)
+                    self.state = { started = true, reloads = 0, cached = self.props }
+                    Game.state.executes = executes
+                end,
+                on_reload = function(self)
+                    assert(self.state.started and self.state.cached == self.props)
+                    self.state.value = self.props.speed
+                    self.state.reloads += 1
+                end,
+            }
+            "#,
+        )?;
+        let mut scene = Scene::new();
+        let a = attach_script(&mut scene, path)?;
+        let b = attach_script(&mut scene, path)?;
+        let mut runtime = ScriptRuntime::new(root.path())?;
+        let mut context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(a) && !runtime.is_faulted(b));
+        let state_a = state(&runtime, a)?;
+        let state_b = state(&runtime, b)?;
+        for (reloads, contents, expected) in [
+            (1, Some(r#"{"speed": Number(3.0)}"#), Some(3)),
+            (2, Some(r#"{"speed": Number(8.0)}"#), Some(8)),
+            (3, None, None),
+        ] {
+            if let Some(contents) = contents {
+                write(root.path(), sidecar, contents)?;
+            } else {
+                fs::remove_file(root.path().join(sidecar))?;
+            }
+            let timeout = Instant::now() + Duration::from_secs(3);
+            while state_a.raw_get::<i32>("reloads")? < reloads && Instant::now() < timeout {
+                std::thread::sleep(Duration::from_millis(10));
+                context = runtime.run_phase(context, ScriptPhase::Begin);
+            }
+            for state in [&state_a, &state_b] {
+                assert_eq!(state.raw_get::<i32>("reloads")?, reloads);
+                assert_eq!(state.raw_get::<Option<i32>>("value")?, expected);
+            }
+            assert!(!runtime.is_faulted(a) && !runtime.is_faulted(b));
+        }
+        assert_eq!(runtime.game_state.raw_get::<i32>("executes")?, 1);
+        Ok(())
     }
 
     #[test]

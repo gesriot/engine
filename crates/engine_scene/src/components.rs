@@ -151,14 +151,6 @@ impl MeshComponent {
     }
 }
 
-/// An authored path relative to the asset root. Keep it verbatim so even a
-/// malformed path can be shown, fixed and round-tripped while its VM faults.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScriptComponent {
-    pub path: String,
-}
-
 /// Scene-referred environment lighting. Its orientation is fixed to the
 /// engine's world axes, independent of the owning entity's local transform.
 #[derive(Clone, Debug, PartialEq)]

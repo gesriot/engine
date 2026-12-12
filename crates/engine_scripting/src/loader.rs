@@ -13,7 +13,7 @@ use mlua::{ChunkMode, ErrorContext, Lua, Value};
 
 use crate::{
     ScriptingError,
-    source::{Sources, parse_module_path},
+    source::{SourceRevision, Sources, parse_module_path},
 };
 
 // Each nested load crosses the Lua callback boundary into Rust. Limit that
@@ -53,6 +53,10 @@ impl ModuleLoader {
 
     pub(crate) fn poll_changes(&self) -> bool {
         self.sources.borrow_mut().poll_changes()
+    }
+
+    pub(crate) fn read_sidecar(&self, path: &AssetPath) -> SourceRevision {
+        self.sources.borrow().read(path)
     }
 
     pub(crate) fn revision(&self, path: &AssetPath) -> u64 {

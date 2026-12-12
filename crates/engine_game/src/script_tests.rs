@@ -49,7 +49,7 @@ impl Fixture {
     fn attach(&self, scene: &mut Scene, entity: Entity, name: &str, source: &str) -> Result<Uuid> {
         let path = format!("scripts/{name}.luau");
         self.write(&path, source)?;
-        scene.set_script(entity, ScriptComponent { path })?;
+        scene.set_script(entity, ScriptComponent::new(path))?;
         scene.uuid(entity).context("the test entity has a UUID")
     }
 }

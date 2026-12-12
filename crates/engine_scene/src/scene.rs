@@ -897,7 +897,7 @@ mod tests {
             (sibling, "../authored-but-invalid.luau"),
             (other_root, "scripts/other.luau"),
         ] {
-            scene.set_script(entity, ScriptComponent { path: path.into() })?;
+            scene.set_script(entity, ScriptComponent::new(path))?;
         }
         assert!(scene.has_scripts());
         let mut scratch = vec![child]; // Must not leak entries from a prior visit.

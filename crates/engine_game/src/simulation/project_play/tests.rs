@@ -246,12 +246,7 @@ fn scene_enter_precedes_update_and_only_runs_for_transitions() -> Result<()> {
             },
         )?;
         let actor = tagged(scene, "Actor")?;
-        scene.set_script(
-            actor,
-            ScriptComponent {
-                path: "scripts/arrival.luau".into(),
-            },
-        )?;
+        scene.set_script(actor, ScriptComponent::new("scripts/arrival.luau"))?;
         Ok(())
     };
     let mut street = Scene::new();
