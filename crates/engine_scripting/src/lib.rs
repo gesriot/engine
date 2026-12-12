@@ -1,5 +1,6 @@
 //! Shared sandboxed Luau runtime and deferred scene API.
 
+mod animation_api;
 mod api;
 mod audio_api;
 mod blueprint;

@@ -35,6 +35,7 @@ unsafe impl Sync for TransformQueries {}
 
 impl Scene {
     pub fn propagate_transforms(&mut self) {
+        self.restore_bone_attachments();
         self.dirty_roots.clear();
         self.transform_stack.clear();
 
@@ -154,6 +155,10 @@ impl Scene {
         if edits.is_empty() {
             return;
         }
+        // A late edit can change the normal hierarchy pose of an attached
+        // entity. Discard its previous visual override before applying edits
+        // so the later attachment pass captures the updated normal pose.
+        self.restore_bone_attachments();
         self.transform_stack.clear();
         let mut poses = self.transform_queries.world_pose.view_mut(&mut self.world);
         for &entity in edits {

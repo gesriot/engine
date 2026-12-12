@@ -1,7 +1,7 @@
 use hecs::World;
 
 use super::Scene;
-use crate::{Entity, MeshComponent, RenderGlobalTransform};
+use crate::{Entity, MeshComponent, RenderGlobalTransform, RenderSkinPose};
 
 /// Read-only, row-aligned mesh columns in ECS storage order. These borrows
 /// can be shared by workers but cannot outlive the visitor that owns them.
@@ -10,6 +10,7 @@ pub struct RenderMeshColumns<'a> {
     ids: &'a [u32],
     poses: &'a [RenderGlobalTransform],
     meshes: &'a [MeshComponent],
+    skin_poses: Option<&'a [RenderSkinPose]>,
 }
 
 impl RenderMeshColumns<'_> {
@@ -21,6 +22,11 @@ impl RenderMeshColumns<'_> {
     #[inline]
     pub fn meshes(&self) -> &[MeshComponent] {
         self.meshes
+    }
+
+    #[inline]
+    pub fn skin_poses(&self) -> Option<&[RenderSkinPose]> {
+        self.skin_poses
     }
 
     #[inline]
@@ -42,11 +48,13 @@ impl Scene {
             let poses = archetype
                 .get::<&RenderGlobalTransform>()
                 .expect("every entity with a mesh has a render pose");
+            let skin_poses = archetype.get::<&RenderSkinPose>();
             visit(RenderMeshColumns {
                 world: &self.world,
                 ids: archetype.ids(),
                 poses: &poses,
                 meshes: &meshes,
+                skin_poses: skin_poses.as_deref(),
             });
         }
     }

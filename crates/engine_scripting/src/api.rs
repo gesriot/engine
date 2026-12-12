@@ -288,6 +288,7 @@ impl UserData for EntityHandle {
                     .is_some_and(|motion| motion.grounded))
             })
         });
+        crate::animation_api::install(methods);
         methods.add_method("play_sound", |lua, handle, args| {
             crate::audio_api::play_entity(lua, handle.0, args)
         });

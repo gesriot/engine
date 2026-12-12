@@ -13,8 +13,8 @@ use ron::Value;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ComponentRegistry, DeserializeContext, Entity, Scene, SceneError, SceneFile, ScriptComponent,
-    ScriptPropValue, SerializeContext, SerializedEntity, Transform, Uuid,
+    BoneAttachment, ComponentRegistry, DeserializeContext, Entity, Scene, SceneError, SceneFile,
+    ScriptComponent, ScriptPropValue, SerializeContext, SerializedEntity, Transform, Uuid,
 };
 
 pub(crate) const MARKER: &str = "PrefabInstance";
@@ -336,6 +336,21 @@ fn remap_components(
         remap_script(&mut script, mapping);
         *value = wire(&script)?;
     }
+    if let Some(value) = components.get_mut("BoneAttachment") {
+        remap_bone_attachment(value, mapping)?;
+    }
+    Ok(())
+}
+
+fn remap_bone_attachment(
+    value: &mut Value,
+    mapping: &BTreeMap<Uuid, Uuid>,
+) -> Result<(), SceneError> {
+    let mut attachment = value.clone().into_rust::<BoneAttachment>()?;
+    if let Some(&owner) = mapping.get(&attachment.owner) {
+        attachment.owner = owner;
+        *value = wire(&attachment)?;
+    }
     Ok(())
 }
 
@@ -356,6 +371,21 @@ fn remap_instance_overrides(
                         && let Some(value) = value
                     {
                         remap_tagged_entity(value, mapping);
+                    }
+                }
+            }
+            _ => {}
+        }
+        match components.get_mut("BoneAttachment") {
+            Some(PrefabOverride::Replace(value)) => remap_bone_attachment(value, mapping)?,
+            Some(PrefabOverride::Fields(fields)) => {
+                for (path, value) in fields {
+                    if path.as_slice() == ["owner"]
+                        && let Some(value) = value
+                        && let Ok(owner) = value.clone().into_rust::<Uuid>()
+                        && let Some(&owner) = mapping.get(&owner)
+                    {
+                        *value = wire(&owner)?;
                     }
                 }
             }
@@ -686,6 +716,7 @@ impl Scene {
                 self.set_script(entity, script)?;
             }
         }
+        self.remap_bone_attachments(mapping);
         Ok(())
     }
 

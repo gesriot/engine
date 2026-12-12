@@ -1,3 +1,4 @@
+mod animation;
 mod audio;
 mod interaction;
 mod physics;
@@ -35,6 +36,7 @@ pub struct Scene {
     // None until needed. Hierarchy moves and source membership changes
     // invalidate it; transform and source property edits do not.
     render_sources: OnceLock<RenderSourceOrder>,
+    animation: animation::SceneAnimationScratch,
     pub(crate) prefabs: crate::prefab::Prefabs,
 }
 

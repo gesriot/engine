@@ -1,10 +1,10 @@
-use engine_assets::{GltfNode, GltfPrimitive, GltfSceneBlueprint};
+use engine_assets::{GltfNode, GltfPrimitive, GltfSceneBlueprint, GltfSkinBinding};
 
-use crate::{Entity, MeshComponent, Scene, SceneError, Tag, Transform};
+use crate::{Animator, Entity, MeshComponent, Scene, SceneError, Tag, Transform};
 
 enum BlueprintItem<'a> {
     Node(&'a GltfNode),
-    Primitive(usize, &'a GltfPrimitive),
+    Primitive(usize, &'a GltfPrimitive, Option<GltfSkinBinding>),
 }
 
 impl Scene {
@@ -55,6 +55,12 @@ impl Scene {
                             scale: node.scale,
                         },
                     )?;
+                    if let Some(binding) = node.skin {
+                        self.set_animator(
+                            entity,
+                            Animator::new(binding.model, binding.skin, binding.node),
+                        )?;
+                    }
                     match node.primitives.as_slice() {
                         [] => {}
                         [primitive] => self.set_mesh(
@@ -64,7 +70,10 @@ impl Scene {
                         primitives => {
                             todo.extend(primitives.iter().enumerate().rev().map(
                                 |(index, primitive)| {
-                                    (entity, BlueprintItem::Primitive(index, primitive))
+                                    (
+                                        entity,
+                                        BlueprintItem::Primitive(index, primitive, node.skin),
+                                    )
                                 },
                             ));
                         }
@@ -78,7 +87,12 @@ impl Scene {
                             .map(|child| (entity, BlueprintItem::Node(child))),
                     );
                 }
-                BlueprintItem::Primitive(index, primitive) => {
+                BlueprintItem::Primitive(index, primitive, binding) => {
+                    if let Some(binding) = binding {
+                        let mut animator = Animator::new(binding.model, binding.skin, binding.node);
+                        animator.follow_parent = true;
+                        self.set_animator(entity, animator)?;
+                    }
                     self.set_tag(entity, Tag(format!("Primitive {}", index + 1)))?;
                     self.set_mesh(
                         entity,

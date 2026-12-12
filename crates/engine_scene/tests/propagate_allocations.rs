@@ -74,3 +74,54 @@ fn warmed_propagation_allocates_nothing_for_clean_and_moving_forests() -> Result
     }
     Ok(())
 }
+
+#[path = "../../engine_assets/tests/support/skinned_arm.rs"]
+mod skinned_arm;
+
+#[test]
+fn warmed_animation_and_bone_attachments_do_not_allocate() -> anyhow::Result<()> {
+    use anyhow::Context;
+    use engine_assets::{AssetPath, AssetServer};
+    use engine_scene::{Animator, BoneAttachment, MeshComponent, Transform};
+
+    let temp = tempfile::tempdir()?;
+    std::fs::write(temp.path().join("arm.glb"), skinned_arm::skinned_arm_glb())?;
+    let mut assets = AssetServer::with_root(temp.path())?;
+    let path: AssetPath = "arm.glb".parse()?;
+    let model = assets.load_gltf_model(&path)?;
+    let mesh = assets.load_mesh(&"arm.glb#mesh0.0".parse()?)?;
+    let material = assets.material_handle(&"builtin://default_material".parse()?)?;
+    let mut scene = Scene::new();
+    for i in 0..50 {
+        let arm = scene.spawn()?;
+        let held = scene.spawn()?;
+        let child = scene.spawn()?;
+        scene.set_parent(child, Some(held))?;
+        scene.set_mesh(arm, MeshComponent::new(mesh, material))?;
+        let mut animator = Animator::new(model, 0, 0);
+        animator.clip = "bend".into();
+        animator.start_time = i as f32 / 50.0;
+        scene.set_animator(arm, animator)?;
+        scene.set_bone_attachment(
+            held,
+            BoneAttachment {
+                owner: scene.uuid(arm).context("arm UUID")?,
+                bone: "Elbow".into(),
+                offset: Transform::default(),
+            },
+        )?;
+    }
+    let render_frame = |scene: &mut Scene| {
+        scene.propagate_transforms();
+        scene.update_animation_poses(&assets, 1.0 / 60.0, true);
+        scene.apply_bone_attachments();
+    };
+    for _ in 0..4 {
+        render_frame(&mut scene);
+    }
+    for frame in 0..128 {
+        let calls = allocations_during(|| render_frame(black_box(&mut scene)));
+        assert_eq!(calls, 0, "animated render poses allocated on frame {frame}");
+    }
+    Ok(())
+}

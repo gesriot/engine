@@ -416,6 +416,7 @@ impl Scene {
     /// Update only render poses of moving physics roots and their descendants;
     /// the current authoritative global and local transforms remain unchanged.
     pub fn update_render_transforms(&mut self, alpha: f32) {
+        self.restore_bone_attachments();
         let alpha = if alpha.is_finite() {
             alpha.clamp(0.0, 1.0)
         } else {
@@ -450,7 +451,7 @@ impl Scene {
         }
     }
 
-    fn propagate_render_branch(&mut self, root: Entity, root_pose: Mat4) {
+    pub(super) fn propagate_render_branch(&mut self, root: Entity, root_pose: Mat4) {
         self.world
             .get::<&mut RenderGlobalTransform>(root)
             .expect("a live scene entity always has a render transform")

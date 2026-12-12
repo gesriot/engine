@@ -1,0 +1,688 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use engine_assets::{AssetServer, GltfModel, JointTransform, SkinData};
+use engine_core::Aabb;
+use glam::{Mat4, Vec3};
+use hecs::Ref;
+
+use super::Scene;
+use crate::{
+    AnimationPlayback, Animator, BoneAttachment, Entity, Parent, RenderGlobalTransform,
+    RenderSkinPose, SceneError, Uuid,
+};
+
+#[derive(Default)]
+pub(super) struct SceneAnimationScratch {
+    followers: Vec<(Entity, Entity)>,
+    attachments: Vec<PendingAttachment>,
+    attachment_rows: HashMap<Entity, usize>,
+    applied: Vec<(Entity, Mat4)>,
+}
+
+struct PendingAttachment {
+    entity: Entity,
+    owner: Entity,
+    bone: Mat4,
+    base: Mat4,
+    applied: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Edit,
+    Preview,
+    Play,
+}
+
+struct Resolved {
+    /// Both translation and rotation for attachment locations use this
+    /// mesh-space conversion, but never the per-joint inverse-bind matrix.
+    inverse_mesh_bind: Mat4,
+    clips: Vec<(String, f32)>,
+    bones: Vec<(String, usize)>,
+}
+
+#[derive(Default)]
+struct Player {
+    resolved: Option<Resolved>,
+    attempted: bool,
+    current: Option<AnimationPlayback>,
+    clip: Option<usize>,
+    fade: Option<Fade>,
+    mode: Option<Mode>,
+    preview: bool,
+    reset_phase: bool,
+    dirty: bool,
+    locals: Vec<JointTransform>,
+    source: Vec<JointTransform>,
+    globals: Vec<Mat4>,
+}
+
+struct Fade {
+    from: Option<Cursor>,
+    time: f32,
+    duration: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Cursor {
+    clip: usize,
+    time: f32,
+    speed: f32,
+    looping: bool,
+}
+
+impl Player {
+    fn resolve(&mut self, model: &GltfModel, animator: &Animator) -> Option<()> {
+        let skin = model.skins().get(animator.skin)?;
+        let inverse_mesh_bind = model.inverse_mesh_bind(animator.node)?;
+        if model.skin_for_node(animator.node) != Some(animator.skin) {
+            return None;
+        }
+        self.locals
+            .resize(model.nodes().len(), JointTransform::default());
+        self.source
+            .resize(model.nodes().len(), JointTransform::default());
+        self.globals.resize(model.nodes().len(), Mat4::IDENTITY);
+        self.resolved = Some(Resolved {
+            inverse_mesh_bind,
+            clips: model
+                .clips()
+                .iter()
+                .map(|clip| (clip.name().to_owned(), clip.duration()))
+                .collect(),
+            bones: skin
+                .joints()
+                .iter()
+                .map(|joint| (joint.name.clone(), joint.node))
+                .collect(),
+        });
+        Some(())
+    }
+
+    fn reset_mode(&mut self, animator: &Animator, resolved: &Resolved, mode: Mode) {
+        self.mode = Some(mode);
+        self.fade = None;
+        self.dirty = true;
+        self.clip = None;
+        self.current = None;
+        if mode == Mode::Play && !animator.autoplay {
+            return;
+        }
+        let clip = if animator.clip.is_empty() {
+            (!resolved.clips.is_empty()).then_some(0)
+        } else {
+            resolved
+                .clips
+                .iter()
+                .position(|(name, _)| *name == animator.clip)
+        };
+        if let Some(clip) = clip {
+            let (name, duration) = &resolved.clips[clip];
+            let initial = if mode == Mode::Play && !self.reset_phase {
+                animator.start_time
+            } else {
+                0.0
+            };
+            self.clip = Some(clip);
+            self.current = Some(AnimationPlayback {
+                name: name.clone(),
+                time: advance(initial, 0.0, animator.speed, *duration, animator.looping),
+                speed: animator.speed,
+                looping: animator.looping,
+            });
+        } else if !animator.clip.is_empty() {
+            tracing::warn!(clip = %animator.clip, "using bind pose for an unknown default clip");
+        }
+    }
+
+    fn sample(
+        &mut self,
+        model: &GltfModel,
+        animator: &Animator,
+        mode: Mode,
+        dt: f32,
+        pose: &mut RenderSkinPose,
+    ) {
+        // Move the metadata out temporarily so reset_mode can mutate the
+        // player without cloning clip names or touching its allocation.
+        let Some(resolved) = self.resolved.take() else {
+            return;
+        };
+        if self.mode != Some(mode) {
+            self.reset_mode(animator, &resolved, mode);
+        }
+        let dt = if mode == Mode::Edit { 0.0 } else { dt };
+        if self.dirty || (dt > 0.0 && self.current.is_some()) {
+            let time = if let (Some(clip), Some(current)) = (self.clip, &mut self.current) {
+                current.time = advance(
+                    current.time,
+                    dt,
+                    current.speed,
+                    resolved.clips[clip].1,
+                    current.looping,
+                );
+                current.time
+            } else {
+                0.0
+            };
+            model.sample_locals(
+                self.clip.map(|clip| &model.clips()[clip]),
+                time,
+                &mut self.locals,
+            );
+            if let Some(fade) = &mut self.fade {
+                fade.time = (fade.time + dt).min(fade.duration);
+                if let Some(from) = &mut fade.from {
+                    from.time = advance(
+                        from.time,
+                        dt,
+                        from.speed,
+                        resolved.clips[from.clip].1,
+                        from.looping,
+                    );
+                    model.sample_locals(
+                        Some(&model.clips()[from.clip]),
+                        from.time,
+                        &mut self.source,
+                    );
+                }
+                let alpha = fade.time / fade.duration;
+                for (pose, &from) in self.locals.iter_mut().zip(&self.source) {
+                    *pose = from.blend(*pose, alpha);
+                }
+                if alpha >= 1.0 {
+                    self.fade = None;
+                }
+            }
+            model.global_transforms(&self.locals, &mut self.globals);
+            let skin = &model.skins()[animator.skin];
+            self.write_skin(skin, resolved.inverse_mesh_bind, pose);
+            self.dirty = false;
+        }
+        self.resolved = Some(resolved);
+    }
+
+    fn write_skin(&self, skin: &SkinData, inverse_mesh_bind: Mat4, pose: &mut RenderSkinPose) {
+        pose.palette.clear();
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for joint in skin.joints() {
+            let matrix = inverse_mesh_bind * self.globals[joint.node];
+            pose.palette.push(matrix * joint.inverse_bind);
+            if joint.has_influences {
+                let center = matrix.w_axis.truncate();
+                // The length of each affine row is that axis's projected
+                // unit-sphere radius; supports scale, shear and reflections.
+                let half = Vec3::new(
+                    matrix.row(0).truncate().length(),
+                    matrix.row(1).truncate().length(),
+                    matrix.row(2).truncate().length(),
+                ) * joint.radius;
+                min = min.min(center - half);
+                max = max.max(center + half);
+            }
+        }
+        // All weighted points are convex combinations of points bounded by
+        // these spheres, hence also lie inside their enclosing AABB.
+        pose.local_bounds = Aabb::new(min, max);
+    }
+
+    fn request(
+        &mut self,
+        entity: Entity,
+        animator: &Animator,
+        name: &str,
+        fade: f32,
+        speed: Option<f32>,
+        looping: Option<bool>,
+    ) -> Result<(), SceneError> {
+        let resolved = self
+            .resolved
+            .as_ref()
+            .ok_or(SceneError::MissingAnimator(entity))?;
+        let Some(index) = resolved.clips.iter().position(|(clip, _)| clip == name) else {
+            let available = resolved
+                .clips
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(SceneError::UnknownAnimationClip {
+                name: name.to_owned(),
+                available,
+            });
+        };
+        let speed = speed.unwrap_or(animator.speed);
+        let looping = looping.unwrap_or(animator.looping);
+        if let Some(current) = &mut self.current
+            && self.clip == Some(index)
+        {
+            // Repeated requests from a frame-driven state machine should not
+            // continuously rewind the clip or reinitialize its crossfade.
+            current.speed = speed;
+            current.looping = looping;
+            return Ok(());
+        }
+        self.fade = if fade > 0.0 {
+            let from = if self.fade.is_none() && !self.dirty {
+                self.clip
+                    .zip(self.current.as_ref())
+                    .map(|(clip, state)| Cursor {
+                        clip,
+                        time: state.time,
+                        speed: state.speed,
+                        looping: state.looping,
+                    })
+            } else {
+                None
+            };
+            if from.is_none() {
+                // An interrupted crossfade begins at the pose last displayed,
+                // not at the nominal old target clip, avoiding a discontinuity.
+                self.source.copy_from_slice(&self.locals);
+            }
+            Some(Fade {
+                from,
+                time: 0.0,
+                duration: fade,
+            })
+        } else {
+            None
+        };
+        self.clip = Some(index);
+        self.current = Some(AnimationPlayback {
+            name: resolved.clips[index].0.clone(),
+            time: 0.0,
+            speed,
+            looping,
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn bone(&self, name: &str) -> Option<Mat4> {
+        let binding = self.resolved.as_ref()?;
+        let (_, node) = binding.bones.iter().find(|(bone, _)| bone == name)?;
+        Some(binding.inverse_mesh_bind * self.globals[*node])
+    }
+}
+
+fn advance(time: f32, delta: f32, speed: f32, duration: f32, looping: bool) -> f32 {
+    let next = f64::from(time) + f64::from(delta) * f64::from(speed);
+    let duration = f64::from(duration);
+    if looping && duration > 0.0 {
+        next.rem_euclid(duration) as f32
+    } else {
+        next.clamp(0.0, duration) as f32
+    }
+}
+
+impl Scene {
+    pub fn set_animator(&mut self, entity: Entity, animator: Animator) -> Result<(), SceneError> {
+        finite(animator.speed, "speed must be finite")?;
+        nonnegative(
+            animator.start_time,
+            "start time must be finite and nonnegative",
+        )?;
+        self.check_entity(entity)?;
+        self.world
+            .insert(
+                entity,
+                (animator, Player::default(), RenderSkinPose::default()),
+            )
+            .expect("the validated animator entity is alive");
+        Ok(())
+    }
+
+    pub fn remove_animator(&mut self, entity: Entity) -> Result<(), SceneError> {
+        self.check_entity(entity)?;
+        if self.component::<Animator>(entity).is_some() {
+            self.world
+                .remove::<(Animator, Player, RenderSkinPose)>(entity)
+                .expect("an animator always owns its runtime columns");
+        }
+        Ok(())
+    }
+
+    pub fn update_animation_poses(&mut self, assets: &AssetServer, delta_seconds: f32, play: bool) {
+        let dt = if delta_seconds.is_finite() {
+            delta_seconds.max(0.0)
+        } else {
+            0.0
+        };
+        self.animation.followers.clear();
+        {
+            let mut query = self.world.query::<(
+                Entity,
+                &Animator,
+                &mut Player,
+                &mut RenderSkinPose,
+                Option<&Parent>,
+            )>();
+            for (entity, animator, player, pose, parent) in &mut query {
+                if let Some(owner) = self.follows_parent(animator, parent.map(|parent| parent.0)) {
+                    self.animation.followers.push((entity, owner));
+                    continue;
+                }
+                let Some(model) = animator.model.and_then(|handle| assets.gltf_model(handle))
+                else {
+                    pose.palette.clear();
+                    pose.local_bounds = None;
+                    continue;
+                };
+                if !player.attempted {
+                    player.attempted = true;
+                    if player.resolve(model, animator).is_none() {
+                        tracing::warn!(
+                            ?entity,
+                            skin = animator.skin,
+                            node = animator.node,
+                            "invalid animation skin binding"
+                        );
+                    }
+                }
+                let mode = if play {
+                    Mode::Play
+                } else if player.preview {
+                    Mode::Preview
+                } else {
+                    Mode::Edit
+                };
+                player.sample(model, animator, mode, dt, pose);
+            }
+        }
+        for &(entity, owner) in &self.animation.followers {
+            let [Ok(destination), Ok(source)] = self
+                .world
+                .query_disjoint_mut::<&mut RenderSkinPose, 2>([entity, owner])
+            else {
+                continue;
+            };
+            destination.palette.clone_from(&source.palette);
+            destination.local_bounds = source.local_bounds;
+        }
+    }
+
+    fn follows_parent(&self, animator: &Animator, parent: Option<Entity>) -> Option<Entity> {
+        let parent = parent.filter(|_| animator.follow_parent)?;
+        let other = self.component::<Animator>(parent)?;
+        (!other.follow_parent
+            && animator.model == other.model
+            && animator.skin == other.skin
+            && animator.node == other.node)
+            .then_some(parent)
+    }
+
+    fn animator_owner(&self, entity: Entity) -> Entity {
+        self.component::<Animator>(entity)
+            .and_then(|animator| self.follows_parent(&animator, self.parent(entity)))
+            .unwrap_or(entity)
+    }
+
+    pub fn reset_animation_playback(&mut self) {
+        for player in self.world.query_mut::<&mut Player>() {
+            player.reset_phase = true;
+            player.mode = None;
+            player.current = None;
+            player.clip = None;
+            player.fade = None;
+        }
+    }
+
+    pub fn play_animation(
+        &mut self,
+        entity: Entity,
+        name: &str,
+        fade: f32,
+        speed: Option<f32>,
+        looping: Option<bool>,
+    ) -> Result<(), SceneError> {
+        nonnegative(fade, "fade must be finite and nonnegative")?;
+        if let Some(speed) = speed {
+            finite(speed, "speed must be finite")?;
+        }
+        let entity = self.animator_owner(entity);
+        let (animator, player) = self
+            .world
+            .query_one_mut::<(&Animator, &mut Player)>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?;
+        player.request(entity, animator, name, fade, speed, looping)
+    }
+
+    pub fn animation(&self, entity: Entity) -> Option<Ref<'_, AnimationPlayback>> {
+        let player = self.component::<Player>(self.animator_owner(entity))?;
+        player.current.as_ref()?;
+        Some(Ref::map(player, |p| {
+            p.current
+                .as_ref()
+                .expect("playback exists in the borrowed player")
+        }))
+    }
+
+    pub fn set_animation_speed(&mut self, entity: Entity, speed: f32) -> Result<(), SceneError> {
+        finite(speed, "speed must be finite")?;
+        let entity = self.animator_owner(entity);
+        let mut player = self
+            .world
+            .get::<&mut Player>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?;
+        let current = player
+            .current
+            .as_mut()
+            .ok_or(SceneError::InvalidAnimation("no clip is playing"))?;
+        current.speed = speed;
+        Ok(())
+    }
+
+    pub fn set_animation_preview(
+        &mut self,
+        entity: Entity,
+        enabled: bool,
+    ) -> Result<(), SceneError> {
+        let entity = self.animator_owner(entity);
+        let mut player = self
+            .world
+            .get::<&mut Player>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?;
+        player.preview = enabled;
+        Ok(())
+    }
+
+    pub fn animation_preview(&self, entity: Entity) -> bool {
+        self.component::<Player>(self.animator_owner(entity))
+            .is_some_and(|player| player.preview)
+    }
+
+    pub fn render_skin_pose(&self, entity: Entity) -> Option<Ref<'_, RenderSkinPose>> {
+        self.component(entity)
+    }
+
+    pub fn set_bone_attachment(
+        &mut self,
+        entity: Entity,
+        attachment: BoneAttachment,
+    ) -> Result<(), SceneError> {
+        let offset = attachment.offset;
+        if !offset.position.is_finite()
+            || !offset.rotation.is_normalized()
+            || !offset.scale.is_finite()
+        {
+            return Err(SceneError::InvalidAnimation(
+                "invalid bone attachment offset",
+            ));
+        }
+        self.check_entity(entity)?;
+        if let Some(owner) = self.entity_by_uuid(attachment.owner)
+            && self.bone_attachment_depends_on(owner, entity)
+        {
+            return Err(SceneError::BoneAttachmentCycle);
+        }
+        self.set_component(entity, attachment)
+    }
+
+    pub fn attach_to_bone(
+        &mut self,
+        entity: Entity,
+        owner: Uuid,
+        bone: &str,
+    ) -> Result<(), SceneError> {
+        let found = self
+            .entity_by_uuid(owner)
+            .and_then(|entity| self.component::<Player>(self.animator_owner(entity)))
+            .is_some_and(|player| player.bone(bone).is_some());
+        if !found {
+            return Err(SceneError::UnknownAnimationBone {
+                owner,
+                bone: bone.to_owned(),
+            });
+        }
+        self.set_bone_attachment(
+            entity,
+            BoneAttachment {
+                owner,
+                bone: bone.to_owned(),
+                ..BoneAttachment::default()
+            },
+        )
+    }
+
+    pub(crate) fn remap_bone_attachments(&mut self, mapping: &BTreeMap<Uuid, Uuid>) {
+        for attachment in self.world.query_mut::<&mut BoneAttachment>() {
+            if let Some(&owner) = mapping.get(&attachment.owner) {
+                attachment.owner = owner;
+            }
+        }
+    }
+
+    pub fn detach_from_bone(&mut self, entity: Entity) -> Result<(), SceneError> {
+        self.remove_component::<BoneAttachment>(entity)
+    }
+
+    fn bone_attachment_depends_on(&self, owner: Entity, dependent: Entity) -> bool {
+        // Mutations may allocate, but evaluating existing attachments does
+        // not. Follow both hierarchy and authored attachment links for cycles.
+        let mut stack = vec![owner];
+        let mut seen = HashSet::new();
+        while let Some(entity) = stack.pop() {
+            if entity == dependent {
+                return true;
+            }
+            if seen.insert(entity) {
+                stack.extend(self.parent(entity));
+                stack.extend(
+                    self.component::<BoneAttachment>(entity)
+                        .and_then(|link| self.entity_by_uuid(link.owner)),
+                );
+            }
+        }
+        false
+    }
+
+    pub(super) fn restore_bone_attachments(&mut self) {
+        while let Some((entity, base)) = self.animation.applied.pop() {
+            if self.world.contains(entity) {
+                self.propagate_render_branch(entity, base);
+            }
+        }
+    }
+
+    /// Call after normal render interpolation. The owner uses its current
+    /// interpolated visual pose, not physics state or the preceding frame.
+    pub fn apply_bone_attachments(&mut self) {
+        self.restore_bone_attachments();
+        self.animation.attachments.clear();
+        self.animation.attachment_rows.clear();
+        {
+            let mut query = self
+                .world
+                .query::<(Entity, &BoneAttachment, &RenderGlobalTransform)>();
+            for (entity, attachment, base) in &mut query {
+                let Some(owner) = self.entity_by_uuid(attachment.owner) else {
+                    continue;
+                };
+                let Some(bone) = self
+                    .component::<Player>(self.animator_owner(owner))
+                    .and_then(|player| player.bone(&attachment.bone))
+                else {
+                    continue;
+                };
+                self.animation
+                    .attachment_rows
+                    .insert(entity, self.animation.attachments.len());
+                self.animation.attachments.push(PendingAttachment {
+                    entity,
+                    owner,
+                    bone: bone * attachment.offset.matrix(),
+                    base: base.0,
+                    applied: false,
+                });
+            }
+        }
+        let count = self.animation.attachments.len();
+        let mut remaining = count;
+        while remaining != 0 {
+            let before = remaining;
+            for row in 0..count {
+                let PendingAttachment {
+                    entity,
+                    owner,
+                    bone,
+                    base,
+                    applied,
+                } = self.animation.attachments[row];
+                if applied
+                    || self.has_unapplied_attachment(self.parent(entity))
+                    || self.has_unapplied_attachment(Some(owner))
+                {
+                    continue;
+                }
+                let owner_pose = self
+                    .component::<RenderGlobalTransform>(owner)
+                    .expect("an attachment owner is a live entity")
+                    .0;
+                self.propagate_render_branch(entity, owner_pose * bone);
+                self.animation.applied.push((entity, base));
+                self.animation.attachments[row].applied = true;
+                remaining -= 1;
+            }
+            if remaining == before {
+                // A hierarchy edit can invalidate a previously valid authored
+                // link. Keep its normal render transform rather than looping.
+                break;
+            }
+        }
+    }
+
+    fn has_unapplied_attachment(&self, mut ancestor: Option<Entity>) -> bool {
+        while let Some(entity) = ancestor {
+            if self
+                .animation
+                .attachment_rows
+                .get(&entity)
+                .is_some_and(|&row| !self.animation.attachments[row].applied)
+            {
+                return true;
+            }
+            ancestor = self.parent(entity);
+        }
+        false
+    }
+}
+
+fn finite(value: f32, error: &'static str) -> Result<(), SceneError> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(SceneError::InvalidAnimation(error))
+    }
+}
+
+fn nonnegative(value: f32, error: &'static str) -> Result<(), SceneError> {
+    finite(value, error)?;
+    if value >= 0.0 {
+        Ok(())
+    } else {
+        Err(SceneError::InvalidAnimation(error))
+    }
+}

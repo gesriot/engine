@@ -195,6 +195,13 @@ impl Simulation {
                 Ok(())
             });
         if result.is_ok() {
+            // Late scripts and UI can switch clips or move an attachment owner.
+            // Sample changed players only, without advancing their clock again.
+            let start = Instant::now();
+            let scene = self.scene_mut();
+            scene.update_animation_poses(assets.read(), 0.0, true);
+            scene.apply_bone_attachments();
+            self.timings.hierarchy += start.elapsed();
             self.sync_audio();
         }
         self.context_mut().input.end_frame();
@@ -211,6 +218,9 @@ impl Simulation {
             self.scripts = Some(ScriptRuntime::new(assets.read().root())?);
             self.timings.luau += start.elapsed();
         }
+        // Resolve newly authored players before on_start can request a clip.
+        self.scene_mut()
+            .update_animation_poses(assets.read(), 0.0, true);
         self.run_phase(ScriptPhase::Begin, assets)?;
         if self.presentation().paused || self.presentation().quit {
             return self.tick_ui(assets);
@@ -280,8 +290,16 @@ impl Simulation {
         }
         let alpha = self.alpha();
         let start = Instant::now();
-        self.scene_mut().propagate_transforms();
-        self.scene_mut().update_render_transforms(alpha);
+        let advance = if self.presentation().paused || self.presentation().quit {
+            0.0
+        } else {
+            dt.as_secs_f32()
+        };
+        let scene = self.scene_mut();
+        scene.propagate_transforms();
+        scene.update_render_transforms(alpha);
+        scene.update_animation_poses(assets.read(), advance, true);
+        scene.apply_bone_attachments();
         self.timings.hierarchy += start.elapsed();
         if !self.presentation().paused && !self.presentation().quit {
             self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
@@ -354,6 +372,7 @@ impl Simulation {
         self.timings = SimulationTimings::default();
         let start = Instant::now();
         self.scene_mut().prepare_paused_physics();
+        self.scene_mut().apply_bone_attachments();
         self.timings.hierarchy = start.elapsed();
     }
 

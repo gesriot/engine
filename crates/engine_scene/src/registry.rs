@@ -5,9 +5,10 @@ use ron::Value;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    AudioListener, AudioSource, CameraComponent, CharacterController, ColliderComponent,
-    ColliderShape, Entity, EnvironmentComponent, Interactable, Interactor, LightComponent,
-    MeshComponent, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Transform,
+    Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
+    ColliderComponent, ColliderShape, Entity, EnvironmentComponent, Interactable, Interactor,
+    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag,
+    Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -226,6 +227,61 @@ impl ComponentEntry {
         }
     }
 
+    fn animator() -> Self {
+        Self {
+            serialize: |scene, entity, context| {
+                let Some(animator) = scene.component::<Animator>(entity) else {
+                    return Ok(None);
+                };
+                let mut authored = (*animator).clone();
+                if let Some(model) = authored.model {
+                    authored.model_path = Some(
+                        context
+                            .assets
+                            .gltf_model_path(model)
+                            .ok_or(SceneError::UnmappedAssetHandle("animation model"))?
+                            .to_string(),
+                    );
+                }
+                Ok(Some(to_value(&authored)?))
+            },
+            deserialize: |scene, entity, value, context| {
+                let mut animator = value.clone().into_rust::<Animator>()?;
+                if let Some(address) = &animator.model_path {
+                    match address
+                        .parse()
+                        .and_then(|path| context.assets.load_gltf_model(&path))
+                    {
+                        Ok(handle) => animator.model = Some(handle),
+                        Err(error) => {
+                            tracing::error!(path = %address, %error, "using bind pose for unavailable animation model")
+                        }
+                    }
+                }
+                scene.set_animator(entity, animator)
+            },
+            clone_component: |source, from, dest, to| {
+                if let Some(animator) = source.component::<Animator>(from) {
+                    dest.set_animator(to, (*animator).clone())
+                } else {
+                    dest.remove_animator(to)
+                }
+            },
+            default: |scene, entity, _| scene.set_animator(entity, Animator::default()),
+            remove_component: Scene::remove_animator,
+            ..Self::plain::<Animator>("Animator")
+        }
+    }
+
+    fn bone_attachment() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_bone_attachment(entity, value.clone().into_rust::<BoneAttachment>()?)
+            },
+            ..Self::plain::<BoneAttachment>("BoneAttachment")
+        }
+    }
+
     fn audio_source() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -257,7 +313,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 14],
+    entries: [ComponentEntry; 16],
 }
 
 impl Default for ComponentRegistry {
@@ -284,6 +340,8 @@ impl ComponentRegistry {
                 ComponentEntry::interactor(),
                 ComponentEntry::audio_source(),
                 ComponentEntry::plain::<AudioListener>("AudioListener"),
+                ComponentEntry::animator(),
+                ComponentEntry::bone_attachment(),
             ],
         }
     }
@@ -586,6 +644,8 @@ mod tests {
                 "Interactor",
                 "AudioSource",
                 "AudioListener",
+                "Animator",
+                "BoneAttachment",
             ],
         );
     }
@@ -644,6 +704,8 @@ mod tests {
         };
         scene.set_audio_source(src, audio.clone())?;
         scene.set_audio_listener(src, AudioListener)?;
+        scene.set_animator(src, Animator::default())?;
+        scene.set_bone_attachment(src, BoneAttachment::default())?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry

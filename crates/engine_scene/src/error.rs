@@ -20,6 +20,16 @@ pub enum SceneError {
     UnmappedAssetHandle(&'static str),
     #[error("environment intensity must be finite and nonnegative, got {0}")]
     InvalidEnvironmentIntensity(f32),
+    #[error("invalid animation parameter: {0}")]
+    InvalidAnimation(&'static str),
+    #[error("entity {0:?} has no resolved animator")]
+    MissingAnimator(Entity),
+    #[error("unknown animation clip {name:?}; available clips: {available}")]
+    UnknownAnimationClip { name: String, available: String },
+    #[error("entity {owner} has no bone named {bone:?}")]
+    UnknownAnimationBone { owner: Uuid, bone: String },
+    #[error("bone attachment would create a dependency cycle")]
+    BoneAttachmentCycle,
     #[error("invalid audio parameter: {0}")]
     InvalidAudio(&'static str),
     #[error("invalid interaction parameter: {0}")]

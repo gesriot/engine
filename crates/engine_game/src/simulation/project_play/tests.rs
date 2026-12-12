@@ -661,3 +661,199 @@ fn silent_game_saves_and_restores_requested_music() -> Result<()> {
 
 #[path = "dialogue_tests.rs"]
 mod dialogue;
+
+#[path = "../../../../engine_assets/tests/support/skinned_arm.rs"]
+mod skinned_arm;
+
+fn animated_arm(fixture: &mut Fixture) -> Result<(Scene, Entity)> {
+    let relative = "models/skinned_arm.glb";
+    let path = fixture.assets.root().join(relative);
+    fs::create_dir_all(path.parent().context("arm model directory")?)?;
+    fs::write(path, skinned_arm::skinned_arm_glb())?;
+    let path: AssetPath = relative.parse()?;
+    let model = fixture.assets.load_gltf_model(&path)?;
+    let mesh = fixture
+        .assets
+        .load_mesh(&format!("{relative}#mesh0.0").parse()?)?;
+    let material = fixture
+        .assets
+        .material_handle(&"builtin://default_material".parse()?)?;
+    let mut scene = Scene::new();
+    let arm = tagged(&mut scene, "Arm")?;
+    scene.set_mesh(arm, engine_scene::MeshComponent::new(mesh, material))?;
+    let mut animator = engine_scene::Animator::new(model, 0, 0);
+    animator.clip = "idle".into();
+    animator.autoplay = true;
+    animator.looping = true;
+    animator.start_time = 0.21;
+    scene.set_animator(arm, animator)?;
+    Ok((scene, arm))
+}
+
+#[test]
+fn saved_game_keeps_animator_settings_but_resets_transient_playback() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (mut scene, arm) = animated_arm(&mut f)?;
+    let mut animator = (*scene
+        .component::<engine_scene::Animator>(arm)
+        .context("fixture animator")?)
+    .clone();
+    animator.clip = "bend".into(); // The fixture idle is a single key at t=0.
+    scene.set_animator(arm, animator)?;
+    let uuid = scene.uuid(arm).context("animated arm UUID")?;
+    let mut simulation = f.simulation(scene);
+    simulation.tick(Duration::ZERO, &f.assets)?;
+    assert!((simulation.scene().animation(arm).context("autoplay")?.time - 0.21).abs() < 1e-6);
+    simulation
+        .scene_mut()
+        .play_animation(arm, "idle", 0.4, Some(1.5), Some(false))?;
+    simulation.tick(Duration::from_millis(100), &f.assets)?;
+    assert_eq!(
+        simulation
+            .scene()
+            .animation(arm)
+            .context("played clip")?
+            .name,
+        "idle",
+    );
+    simulation.apply_game_command(save("animation"), &mut f.assets)?;
+    simulation.apply_game_command(load("animation"), &mut f.assets)?;
+    let restored = simulation
+        .scene()
+        .entity_by_uuid(uuid)
+        .context("saved animated arm")?;
+    let authored = simulation
+        .scene()
+        .component::<engine_scene::Animator>(restored)
+        .context("the Animator component survived serialization")?;
+    assert_eq!(authored.clip, "bend");
+    assert!((authored.start_time - 0.21).abs() < 1e-6);
+    let restored = simulation
+        .scene()
+        .animation(restored)
+        .context("restored autoplay")?;
+    assert_eq!(restored.name, "bend");
+    assert_eq!(restored.time, 0.0);
+    assert_eq!(restored.speed, 1.0);
+    assert!(restored.looping);
+    Ok(())
+}
+
+#[test]
+fn animation_lua_checks_clip_names_and_observes_attached_pose_in_late_update() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (mut scene, arm) = animated_arm(&mut f)?;
+    let child = tagged(&mut scene, "Held")?;
+    scene.set_transform(
+        child,
+        Transform {
+            position: Vec3::splat(18.0),
+            ..Default::default()
+        },
+    )?;
+    let scripts = f.assets.root().join("scripts");
+    fs::create_dir_all(&scripts)?;
+    fs::write(
+        scripts.join("arm.luau"),
+        r#"
+        return {
+            on_start = function(self)
+                local held = Scene.find_by_name("Held")
+                assert(held:animation() == nil)
+                local ok, err = pcall(function() self.entity:play_animation("imaginary") end)
+                assert(not ok)
+                local message = tostring(err)
+                assert(string.find(message, "imaginary"))
+                assert(string.find(message, "idle"))
+                assert(string.find(message, "bend"))
+                self.entity:play_animation("bend", 0, 1.5, false)
+                self.entity:set_animation_speed(2)
+                held:attach_to(self.entity, "Elbow")
+            end,
+            on_late_update = function(self)
+                local active = self.entity:animation()
+                assert(active.name == "bend" and active.speed == 2 and not active.loop)
+                local x, y, z = Scene.find_by_name("Held"):get_render_position()
+                State.set("held.x", x)
+                State.set("held.y", y)
+                State.set("held.z", z)
+                if Input.is_key_just_pressed("J") then
+                    Scene.find_by_name("Held"):detach()
+                end
+            end,
+        }
+    "#,
+    )?;
+    scene.set_script(arm, engine_scene::ScriptComponent::new("scripts/arm.luau"))?;
+    let uuid = scene.uuid(arm).context("animated arm UUID")?;
+    let mut simulation = f.simulation(scene);
+    simulation.tick(Duration::from_millis(80), &f.assets)?;
+    let shown = simulation
+        .scene()
+        .component::<engine_scene::RenderGlobalTransform>(child)
+        .context("attachment render transform")?
+        .0
+        .w_axis
+        .truncate();
+    assert!(
+        shown.abs_diff_eq(Vec3::new(1.0, 0.0, 0.0), 1e-5),
+        "{shown:?}"
+    );
+    for (key, value) in [
+        ("held.x", shown.x),
+        ("held.y", shown.y),
+        ("held.z", shown.z),
+    ] {
+        assert_eq!(
+            simulation.facts().get(key)?,
+            Some(&Fact::Number(f64::from(value)))
+        );
+    }
+    assert_eq!(
+        simulation.scene().world_position_now(child),
+        Some(Vec3::splat(18.0)),
+        "visual attachment leaves physics and authored transforms alone",
+    );
+    simulation.scene_mut().set_bone_attachment(
+        child,
+        engine_scene::BoneAttachment {
+            owner: uuid,
+            bone: "Elbow".into(),
+            offset: Transform {
+                position: Vec3::X,
+                ..Default::default()
+            },
+        },
+    )?;
+    simulation.tick(Duration::from_millis(80), &f.assets)?;
+    let angle = std::f32::consts::FRAC_PI_2 * 0.32;
+    let expected = Vec3::new(1.0 + angle.cos(), angle.sin(), 0.0);
+    let shown = simulation
+        .scene()
+        .component::<engine_scene::RenderGlobalTransform>(child)
+        .context("moving attachment")?
+        .0
+        .w_axis
+        .truncate();
+    assert!(
+        shown.abs_diff_eq(expected, 1e-5),
+        "{shown:?} vs {expected:?}"
+    );
+    assert_eq!(
+        simulation.facts().get("held.y")?,
+        Some(&Fact::Number(f64::from(shown.y)))
+    );
+    let mut input = InputState::default();
+    input.press(Key::J);
+    simulation.tick_with_input(Duration::from_millis(80), &f.assets, &mut input)?;
+    let detached = simulation
+        .scene()
+        .component::<engine_scene::RenderGlobalTransform>(child)
+        .context("detached render transform")?
+        .0
+        .w_axis
+        .truncate();
+    assert_eq!(detached, Vec3::splat(18.0));
+    assert!(!simulation.is_script_faulted(uuid));
+    Ok(())
+}
