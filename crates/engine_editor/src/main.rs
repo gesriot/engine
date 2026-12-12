@@ -657,6 +657,13 @@ impl EditorWindow {
                     post,
                 )
             };
+            let day_cycle = if let Some(simulation) = state.simulation() {
+                simulation.day_cycle_sample()
+            } else {
+                state.day_cycle_preview().and_then(|(_, minute)| {
+                    state.scene().active_day_cycle(f64::from(minute) * 60.0)
+                })
+            };
             let encoded = self.renderer.encode(
                 &self.gpu.device,
                 &self.gpu.queue,
@@ -668,6 +675,7 @@ impl EditorWindow {
                     camera,
                     settings,
                     post_process,
+                    day_cycle,
                 },
             );
             if let Err(error) = encoded {

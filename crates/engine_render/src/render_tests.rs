@@ -165,6 +165,7 @@ fn frame_from(
         PbrFrame {
             target: viewport.into(),
             post_process: None,
+            day_cycle: None,
             scene,
             assets,
             camera,
@@ -878,6 +879,7 @@ fn runtime_surface_tonemap_matches_editor_viewport() -> Result<()> {
         PbrFrame {
             target: PbrTarget::test_texture(&direct_view),
             post_process: None,
+            day_cycle: None,
             scene: &scene,
             assets: &assets,
             camera: ViewportCamera {

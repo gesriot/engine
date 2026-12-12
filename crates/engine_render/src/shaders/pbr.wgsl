@@ -383,6 +383,11 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> Directi
             visibility = mix(visibility, next, blend);
         }
     }
+    let strength = frame.sun_direction.w;
+    if strength < 1.0 {
+        visibility = mix(1.0, visibility, strength);
+        debug_weight *= strength;
+    }
     return DirectionalShadow(visibility, debug_tint, debug_weight);
 }
 

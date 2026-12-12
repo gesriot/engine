@@ -400,10 +400,6 @@ fn draw(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/allocation_scope.rs"]
-mod allocation_scope;
-
-#[cfg(test)]
 mod tests {
     use std::mem::{align_of, offset_of};
 
@@ -477,7 +473,7 @@ mod tests {
         for frame in 0..64 {
             let enabled = frame % 2 == 0;
             settings.bloom = if enabled { bloom } else { None };
-            let (_, counts) = allocation_scope::measure(|| {
+            let (_, counts) = crate::allocation_scope::measure(|| {
                 prepare_and_visit(black_box(settings), if enabled { 10 } else { 1 });
             });
             assert_eq!(counts, (0, 0), "warm post-process resources, frame {frame}");

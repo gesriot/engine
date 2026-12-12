@@ -100,6 +100,7 @@ fn draw(
         PbrFrame {
             target: viewport.into(),
             post_process: None,
+            day_cycle: None,
             scene,
             assets,
             camera,

@@ -209,6 +209,7 @@ fn all_collider_wireframes_follow_nonuniform_scale_rules() -> Result<()> {
             PbrFrame {
                 target: (&viewport).into(),
                 post_process: None,
+                day_cycle: None,
                 scene: &scene,
                 assets: &assets,
                 camera,

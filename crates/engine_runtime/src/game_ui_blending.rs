@@ -252,6 +252,7 @@ fn post_process_leaves_the_game_ui_colors_unchanged() -> Result<()> {
                     ..Default::default()
                 },
                 post_process,
+                day_cycle: None,
             },
         )?;
         let view = target.color_view();

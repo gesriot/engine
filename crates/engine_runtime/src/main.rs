@@ -418,6 +418,7 @@ impl GameWindow {
             .as_deref_mut()
             .and_then(|profiler| profiler.begin_frame(&self.gpu.device, &self.gpu.queue));
         let captured_gpu = timestamps.is_some();
+        let day_cycle = world.game().and_then(Simulation::day_cycle_sample);
         self.renderer.encode_with_timestamps(
             &self.gpu.device,
             &self.gpu.queue,
@@ -429,6 +430,7 @@ impl GameWindow {
                 camera,
                 settings,
                 post_process,
+                day_cycle,
             },
             timestamps,
         )?;

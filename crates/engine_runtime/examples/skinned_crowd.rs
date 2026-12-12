@@ -253,6 +253,7 @@ impl BenchmarkWindow {
                 assets: &crowd.assets,
                 camera,
                 post_process: None,
+                day_cycle: None,
                 settings: ViewportSettings {
                     msaa: true,
                     grid: false,

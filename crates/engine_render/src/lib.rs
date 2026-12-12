@@ -11,6 +11,9 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
+#[cfg(test)]
+#[path = "../tests/support/allocation_scope.rs"]
+mod allocation_scope;
 mod batch;
 mod benchmark_support;
 mod cache;
@@ -21,6 +24,8 @@ mod collider_wire;
 mod culling;
 #[cfg(test)]
 mod culling_tests;
+#[cfg(test)]
+mod day_cycle_tests;
 mod frame_packing;
 #[cfg(test)]
 mod gltf_tests;

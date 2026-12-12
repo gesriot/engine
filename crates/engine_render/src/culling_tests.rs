@@ -90,6 +90,7 @@ fn frustum_modes_match_and_batch_instances() -> Result<()> {
             PbrFrame {
                 target: (&target).into(),
                 post_process: None,
+                day_cycle: None,
                 scene: &scene,
                 assets: &assets,
                 camera,

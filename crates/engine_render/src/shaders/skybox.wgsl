@@ -32,13 +32,36 @@ fn vs_main(@builtin(vertex_index) index: u32) -> SkyVertex {
     return SkyVertex(vec4<f32>(position, 1.0, 1.0), position);
 }
 
+// The built-in cube contains only a vertical ambient gradient. Add an
+// analytic celestial disc to its visible image, keeping its diffuse and
+// rough-specular maps cached; the moving key light supplies direct shading.
+fn cycle_sky(ray: vec3<f32>, ambient: vec3<f32>) -> vec3<f32> {
+    let daylight = frame.environment.z;
+    let base = ambient * mix(vec3<f32>(0.53, 0.65, 1.0), vec3<f32>(1.0), daylight);
+    let key = frame.sun_illuminance.rgb;
+    let lux = max(key.r, max(key.g, key.b));
+    let hue = key / max(lux, 1e-6);
+    let chord = distance(ray, -frame.sun_direction.xyz);
+    // Radii in unit-sphere chord length (about 0.57° and 0.75°).
+    let radius = mix(0.010, 0.013, daylight);
+    let disc = 1.0 - smoothstep(radius * 0.62, radius, chord);
+    let glow = 1.0 - smoothstep(radius, mix(0.070, 0.19, daylight), chord);
+    // Stylized apparent radiance, not a second lighting source. The stronger
+    // moon conversion preserves a readable disc even at low nighttime lux.
+    let body = min(lux * mix(3000.0, 5.0, daylight), mix(950.0, 12000.0, daylight));
+    return base + hue * body * (disc + glow * 0.055) * frame.sun_direction.w;
+}
+
 @fragment
 fn fs_main(fragment: SkyVertex) -> @location(0) vec4<f32> {
     let point = frame.inverse_view_projection * vec4<f32>(fragment.ndc, 1.0, 1.0);
     let ray_delta = point.xyz - frame.eye_exposure.xyz * point.w;
     let ray = normalize(ray_delta);
-    let exposed = textureSampleLevel(sky, sky_sampler, ray, 0.0).rgb
-        * (frame.environment.x * frame.eye_exposure.w);
+    let sky_sample = textureSampleLevel(sky, sky_sampler, ray, 0.0).rgb;
+    var exposed = sky_sample * (frame.environment.x * frame.eye_exposure.w);
+    if frame.environment.w > 0.0 {
+        exposed = cycle_sky(ray, sky_sample * frame.environment.x) * frame.eye_exposure.w;
+    }
     let color = clamp(exposed, vec3<f32>(0.0), vec3<f32>(65504.0));
     let density = frame.fog_color_density.w;
     if density > 0.0 {

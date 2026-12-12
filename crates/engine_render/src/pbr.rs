@@ -9,7 +9,7 @@ use std::{
 use bytemuck::{Pod, Zeroable};
 use engine_assets::{AssetServer, EnvironmentMapData, Handle};
 use engine_core::{Aabb, Frustum};
-use engine_scene::{Entity, EnvironmentComponent, LightKind, PostProcess, Scene};
+use engine_scene::{DayCycleSample, Entity, EnvironmentComponent, LightKind, PostProcess, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use crate::{
@@ -185,6 +185,9 @@ pub struct PbrFrame<'a> {
     pub settings: ViewportSettings,
     /// Effect settings from the camera being rendered, or from Edit preview.
     pub post_process: Option<PostProcess>,
+    /// Derived in the host from the clock and the first directional light's DayCycle.
+    /// This overrides rendering only, not the authored light or its transform.
+    pub day_cycle: Option<DayCycleSample>,
 }
 
 #[repr(C, align(16))]
@@ -193,8 +196,10 @@ pub(crate) struct Frame {
     view_projection: [[f32; 4]; 4],
     inverse_view_projection: [[f32; 4]; 4],
     eye_exposure: [f32; 4],
+    // Direction of travel in xyz, shadow strength in w.
     sun_direction: [f32; 4],
     sun_illuminance: [f32; 4],
+    // Intensity, maximum specular LOD, daylight blend, procedural cycle flag.
     environment: [f32; 4],
     counts: [u32; 4],
     shadow_view_projections: [[[f32; 4]; 4]; CASCADE_COUNT],
@@ -1136,8 +1141,18 @@ impl PbrRenderer {
         let prep_start = Instant::now();
         let (environment_handle, intensity, map) =
             self.select_environment(frame.scene, frame.assets);
-        let mut uniforms =
-            self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
+        let mut uniforms = collect_frame(
+            frame.scene,
+            frame.camera,
+            frame.settings,
+            FrameEnvironment {
+                intensity,
+                procedural: environment_handle == frame.assets.procedural_sky(),
+            },
+            frame.day_cycle,
+            &mut self.points,
+            &mut self.warned_directionals,
+        )?;
         uniforms.fog_color_density = post.fog_color_density;
         uniforms.fog_start = post.fog_start;
         let candidate_start = Instant::now();
@@ -1485,7 +1500,11 @@ impl PbrRenderer {
         let distance = frame.settings.shadow_distance;
         let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
         let illuminance = Vec4::from_array(uniforms.sun_illuminance).truncate();
-        if !distance.is_finite() || distance <= 0.0 || illuminance.max_element() <= 0.0 {
+        if !distance.is_finite()
+            || distance <= 0.0
+            || illuminance.max_element() <= 0.0
+            || uniforms.sun_direction[3] <= 0.0
+        {
             return Ok(Duration::ZERO);
         }
         let culling_start = Instant::now();
@@ -1647,58 +1666,6 @@ impl PbrRenderer {
         }
     }
 
-    fn collect_frame(
-        &mut self,
-        scene: &Scene,
-        camera: ViewportCamera,
-        settings: ViewportSettings,
-        intensity: f32,
-    ) -> Result<Frame, RenderError> {
-        self.points.clear();
-        let mut sun = None;
-        scene.visit_render_lights(|pose, light| match light.kind {
-            LightKind::Directional => {
-                if sun.is_none() {
-                    let direction = pose.0.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
-                    sun = Some((direction, light.color * light.intensity));
-                } else if !self.warned_directionals {
-                    self.warned_directionals = true;
-                    tracing::warn!(
-                        "Multiple directional lights; only the first in hierarchy order is used"
-                    );
-                }
-            }
-            LightKind::Point { range } if range.is_finite() && range > 0.0 => {
-                self.points.push(PointData {
-                    position_range: pose.0.w_axis.truncate().extend(range).to_array(),
-                    intensity: (light.color * light.intensity).extend(0.0).to_array(),
-                });
-            }
-            LightKind::Point { .. } => {}
-        });
-        let (direction, illuminance) = sun.unwrap_or((Vec3::NEG_Z, Vec3::ZERO));
-        let count =
-            u32::try_from(self.points.len()).map_err(|_| RenderError::Capacity("point lights"))?;
-        let exposure = 1.0 / (1.2 * settings.ev100.exp2());
-        Ok(Frame {
-            view_projection: camera.view_projection.to_cols_array_2d(),
-            inverse_view_projection: camera.view_projection.inverse().to_cols_array_2d(),
-            eye_exposure: camera.position.extend(exposure).to_array(),
-            sun_direction: direction.extend(0.0).to_array(),
-            sun_illuminance: illuminance.extend(0.0).to_array(),
-            environment: [intensity, IblBaker::SPECULAR_MAX_LOD, 0.0, 0.0],
-            counts: [count, 0, 0, 0],
-            shadow_view_projections: [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
-            shadow_cascade_end: [0.0; 4],
-            shadow_blend_start: [0.0; 4],
-            shadow_bias: [[0.0; 4]; CASCADE_COUNT],
-            shadow_view_forward: [0.0; 4],
-            shadow_options: [0; 4],
-            fog_color_density: [0.0; 4],
-            fog_start: [0.0; 4],
-        })
-    }
-
     #[cfg(test)]
     pub(crate) fn tonemap_for_test(
         &mut self,
@@ -1711,6 +1678,85 @@ impl PbrRenderer {
         self.tonemap
             .encode(device, encoder, &group, target.into(), None);
     }
+}
+
+#[derive(Clone, Copy)]
+struct FrameEnvironment {
+    intensity: f32,
+    procedural: bool,
+}
+
+fn collect_frame(
+    scene: &Scene,
+    camera: ViewportCamera,
+    settings: ViewportSettings,
+    environment: FrameEnvironment,
+    day_cycle: Option<DayCycleSample>,
+    points: &mut Vec<PointData>,
+    warned_directionals: &mut bool,
+) -> Result<Frame, RenderError> {
+    points.clear();
+    let mut sun = None;
+    scene.visit_render_lights(|pose, light| match light.kind {
+        LightKind::Directional => {
+            if sun.is_none() {
+                let direction = pose.0.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
+                sun = Some((direction, light.color * light.intensity));
+            } else if !*warned_directionals {
+                *warned_directionals = true;
+                tracing::warn!(
+                    "Multiple directional lights; only the first in hierarchy order is used"
+                );
+            }
+        }
+        LightKind::Point { range } if range.is_finite() && range > 0.0 => {
+            points.push(PointData {
+                position_range: pose.0.w_axis.truncate().extend(range).to_array(),
+                intensity: (light.color * light.intensity).extend(0.0).to_array(),
+            });
+        }
+        LightKind::Point { .. } => {}
+    });
+    // A supplied sample belongs to the first directional light selected above.
+    // Leaving the light out of the scene also removes the cycle from this frame.
+    let day_cycle = sun.and(day_cycle);
+    let (direction, illuminance) = day_cycle.map_or_else(
+        || sun.unwrap_or((Vec3::NEG_Z, Vec3::ZERO)),
+        |sample| (sample.direction, sample.color * sample.illuminance),
+    );
+    let [intensity, sun_weight, procedural_cycle] =
+        day_cycle.map_or([environment.intensity, 0.0, 0.0], |sample| {
+            [
+                (environment.intensity * sample.environment).min(f32::MAX),
+                sample.sun_weight,
+                if environment.procedural { 1.0 } else { 0.0 },
+            ]
+        });
+    let shadow_strength = day_cycle.map_or(1.0, |sample| sample.shadow_strength);
+    let count = u32::try_from(points.len()).map_err(|_| RenderError::Capacity("point lights"))?;
+    let exposure = 1.0 / (1.2 * settings.ev100.exp2());
+    Ok(Frame {
+        view_projection: camera.view_projection.to_cols_array_2d(),
+        inverse_view_projection: camera.view_projection.inverse().to_cols_array_2d(),
+        eye_exposure: camera.position.extend(exposure).to_array(),
+        sun_direction: direction.extend(shadow_strength).to_array(),
+        sun_illuminance: illuminance.extend(0.0).to_array(),
+        environment: [
+            intensity,
+            IblBaker::SPECULAR_MAX_LOD,
+            sun_weight,
+            procedural_cycle,
+        ],
+        counts: [count, 0, 0, 0],
+        shadow_view_projections: [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
+        shadow_cascade_end: [0.0; 4],
+        shadow_blend_start: [0.0; 4],
+        shadow_bias: [[0.0; 4]; CASCADE_COUNT],
+        shadow_view_forward: [0.0; 4],
+        shadow_options: [0; 4],
+        fog_color_density: [0.0; 4],
+        fog_start: [0.0; 4],
+    })
 }
 
 fn prepare_pair(
@@ -1760,6 +1806,59 @@ pub(crate) mod tests {
             assert_eq!(member.name.as_deref(), Some(field));
             assert_eq!(member.offset as usize, offset, "{name}.{field}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn warmed_day_cycle_frame_preparation_does_not_allocate() -> anyhow::Result<()> {
+        let mut scene = Scene::new();
+        let directional = scene.spawn()?;
+        scene.set_light(directional, engine_scene::LightComponent::default())?;
+        scene.set_day_cycle(directional, engine_scene::DayCycle::default())?;
+        for _ in 0..24 {
+            let point = scene.spawn()?;
+            scene.set_light(point, engine_scene::LightComponent::point())?;
+        }
+        scene.propagate_transforms();
+        let mut points = Vec::new();
+        let mut warned_directionals = false;
+        let environment = FrameEnvironment {
+            intensity: 400.0,
+            procedural: true,
+        };
+        let camera = ViewportCamera {
+            view_projection: Mat4::IDENTITY,
+            position: Vec3::ZERO,
+        };
+        let mut prepare = |seconds: f64| {
+            let sample = scene
+                .day_cycle_sample(directional, seconds)
+                .expect("fixture light has a valid day cycle");
+            collect_frame(
+                &scene,
+                camera,
+                ViewportSettings::default(),
+                environment,
+                Some(sample),
+                &mut points,
+                &mut warned_directionals,
+            )
+        };
+
+        // Warm both the point-light buffer and the render entity cache.
+        let _ = prepare(0.0)?;
+        for minute in 0..96 {
+            let (frame, counts) = crate::allocation_scope::measure(|| {
+                std::hint::black_box(prepare(f64::from(minute) * 900.0))
+            });
+            assert_eq!(frame?.counts[0], 24);
+            assert_eq!(counts, (0, 0), "warm frame at a changed clock reading");
+        }
+        let midnight = prepare(0.0)?;
+        let noon = prepare(12.0 * 3600.0)?;
+        assert!(noon.environment[0] > midnight.environment[0]);
+        assert_ne!(noon.sun_direction[..3], midnight.sun_direction[..3]);
+        assert_eq!(noon.environment[3], 1.0);
         Ok(())
     }
 

@@ -107,6 +107,7 @@ fn one_sided_cube_with_negative_x_scale_is_mirrored() -> Result<()> {
             PbrFrame {
                 target: (&viewport).into(),
                 post_process: None,
+                day_cycle: None,
                 scene,
                 assets: &assets,
                 camera,

@@ -94,6 +94,7 @@ impl Fixture {
                     ..Default::default()
                 },
                 post_process: effects,
+                day_cycle: None,
             },
         )?;
         read_rgba8(&self.gpu, encoder, self.viewport.color_texture())

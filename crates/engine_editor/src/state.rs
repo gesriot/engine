@@ -72,6 +72,7 @@ pub(crate) struct EditorState {
     scene_path: Option<AssetPath>,
     dirty: bool,
     scene_revision: u64,
+    day_cycle_preview: Option<(Uuid, u16)>,
     asset_cache_revision: u64,
     pub(crate) assets: AssetServer,
     pub(crate) components: ComponentRegistry,
@@ -117,6 +118,7 @@ impl EditorState {
             scene_path: None,
             dirty: false,
             scene_revision: 0,
+            day_cycle_preview: None,
             asset_cache_revision: 0,
             assets,
             components: ComponentRegistry::new(),
@@ -231,6 +233,7 @@ impl EditorState {
             if self.audio_enabled {
                 simulation.enable_audio(self.assets.root());
             }
+            self.day_cycle_preview = None;
             self.runtime = Some(PlaySession {
                 simulation,
                 paused: false,
@@ -361,6 +364,7 @@ impl EditorState {
         self.editor_scene = scene;
         self.scene_path = path;
         self.selected = None;
+        self.day_cycle_preview = None;
         self.placement.group.clear();
         self.placement.range_anchor = None;
         self.dirty = false;
@@ -370,6 +374,35 @@ impl EditorState {
         self.advance_scene_revision();
         // The window owns GPU resources and observes each successful reset.
         self.asset_cache_revision = self.asset_cache_revision.wrapping_add(1);
+    }
+
+    /// The preview is editor view state, not a component or project clock edit.
+    /// The active renderer uses the first directional light.
+    pub(crate) fn day_cycle_preview(&self) -> Option<(Uuid, u16)> {
+        self.day_cycle_preview
+            .filter(|&(uuid, _)| self.can_preview_day_cycle(uuid))
+    }
+
+    pub(crate) fn can_preview_day_cycle(&self, uuid: Uuid) -> bool {
+        self.mode() == EditorMode::Edit
+            && self.editor_scene.first_render_directional_uuid() == Some(uuid)
+            && self
+                .editor_scene
+                .entity_by_uuid(uuid)
+                .is_some_and(|entity| self.editor_scene.day_cycle(entity).is_some())
+    }
+
+    pub(crate) fn set_day_cycle_preview(&mut self, uuid: Uuid, minute: Option<u16>) {
+        if let Some(minute) = minute {
+            if minute < 24 * 60 && self.can_preview_day_cycle(uuid) {
+                self.day_cycle_preview = Some((uuid, minute));
+            }
+        } else if self
+            .day_cycle_preview
+            .is_some_and(|(owner, _)| owner == uuid)
+        {
+            self.day_cycle_preview = None;
+        }
     }
 
     pub(crate) fn asset_cache_revision(&self) -> u64 {
@@ -416,6 +449,9 @@ impl EditorState {
     }
 
     pub(crate) fn reconcile_selection(&mut self) {
+        if self.day_cycle_preview.is_some() && self.day_cycle_preview().is_none() {
+            self.day_cycle_preview = None;
+        }
         let mut group = std::mem::take(&mut self.placement.group);
         if group.last().copied() != self.selected {
             group.clear();
@@ -696,6 +732,9 @@ impl EditorState {
             None => &mut self.editor_scene,
         };
         entry.remove(scene, entity)?;
+        if component == "DayCycle" {
+            self.set_day_cycle_preview(uuid, None);
+        }
         self.push(EditorCommand::RemoveComponent {
             entity: uuid,
             component,
@@ -809,6 +848,71 @@ mod tests {
             rotation: Quat::from_rotation_x(0.31),
             scale: Vec3::new(0.75, 1.25, 0.5),
         }
+    }
+
+    #[test]
+    fn daylight_preview_leaves_serialized_scene_dirtiness_and_undo_unchanged() -> Result<()> {
+        let mut state = EditorState::new(LogBuffer::new(8))?;
+        let (sun, uuid) = spawn_pose(state.scene_mut(), None, fixture_local())?;
+        let (other, other_id) = spawn_pose(state.scene_mut(), None, Transform::default())?;
+        for entity in [sun, other] {
+            state
+                .scene_mut()
+                .set_light(entity, engine_scene::LightComponent::directional())?;
+            state
+                .scene_mut()
+                .set_day_cycle(entity, engine_scene::DayCycle::default())?;
+        }
+        let encode = |state: &EditorState| -> Result<String> {
+            Ok(SceneFile::from_scene(
+                state.scene(),
+                &SerializeContext {
+                    assets: &state.assets,
+                },
+                &state.components,
+            )?
+            .to_ron()?)
+        };
+        let authored = encode(&state)?;
+        let revision = state.scene_revision();
+        state.set_day_cycle_preview(other_id, Some(360));
+        assert_eq!(
+            state.day_cycle_preview(),
+            None,
+            "only the active light renders"
+        );
+        state.set_day_cycle_preview(uuid, Some(720));
+        assert_eq!(state.day_cycle_preview(), Some((uuid, 720)));
+        state.set_day_cycle_preview(uuid, Some(1_440));
+        assert_eq!(state.day_cycle_preview(), Some((uuid, 720)));
+        state.set_day_cycle_preview(uuid, Some(1_439));
+        assert_eq!(state.day_cycle_preview(), Some((uuid, 1_439)));
+        assert_eq!(state.scene_revision(), revision);
+        assert_eq!(encode(&state)?, authored);
+        assert!(!state.is_dirty());
+        assert!(!state.undo.can_undo());
+
+        state.set_day_cycle_preview(uuid, None);
+        assert_eq!(state.day_cycle_preview(), None);
+        state.set_day_cycle_preview(uuid, Some(0));
+        state.play()?;
+        assert_eq!(state.day_cycle_preview(), None);
+        state.stop();
+        assert_eq!(state.day_cycle_preview(), None);
+        assert_eq!(encode(&state)?, authored);
+
+        state.set_day_cycle_preview(uuid, Some(720));
+        state
+            .scene_mut()
+            .set_light(sun, engine_scene::LightComponent::point())?;
+        assert_eq!(
+            state.day_cycle_preview(),
+            None,
+            "point lights cannot preview"
+        );
+        state.new_scene()?;
+        assert_eq!(state.day_cycle_preview(), None);
+        Ok(())
     }
 
     #[test]

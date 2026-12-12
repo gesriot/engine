@@ -56,6 +56,7 @@ fn draw(
         PbrFrame {
             target: target.into(),
             post_process: None,
+            day_cycle: None,
             scene,
             assets,
             camera,

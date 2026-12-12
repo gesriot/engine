@@ -3,15 +3,16 @@ use egui::{ComboBox, DragValue, Response, Ui};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioSource, BoneAttachment, CameraComponent, CharacterController, ColliderComponent,
-    ColliderShape, EnvironmentComponent, Interactable, Interactor, LightComponent, LightKind,
-    MeshComponent, PostProcess, Resident, RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag,
-    Transform, Uuid, Waypoint,
+    ColliderShape, DayCycle, EnvironmentComponent, Interactable, Interactor, LightComponent,
+    LightKind, MeshComponent, PostProcess, Resident, RigidBodyComponent, RigidBodyKind,
+    ScriptComponent, Tag, Transform, Uuid, Waypoint,
 };
 use glam::{EulerRot, Quat, Vec3};
 
 use crate::state::EditorState;
 
 mod animation;
+mod day_cycle;
 mod navigation;
 mod post_process;
 mod script_props;
@@ -23,7 +24,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 19],
+    entries: [InspectorEntry; 20],
 }
 
 impl Default for InspectorRegistry {
@@ -53,6 +54,10 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "LightComponent",
                     draw: draw_light,
+                },
+                InspectorEntry {
+                    name: "DayCycle",
+                    draw: day_cycle::draw,
                 },
                 InspectorEntry {
                     name: "EnvironmentComponent",
@@ -127,6 +132,7 @@ pub(crate) struct InspectorSession {
     audio_path: Option<(Uuid, String, String)>,
     waypoint_name: Option<(Uuid, String, String)>,
     resident_schedule: Option<(Uuid, String, String)>,
+    day_cycle: Option<day_cycle::Draft>,
 }
 
 #[derive(Default)]
@@ -227,6 +233,7 @@ enum Update {
     Camera(CameraComponent),
     PostProcess(PostProcess),
     Light(LightComponent),
+    DayCycle(DayCycle),
     Mesh(ron::Value),
     Environment(ron::Value),
     EnvironmentIntensity(f32),
@@ -265,6 +272,13 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                 if name == "PostProcess" && state.scene().component::<CameraComponent>(entity).is_none() {
                     continue;
                 }
+                if name == "DayCycle"
+                    && (state.mode() != crate::state::EditorMode::Edit
+                        || !state.scene().component::<LightComponent>(entity)
+                            .is_some_and(|light| light.kind == LightKind::Directional))
+                {
+                    continue;
+                }
                 if state
                     .components
                     .get(name)
@@ -297,8 +311,10 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.strong(entry.name);
+                    let removable = entry.name != "Transform"
+                        && (entry.name != "DayCycle" || state.mode() == crate::state::EditorMode::Edit);
                     remove = ui
-                        .add_enabled(entry.name != "Transform", egui::Button::new("Remove"))
+                        .add_enabled(removable, egui::Button::new("Remove"))
                         .clicked();
                 });
                 if !remove {
@@ -325,6 +341,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Camera(value) => state.scene_mut().set_camera(entity, value)?,
                     Update::PostProcess(value) => state.scene_mut().set_post_process(entity, value)?,
                     Update::Light(value) => state.scene_mut().set_light(entity, value)?,
+                    Update::DayCycle(value) => state.scene_mut().set_day_cycle(entity, value)?,
                     Update::Mesh(value) | Update::Environment(value) => {
                         state.deserialize(uuid, entry.name, &value)?
                     }
