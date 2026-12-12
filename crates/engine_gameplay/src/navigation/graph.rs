@@ -127,13 +127,26 @@ impl WaypointGraph {
             |&index| distance(self.vertices[index].position, self.vertices[goal].position),
             |&index| index == goal,
         )?;
-        Some(Route {
-            points: indices
-                .into_iter()
-                .map(|index| self.vertices[index].position)
-                .collect(),
-            next: 0,
-        })
+        let points: Vec<_> = indices
+            .into_iter()
+            .map(|index| self.vertices[index].position)
+            .collect();
+        // On restore or retry, the nearest vertex may be behind a walker
+        // that is already on the first leg. Resume along that leg rather
+        // than making them backtrack to the vertex we used to enter A*.
+        let next = if let [first, second, ..] = points.as_slice() {
+            let leg = (*second - *first).xz();
+            let offset = (from - *first).xz();
+            let fraction = offset.dot(leg) / leg.length_squared();
+            usize::from(
+                fraction > 0.0
+                    && fraction < 1.0
+                    && (offset - fraction * leg).length_squared() <= 0.4_f32.powi(2),
+            )
+        } else {
+            0
+        };
+        Some(Route { points, next })
     }
 
     fn index(&self, uuid: Uuid) -> Option<usize> {

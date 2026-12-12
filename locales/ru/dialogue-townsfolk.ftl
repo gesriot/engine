@@ -1,5 +1,6 @@
 dialogue-townsfolk-affairs = Что вам нужно узнать?
 dialogue-townsfolk-chatter = Иногда по вечерам фонтан шумит громче всей улицы.
+dialogue-townsfolk-chatter-night = Говорите тише. В ночном дозоре слышен каждый шаг.
 dialogue-townsfolk-choice-affairs = Дела
 dialogue-townsfolk-choice-back = Назад
 dialogue-townsfolk-choice-chatter = Болтовня

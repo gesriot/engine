@@ -549,33 +549,25 @@
             uuid: "00000000-0000-0000-0000-0000000003f5",
             parent: None,
             components: {
-                "Animator": {
-                    "autoplay": true,
-                    "clip": "idle",
-                    "looping": true,
-                    "model": Some("models/skinned_townsfolk.glb"),
-                    "node": 0,
-                    "skin": 0,
-                    "speed": 1.0,
-                },
-                "ColliderComponent": {
-                    "friction": 0.5,
-                    "is_sensor": false,
-                    "restitution": 0.0,
-                    "shape": {
-                        "half_height": 0.45,
-                        "kind": "Capsule",
-                        "radius": 0.3,
-                    },
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.5,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
                 },
                 "Interactable": {
                     "hint": "save-demo-talk-hint",
                     "range": 2.2,
                     "verb": "save-demo-talk",
                 },
-                "MeshComponent": {
-                    "material": "models/skinned_townsfolk.glb#mat0",
-                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
+                "Resident": {
+                    "arrival_radius": 0.17,
+                    "schedule": "schedules/guard.schedule.ron",
+                    "speed": 1.35,
+                    "walk_clip": Some("walk"),
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_townsfolk.luau",
@@ -617,7 +609,7 @@
         ),
         (
             uuid: "00000000-0000-0000-0000-0000000003f6",
-            parent: None,
+            parent: Some("00000000-0000-0000-0000-0000000003f5"),
             components: {
                 "Animator": {
                     "autoplay": true,
@@ -627,26 +619,55 @@
                     "node": 0,
                     "skin": 0,
                     "speed": 1.0,
-                    "start_time": 0.6,
                 },
-                "ColliderComponent": {
-                    "friction": 0.5,
-                    "is_sensor": false,
-                    "restitution": 0.0,
-                    "shape": {
-                        "half_height": 0.45,
-                        "kind": "Capsule",
-                        "radius": 0.3,
-                    },
+                "MeshComponent": {
+                    "material": "models/skinned_townsfolk.glb#mat0",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
+                },
+                "Tag": "Town guard model",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        1.0,
+                        0.0,
+                        -4.371139e-8,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f7",
+            parent: None,
+            components: {
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.5,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
                 },
                 "Interactable": {
                     "hint": "save-demo-talk-hint",
                     "range": 2.2,
                     "verb": "save-demo-talk",
                 },
-                "MeshComponent": {
-                    "material": "models/skinned_townsfolk.glb#mat1",
-                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
+                "Resident": {
+                    "arrival_radius": 0.17,
+                    "schedule": "schedules/citizen.schedule.ron",
+                    "speed": 1.35,
+                    "walk_clip": Some("walk"),
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_townsfolk.luau",
@@ -687,7 +708,46 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000003f7",
+            uuid: "00000000-0000-0000-0000-0000000003f8",
+            parent: Some("00000000-0000-0000-0000-0000000003f7"),
+            components: {
+                "Animator": {
+                    "autoplay": true,
+                    "clip": "idle",
+                    "looping": true,
+                    "model": Some("models/skinned_townsfolk.glb"),
+                    "node": 0,
+                    "skin": 0,
+                    "speed": 1.0,
+                    "start_time": 0.6,
+                },
+                "MeshComponent": {
+                    "material": "models/skinned_townsfolk.glb#mat1",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
+                },
+                "Tag": "Town citizen model",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        1.0,
+                        0.0,
+                        -4.371139e-8,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f9",
             parent: None,
             components: {
                 "LightComponent": {
@@ -723,7 +783,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000003f8",
+            uuid: "00000000-0000-0000-0000-0000000003fa",
             parent: None,
             components: {
                 "ScriptComponent": {
@@ -757,7 +817,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000003f9",
+            uuid: "00000000-0000-0000-0000-0000000003fb",
             parent: None,
             components: {
                 "BoneAttachment": {
@@ -780,7 +840,7 @@
                             0.105,
                         ],
                     },
-                    "owner": "00000000-0000-0000-0000-0000000003f5",
+                    "owner": "00000000-0000-0000-0000-0000000003f6",
                 },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat5",
@@ -808,8 +868,8 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000003fa",
-            parent: Some("00000000-0000-0000-0000-0000000003f9"),
+            uuid: "00000000-0000-0000-0000-0000000003fc",
+            parent: Some("00000000-0000-0000-0000-0000000003fb"),
             components: {
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat3",
@@ -837,8 +897,8 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-0000000003fb",
-            parent: Some("00000000-0000-0000-0000-0000000003f9"),
+            uuid: "00000000-0000-0000-0000-0000000003fd",
+            parent: Some("00000000-0000-0000-0000-0000000003fb"),
             components: {
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat3",
@@ -862,6 +922,504 @@
                         0.18,
                         1.25,
                     ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003fe",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Crossing wall, door side",
+                "Transform": {
+                    "position": [
+                        0.825,
+                        0.35,
+                        0.36,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.85,
+                        0.7,
+                        0.28,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003ff",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Crossing wall, street side",
+                "Transform": {
+                    "position": [
+                        0.825,
+                        0.35,
+                        2.64,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.85,
+                        0.7,
+                        0.28,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000400",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: fountain",
+                "Transform": {
+                    "position": [
+                        -3.1,
+                        0.0,
+                        0.25,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000401",
+                    ],
+                    "name": "fountain",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000401",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: west_turn",
+                "Transform": {
+                    "position": [
+                        -3.1,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000400",
+                        "00000000-0000-0000-0000-000000000402",
+                        "00000000-0000-0000-0000-00000000040b",
+                    ],
+                    "name": "west_turn",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000402",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: west_gate",
+                "Transform": {
+                    "position": [
+                        -2.0,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000401",
+                        "00000000-0000-0000-0000-000000000403",
+                    ],
+                    "name": "west_gate",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000403",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: crossing_west",
+                "Transform": {
+                    "position": [
+                        -0.5,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000402",
+                        "00000000-0000-0000-0000-000000000404",
+                    ],
+                    "name": "crossing_west",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000404",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: crossing",
+                "Transform": {
+                    "position": [
+                        0.825,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000403",
+                        "00000000-0000-0000-0000-000000000405",
+                    ],
+                    "name": "crossing",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000405",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: crossing_east",
+                "Transform": {
+                    "position": [
+                        1.6,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000404",
+                        "00000000-0000-0000-0000-000000000406",
+                    ],
+                    "name": "crossing_east",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000406",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: square",
+                "Transform": {
+                    "position": [
+                        2.1,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000405",
+                        "00000000-0000-0000-0000-000000000407",
+                    ],
+                    "name": "square",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000407",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: east_turn",
+                "Transform": {
+                    "position": [
+                        3.4,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000406",
+                        "00000000-0000-0000-0000-000000000408",
+                    ],
+                    "name": "east_turn",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000408",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: east_watch",
+                "Transform": {
+                    "position": [
+                        4.8,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000407",
+                        "00000000-0000-0000-0000-000000000409",
+                    ],
+                    "name": "east_watch",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000409",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: east_corner",
+                "Transform": {
+                    "position": [
+                        4.8,
+                        0.0,
+                        -1.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000408",
+                        "00000000-0000-0000-0000-00000000040a",
+                    ],
+                    "name": "east_corner",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000040a",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: east_market",
+                "Transform": {
+                    "position": [
+                        4.8,
+                        0.0,
+                        -2.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000409",
+                    ],
+                    "name": "east_market",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000040b",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: west_corner",
+                "Transform": {
+                    "position": [
+                        -4.65,
+                        0.0,
+                        1.5,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-000000000401",
+                        "00000000-0000-0000-0000-00000000040c",
+                    ],
+                    "name": "west_corner",
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000040c",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: west_watch",
+                "Transform": {
+                    "position": [
+                        -4.65,
+                        0.0,
+                        -1.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "links": [
+                        "00000000-0000-0000-0000-00000000040b",
+                    ],
+                    "name": "west_watch",
                 },
             },
         ),

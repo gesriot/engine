@@ -670,3 +670,96 @@ fn shipped_dialogue_repeats_separately_and_restores_an_edited_journal() -> Resul
     assert!(journal_has_status(&demo, "Done", "Завершено"));
     Ok(())
 }
+
+#[test]
+fn shipped_demo_bracket_advances_hud_and_night_changes_guard_chatter() -> Result<()> {
+    use engine_ui::{UiEvent, Widget};
+
+    let _demo = DEMO_TEST
+        .lock()
+        .expect("demo test lock must not be poisoned");
+    let project = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
+    let temp = tempfile::tempdir()?;
+    let store = SlotStore::new(temp.path().into(), project.id().into());
+    let mut demo = DemoRun::start(&project, store)?;
+
+    let displays = |demo: &DemoRun, panel_prefix: &str, phrase: &str| {
+        demo.simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .filter(|panel| panel.id.starts_with(panel_prefix))
+            .flat_map(|panel| panel.widgets())
+            .any(|widget| matches!(widget, Widget::Text(value) if value.contains(phrase)))
+    };
+
+    demo.tick()?;
+    assert!(displays(&demo, "counters", "Day 1, 08:00"));
+    for _ in 0..12 {
+        demo.tap(Key::BracketRight)?;
+        demo.tick()?;
+    }
+    assert!(displays(&demo, "counters", "Day 1, 20:00"));
+    demo.use_target("Town guard")?;
+    demo.tick()?;
+    for button in ["next", "choice-chatter"] {
+        let panel = demo
+            .simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .find(|panel| panel.id.starts_with("dialogue:"))
+            .context("dialogue panel missing")?;
+        let widget = panel.widget_id(button);
+        demo.simulation
+            .presentation_mut()
+            .events
+            .insert(widget, UiEvent::Click);
+        demo.tick()?;
+        demo.tick()?;
+    }
+    assert!(displays(&demo, "dialogue:", "On the night watch"));
+    Ok(())
+}
+
+#[test]
+fn shipped_morning_routes_reach_opposite_ends_and_return_to_idle() -> Result<()> {
+    let _demo = DEMO_TEST
+        .lock()
+        .expect("demo test lock must not be poisoned");
+    let project = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
+    let temp = tempfile::tempdir()?;
+    let store = SlotStore::new(temp.path().into(), project.id().into());
+    let mut demo = DemoRun::start(&project, store)?;
+    for _ in 0..540 {
+        demo.tick()?;
+    }
+    for (name, point, goal) in [
+        ("Town guard", "square", Vec2::new(2.1, 1.5)),
+        ("Town citizen", "fountain", Vec2::new(-3.1, 0.25)),
+    ] {
+        let entity = demo.entity(name)?;
+        let uuid = demo.scene().uuid(entity).context("resident UUID")?;
+        let state = demo
+            .simulation
+            .resident(uuid)
+            .context("resident progress")?;
+        let position = demo.position(name)?.xz();
+        assert_eq!(state.point, Some(point));
+        assert!(
+            !state.moving && position.distance(goal) < 0.22,
+            "{name} stopped at {position:?}, expected {goal:?}"
+        );
+        let visual = demo.entity(&format!("{name} model"))?;
+        assert_eq!(
+            demo.scene()
+                .animation(visual)
+                .context("visual playback")?
+                .name,
+            "idle"
+        );
+    }
+    Ok(())
+}

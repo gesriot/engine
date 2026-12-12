@@ -205,6 +205,44 @@ cargo run --release --locked -p engine_runtime --example skinned_crowd -- --coun
 
 See [BENCHMARKS.md](BENCHMARKS.md#v2-8-скелетная-анимация) for the 1080p benchmark procedure.
 
+### Clocks and resident schedules
+
+Open `assets/scenes/save_demo.ron` in a fresh game. Both NPCs walk across the
+same passage in opposite directions at 08:00 and 20:00. The HUD uses the
+current game language; `]` advances one hour. To watch the evening walk,
+advance to 19:00 and let the clock run through 20:00. An explicit time jump
+past the change places scheduled residents at their new activity instead.
+At night the guard has a different Chatter line.
+
+The optional manifest field `clock: (day: 1, time: "08:00", scale: 30.0)`
+sets the starting time and game seconds per real second. Lua reads
+`Clock.time()`, `Clock.scale()`, and the read-only facts `time.day`,
+`time.hour`, and `time.minute`. `Clock.set_scale(0)` freezes normal time;
+`Clock.advance(hours)` explicitly jumps forward. Game pause and editor
+Pause freeze fixed steps.
+
+Place uniquely named Waypoints at foot height. Turn on **Waypoints** in
+the Edit toolbar to see the graph; select two markers and choose **Link**
+or **Unlink** (one Undo). Assign a root CharacterController and Resident
+with a schedule relative to the assets root. For example:
+
+```ron
+(version: 1, entries: [
+    (at: "08:00", point: "fountain", activity: "chat"),
+    (at: "20:00", point: "home", activity: "rest"),
+])
+```
+
+The previous day's final entry applies before the first entry today.
+`entity:go_to(point)` requests a manual route and returns a boolean;
+`entity:follow_schedule()` resumes the schedule.
+`entity:resident()` reports `point`, `activity`, `moving`, and `scheduled`.
+A script can handle `on_arrive(self, point, activity)`; manual arrival has
+no activity. Routes use authored edges, not a navmesh. Game State shows the
+clock and residents in Play; `engine_runtime --check` validates the graph
+and schedule references. Slot v3 saves the clock and resident intent;
+routes are rebuilt. v2 slots use the project's starting time.
+
 ### Player settings
 
 The project settings directory in the startup log contains `settings.ron`.

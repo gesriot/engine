@@ -1,5 +1,6 @@
 dialogue-townsfolk-affairs = What do you need to know about?
 dialogue-townsfolk-chatter = Some evenings the fountain is louder than the whole street.
+dialogue-townsfolk-chatter-night = Keep your voice down. On the night watch I can hear every footstep.
 dialogue-townsfolk-choice-affairs = Affairs
 dialogue-townsfolk-choice-back = Back
 dialogue-townsfolk-choice-chatter = Small talk

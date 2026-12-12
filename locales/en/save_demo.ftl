@@ -3,6 +3,7 @@ save-demo-open-door-hint = Look at the door and press Interact.
 save-demo-take-token = Take token
 save-demo-take-token-hint = Take the token from the pedestal.
 save-demo-interaction = [{ $key }] { $verb }
+save-demo-clock = Day { $day }, { $time }
 save-demo-tokens =
     { $count ->
         [one] { $count } token

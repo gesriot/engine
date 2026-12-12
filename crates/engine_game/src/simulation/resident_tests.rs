@@ -363,6 +363,11 @@ fn scene_return_and_v3_roundtrip_preserve_current_intent_then_catch_up_after_clo
         Some("east")
     );
     assert_eq!(simulation.facts().get("arrivals")?, None);
+    simulation.tick(STEP, &assets)?;
+    assert!(
+        pos(&simulation, actor)?.x > saved.x,
+        "an agent already on an edge should continue forward after rebuilding its path"
+    );
 
     let change = |path: &str| -> Result<_> {
         Ok(GameCommand::ChangeScene {

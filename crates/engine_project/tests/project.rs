@@ -370,17 +370,14 @@ fn new_and_demo_projects_ship_with_the_standard_actions() -> anyhow::Result<()> 
     assert!(manifest.contains("actions:"));
     let demo = Project::open_demo()?;
     assert_eq!(demo.actions().axes(), project.actions().axes());
-    assert_eq!(
-        demo.actions().buttons().len(),
-        project.actions().buttons().len() + 1
-    );
-    for (name, buttons) in project.actions().buttons() {
-        assert_eq!(demo.actions().buttons().get(name), Some(buttons));
+    let mut expected = project.actions().buttons().clone();
+    for (name, key) in [
+        ("journal", engine_core::Key::Tab),
+        ("advance_hour", engine_core::Key::BracketRight),
+    ] {
+        expected.insert(name.into(), vec![engine_core::ButtonBinding::Key(key)]);
     }
-    assert_eq!(
-        demo.actions().buttons().get("journal").map(Vec::as_slice),
-        Some(&[engine_core::ButtonBinding::Key(engine_core::Key::Tab)][..]),
-    );
+    assert_eq!(demo.actions().buttons(), &expected);
     Ok(())
 }
 

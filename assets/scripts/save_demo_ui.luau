@@ -10,6 +10,11 @@ end
 
 local function hud(ui)
     local counters = ui:panel("counters", "top-left", 190, true)
+    local clock = Clock.time()
+    counters:text(Loc.t("save-demo-clock", {
+        day = clock.day,
+        time = string.format("%02d:%02d", clock.hour, clock.minute),
+    }))
     counters:text(Loc.t("save-demo-tokens", { count = #(Game.state.inventory or {}) }))
     local unread = Journal.unread()
     counters:text(Loc.t(
@@ -233,6 +238,9 @@ return {
     on_start = music,
     on_scene_enter = music,
     on_update = function(self)
+        if Input.action_just_pressed("advance_hour") then
+            Clock.advance(1)
+        end
         if Input.action_just_pressed("menu") and Dialogue.current() == nil and not self.state.journal_open then
             set_paused(true)
         end

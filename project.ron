@@ -13,6 +13,7 @@
             "interact": [Key("E")],
             "menu": [Key("Escape")],
             "journal": [Key("Tab")],
+            "advance_hour": [Key("BracketRight")],
         },
         axes: {
             "move_x": Keys(negative: "A", positive: "D"),

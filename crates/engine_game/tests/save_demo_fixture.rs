@@ -4,9 +4,9 @@ use anyhow::{Context, Result};
 use engine_assets::AssetServer;
 use engine_game::Simulation;
 use engine_scene::{
-    Animator, AudioListener, AudioSource, BoneAttachment, ColliderComponent, ColliderShape,
-    ComponentRegistry, DeserializeContext, MeshComponent, RenderGlobalTransform, SceneFile,
-    ScriptComponent, ScriptPropValue,
+    Animator, AudioListener, AudioSource, BoneAttachment, CharacterController, ColliderComponent,
+    ComponentRegistry, DeserializeContext, MeshComponent, RenderGlobalTransform, Resident,
+    SceneFile, ScriptComponent, ScriptPropValue, Waypoint,
 };
 
 #[path = "../examples/support/save_demo.rs"]
@@ -72,6 +72,19 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
             assert!(fountain.is_none());
         }
         if path == save_demo::STREET {
+            let mut waypoint_count = 0;
+            scene.visit_waypoints(|_, uuid, node, position| {
+                waypoint_count += 1;
+                assert_eq!(position.y, 0.0, "waypoints mark foot height");
+                for linked in &node.links {
+                    let neighbor = scene
+                        .entity_by_uuid(*linked)
+                        .and_then(|entity| scene.component::<Waypoint>(entity))
+                        .expect("crossing edge must lead to a waypoint");
+                    assert!(neighbor.links.contains(&uuid));
+                }
+            });
+            assert_eq!(waypoint_count, 13);
             for (name, faction, material, start_time) in [
                 (
                     "Town guard",
@@ -103,8 +116,13 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
                         "dialogues/townsfolk.dialogue.ron".into()
                     )),
                 );
+                let visual = scene
+                    .find_by_name(&format!("{name} model"))
+                    .and_then(|uuid| scene.entity_by_uuid(uuid))
+                    .context("missing townsfolk visual child")?;
+                assert_eq!(scene.parent(visual), Some(entity));
                 let mesh = scene
-                    .component::<MeshComponent>(entity)
+                    .component::<MeshComponent>(visual)
                     .context("missing townsfolk character mesh")?;
                 assert_eq!(
                     assets
@@ -121,7 +139,7 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
                     Some(material),
                 );
                 let animator = scene
-                    .component::<Animator>(entity)
+                    .component::<Animator>(visual)
                     .context("missing townsfolk animator")?;
                 assert_eq!(animator.clip, "idle");
                 assert_eq!(animator.start_time, start_time);
@@ -131,16 +149,21 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
                     .and_then(|model| assets.gltf_model(model))
                     .context("missing townsfolk model")?;
                 assert!(model.clip("idle").is_some() && model.clip("walk").is_some());
-                assert!(matches!(
-                    scene
-                        .component::<ColliderComponent>(entity)
-                        .context("missing townsfolk collider")?
-                        .shape,
-                    ColliderShape::Capsule {
-                        half_height: 0.45,
-                        radius: 0.30
-                    },
-                ));
+                let controller = scene
+                    .component::<CharacterController>(entity)
+                    .context("missing townsfolk character controller")?;
+                assert_eq!(controller.height, 1.5);
+                assert_eq!(controller.radius, 0.30);
+                assert!(scene.component::<ColliderComponent>(entity).is_none());
+                let resident = scene
+                    .component::<Resident>(entity)
+                    .context("missing townsfolk schedule")?;
+                assert_eq!(
+                    resident.schedule,
+                    format!("schedules/{faction}.schedule.ron")
+                );
+                assert!(root.join(&resident.schedule).is_file());
+                assert_eq!(resident.walk_clip.as_deref(), Some("walk"));
             }
             let lantern = scene
                 .find_by_name("Guard lantern")
@@ -149,7 +172,10 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
             let attachment = scene
                 .component::<BoneAttachment>(lantern)
                 .context("guard lantern is not attached")?;
-            assert_eq!(Some(attachment.owner), scene.find_by_name("Town guard"));
+            assert_eq!(
+                Some(attachment.owner),
+                scene.find_by_name("Town guard model")
+            );
             assert_eq!(attachment.bone, "right.hand");
         } else {
             assert!(scene.find_by_name("Eloquence book").is_some());
@@ -178,7 +204,12 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
 fn street_npcs_play_different_idle_phases_and_hold_a_moving_lantern() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let mut assets = AssetServer::with_root(&root)?;
-    let scene = SceneFile::read(&root.join(save_demo::STREET))?.into_scene(
+    let mut file = SceneFile::read(&root.join(save_demo::STREET))?;
+    // Cover the authored idle phases independently of the morning walk.
+    for entity in &mut file.entities {
+        entity.components.remove("Resident");
+    }
+    let scene = file.into_scene(
         &mut DeserializeContext::new(&mut assets),
         &ComponentRegistry::new(),
     )?;
@@ -188,8 +219,8 @@ fn street_npcs_play_different_idle_phases_and_hold_a_moving_lantern() -> Result<
             .and_then(|id| scene.entity_by_uuid(id))
             .with_context(|| format!("missing {name}"))
     };
-    let guard = find("Town guard")?;
-    let citizen = find("Town citizen")?;
+    let guard = find("Town guard model")?;
+    let citizen = find("Town citizen model")?;
     let lantern = find("Guard lantern")?;
     let model = scene
         .component::<Animator>(guard)

@@ -3,6 +3,7 @@ save-demo-open-door-hint = Посмотрите на дверь и нажмит�
 save-demo-take-token = Взять жетон
 save-demo-take-token-hint = Возьмите жетон с подставки.
 save-demo-interaction = [{ $key }] { $verb }
+save-demo-clock = День { $day }, { $time }
 save-demo-tokens =
     { $count ->
         [one] { $count } жетон

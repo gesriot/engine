@@ -5,9 +5,9 @@ use engine_assets::{AssetServer, GltfModel, Handle};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
-    ColliderComponent, ColliderShape, ComponentRegistry, Entity, Interactable, Interactor,
-    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent,
-    ScriptPropValue, SerializeContext, Tag, Transform, Uuid,
+    ColliderComponent, ComponentRegistry, Entity, Interactable, Interactor, LightComponent,
+    MeshComponent, Resident, RigidBodyComponent, Scene, SceneFile, ScriptComponent,
+    ScriptPropValue, SerializeContext, Tag, Transform, Uuid, Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -231,6 +231,16 @@ impl Demo<'_> {
                 ..Default::default()
             },
         )?;
+        // The GLB is authored with +Z forward; resident roots use -Z
+        // like the rest of the engine. Keep physics and interaction on the root.
+        let visual = self.entity(
+            &format!("{tag} model"),
+            Transform {
+                rotation: Quat::from_rotation_y(std::f32::consts::PI),
+                ..Default::default()
+            },
+        )?;
+        self.scene.set_parent(visual, Some(entity))?;
         let mesh = self
             .assets
             .mesh_handle(&format!("{TOWNSFOLK}#mesh0.0").parse()?)?;
@@ -238,19 +248,27 @@ impl Demo<'_> {
             .assets
             .material_handle(&format!("{TOWNSFOLK}#mat{material}").parse()?)?;
         self.scene
-            .set_mesh(entity, MeshComponent::new(mesh, material))?;
+            .set_mesh(visual, MeshComponent::new(mesh, material))?;
         let mut animator = Animator::new(model, 0, 0);
         animator.clip = "idle".into();
         animator.start_time = phase;
-        self.scene.set_animator(entity, animator)?;
-        self.scene.set_collider(
+        self.scene.set_animator(visual, animator)?;
+        // Match the preceding authored capsule, but let the controller own
+        // the collider so other characters and interaction rays see it move.
+        self.scene.set_character_controller(
             entity,
-            ColliderComponent {
-                shape: ColliderShape::Capsule {
-                    half_height: 0.45,
-                    radius: 0.30,
-                },
+            CharacterController {
+                height: 1.5,
                 ..Default::default()
+            },
+        )?;
+        self.scene.set_resident(
+            entity,
+            Resident {
+                schedule: format!("schedules/{faction}.schedule.ron"),
+                speed: 1.35,
+                arrival_radius: 0.17,
+                walk_clip: Some("walk".into()),
             },
         )?;
         self.scene.set_interactable(
@@ -273,7 +291,7 @@ impl Demo<'_> {
             ScriptPropValue::Asset("dialogues/townsfolk.dialogue.ron".into()),
         );
         self.scene.set_script(entity, script)?;
-        Ok(entity)
+        Ok(visual)
     }
 
     fn guard_lantern(&mut self, guard: Entity) -> Result<()> {
@@ -352,6 +370,73 @@ impl Demo<'_> {
         Ok(())
     }
 
+    fn street_route(&mut self) -> Result<()> {
+        // Both morning/evening routes share this passage. The two facing
+        // sides at z = 0.5 and z = 2.5 constrain it to two meters, without
+        // blocking the player's approach to the teal door at x = 0.
+        for (name, z) in [
+            ("Crossing wall, door side", 0.36),
+            ("Crossing wall, street side", 2.64),
+        ] {
+            self.collider_block(
+                name,
+                Vec3::new(0.825, 0.35, z),
+                Vec3::new(0.85, 0.7, 0.28),
+                2,
+            )?;
+        }
+        let points = [
+            ("fountain", -3.1, 0.25),
+            ("west_turn", -3.1, 1.5),
+            ("west_gate", -2.0, 1.5),
+            ("crossing_west", -0.5, 1.5),
+            ("crossing", 0.825, 1.5),
+            ("crossing_east", 1.6, 1.5),
+            ("square", 2.1, 1.5),
+            ("east_turn", 3.4, 1.5),
+            ("east_watch", 4.8, 1.5),
+            ("east_corner", 4.8, -1.0),
+            ("east_market", 4.8, -2.5),
+            ("west_corner", -4.65, 1.5),
+            ("west_watch", -4.65, -1.0),
+        ];
+        let mut endpoints = Vec::with_capacity(points.len());
+        for (name, x, z) in points {
+            let entity = self.entity(
+                &format!("Waypoint: {name}"),
+                Transform {
+                    position: Vec3::new(x, 0.0, z),
+                    ..Default::default()
+                },
+            )?;
+            endpoints.push((
+                entity,
+                self.scene
+                    .uuid(entity)
+                    .expect("a newly authored waypoint has a UUID"),
+            ));
+        }
+        // Main route 0 .. 10, with the west watch branching off west_turn.
+        let edges = (0..10)
+            .map(|from| (from, from + 1))
+            .chain([(1, 11), (11, 12)]);
+        let mut links = vec![Vec::new(); points.len()];
+        for (a, b) in edges {
+            links[a].push(endpoints[b].1);
+            links[b].push(endpoints[a].1);
+        }
+        for (((name, _, _), (entity, _)), links) in points.into_iter().zip(endpoints).zip(links) {
+            self.scene.set_waypoint(
+                entity,
+                Waypoint {
+                    name: name.into(),
+                    links,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     fn serialize(self) -> Result<SceneFile> {
         Ok(SceneFile::from_scene(
             &self.scene,
@@ -391,6 +476,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     demo.townsfolk(townsfolk, Villager::Citizen)?;
     demo.setup_lighting_and_hud("street")?;
     demo.guard_lantern(guard)?;
+    demo.street_route()?;
     demo.serialize()
 }
 
