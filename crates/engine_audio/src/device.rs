@@ -2,7 +2,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, Thread},
     time::{Duration, Instant},
@@ -14,12 +14,13 @@ use cpal::{
 };
 use kira::backend::{Backend, Renderer};
 use thiserror::Error;
-use tracing::warn;
+use tracing::{info, warn};
 
 pub(crate) const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 const PROBE_INTERVAL: Duration = Duration::from_millis(500);
 const OFFLINE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 const SERVICE_INTERVAL: Duration = Duration::from_millis(20);
+const XRUN_REPORT_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Kira 0.12.6's CPAL backend unwraps failed reopen attempts, cannot recover
 /// from its idle state, and disables default-device migration on macOS.
@@ -84,11 +85,21 @@ fn service_devices(renderer: Arc<Mutex<Renderer>>, running: Arc<AtomicBool>) {
     let mut output: Option<Output> = None;
     let mut last_tick = Instant::now();
     let mut next_probe = last_tick;
+    let mut next_xrun_report = last_tick + XRUN_REPORT_INTERVAL;
+    // Keep diagnostics across stream changes and report only off the callback.
+    let xruns = Arc::new(AtomicU64::new(0));
     let mut outage_warned = false;
     let mut rate = DEFAULT_SAMPLE_RATE;
     let mut discarded = [0.0; DEFAULT_SAMPLE_RATE as usize / 50 * 2];
     while running.load(Ordering::Relaxed) {
         let now = Instant::now();
+        if now >= next_xrun_report {
+            let count = xruns.swap(0, Ordering::Relaxed);
+            if count != 0 {
+                info!(count, "audio output xruns");
+            }
+            next_xrun_report = now + XRUN_REPORT_INTERVAL;
+        }
         let failed = output
             .as_ref()
             .is_some_and(|o| o.failed.load(Ordering::Relaxed));
@@ -103,7 +114,7 @@ fn service_devices(renderer: Arc<Mutex<Renderer>>, running: Arc<AtomicBool>) {
                 drop(output.take());
                 match device
                     .ok_or(DeviceError::NoDevice)
-                    .and_then(|device| connect(&device, id, &renderer, &running, &mut rate))
+                    .and_then(|device| connect(&device, id, &renderer, &running, &xruns, &mut rate))
                 {
                     Ok(opened) => {
                         output = Some(opened);
@@ -147,6 +158,7 @@ fn connect(
     id: Option<DeviceId>,
     renderer: &Arc<Mutex<Renderer>>,
     running: &Arc<AtomicBool>,
+    xruns: &Arc<AtomicU64>,
     rate: &mut u32,
 ) -> Result<Output, DeviceError> {
     let supported = device.default_output_config()?;
@@ -165,7 +177,7 @@ fn connect(
     let failed = Arc::new(AtomicBool::new(false));
     macro_rules! stream_for {
         ($sample:ty) => {
-            build_stream::<$sample>(device, config, renderer, running, &failed)
+            build_stream::<$sample>(device, config, renderer, running, &failed, xruns)
         };
     }
     let stream = match supported.sample_format() {
@@ -197,11 +209,13 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
     renderer: &Arc<Mutex<Renderer>>,
     running: &Arc<AtomicBool>,
     failed: &Arc<AtomicBool>,
+    xruns: &Arc<AtomicU64>,
 ) -> Result<Stream, cpal::Error> {
     let channels = config.channels;
     let renderer = Arc::clone(renderer);
     let running = Arc::clone(running);
     let failed = Arc::clone(failed);
+    let xruns = Arc::clone(xruns);
     // Scratch is reserved at setup. The CPAL callback never allocates or
     // blocks, including if a driver invokes it while the stream is closing.
     let mut pcm = vec![0.0; usize::from(channels) * 256];
@@ -224,16 +238,44 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                 out.fill(T::EQUILIBRIUM);
             }
         },
-        move |error| {
-            if !matches!(
-                error.kind(),
-                cpal::ErrorKind::Xrun
-                    | cpal::ErrorKind::RealtimeDenied
-                    | cpal::ErrorKind::DeviceChanged
-            ) {
-                failed.store(true, Ordering::Relaxed);
-            }
-        },
+        move |error| record_stream_error(error.kind(), &failed, &xruns),
         Some(Duration::from_secs(1)),
     )
+}
+
+fn record_stream_error(kind: cpal::ErrorKind, failed: &AtomicBool, xruns: &AtomicU64) {
+    match kind {
+        cpal::ErrorKind::Xrun => {
+            xruns.fetch_add(1, Ordering::Relaxed);
+        }
+        cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged => {}
+        _ => failed.store(true, Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xruns_are_counted_without_requesting_a_reconnect() {
+        let failed = AtomicBool::new(false);
+        let count = AtomicU64::new(0);
+        for kind in [
+            cpal::ErrorKind::Xrun,
+            cpal::ErrorKind::DeviceChanged,
+            cpal::ErrorKind::Xrun,
+            cpal::ErrorKind::RealtimeDenied,
+        ] {
+            record_stream_error(kind, &failed, &count);
+        }
+        assert!(!failed.load(Ordering::Relaxed));
+        assert_eq!(count.swap(0, Ordering::Relaxed), 2);
+
+        record_stream_error(cpal::ErrorKind::Xrun, &failed, &count);
+        assert_eq!(count.swap(0, Ordering::Relaxed), 1);
+        record_stream_error(cpal::ErrorKind::DeviceNotAvailable, &failed, &count);
+        assert!(failed.load(Ordering::Relaxed));
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+    }
 }

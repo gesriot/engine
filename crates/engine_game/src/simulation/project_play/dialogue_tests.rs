@@ -45,6 +45,10 @@ struct DialogueFixture {
 
 impl DialogueFixture {
     fn new(rules: &str) -> Result<Self> {
+        Self::with_graph(GRAPH, rules)
+    }
+
+    fn with_graph(graph: &str, rules: &str) -> Result<Self> {
         let mut files = Fixture::new()?;
         let root = files.project.root();
         let manifest = root.join("project.ron");
@@ -75,7 +79,7 @@ impl DialogueFixture {
         files.project = Project::open(root)?;
         fs::create_dir_all(files.assets.root().join("dialogues"))?;
         fs::create_dir_all(files.assets.root().join("scripts"))?;
-        fs::write(files.assets.root().join(GRAPH_PATH), GRAPH)?;
+        fs::write(files.assets.root().join(GRAPH_PATH), graph)?;
         fs::write(files.assets.root().join("scripts/rules.luau"), rules)?;
         fs::write(
             files.assets.root().join("scripts/npc.props.ron"),
@@ -266,6 +270,70 @@ return {
         self.step("try")?;
         Ok(())
     }
+}
+
+#[test]
+fn next_branch_and_check_stop_at_a_closed_target_without_entering_it() -> Result<()> {
+    let graph = r#"
+(
+    version: 1,
+    start: "hub",
+    nodes: {
+        "hub": Say(effects: ["close(\"blocked\")"], next: Choices([
+            (id: "via-next", text: "work", target: "before-next"),
+            (id: "via-branch", text: "work", target: "branch"),
+            (id: "via-check", text: "work", target: "check"),
+        ])),
+        "before-next": Say(next: Next("blocked")),
+        "branch": Branch(cases: [(condition: "true", target: "blocked")], otherwise: "fallback"),
+        "check": Check(name: "trial", difficulty: 40.0, success: "blocked", failure: "blocked"),
+        "blocked": Say(effects: ["fact(\"flag\") = true"], next: End),
+        "fallback": Say(next: End),
+    },
+)
+"#;
+    let mut scene = DialogueFixture::with_graph(graph, GOOD_RULES)?;
+    scene
+        .game
+        .context_mut()
+        .game
+        .facts
+        .set("flag", Fact::Bool(false))?;
+    for (choice, skill) in [
+        ("via-next", 30.0),
+        ("via-branch", 30.0),
+        ("via-check", 30.0),
+        ("via-check", 50.0),
+    ] {
+        scene.step("guard")?;
+        scene.node("hub");
+        scene
+            .game
+            .context_mut()
+            .game
+            .facts
+            .set("skill", Fact::Number(skill))?;
+        scene.step(choice)?;
+        if choice == "via-next" {
+            scene.node("before-next");
+            scene.step("continue")?;
+        }
+        assert!(
+            scene.game.dialogue().is_none(),
+            "{choice} with skill {skill}"
+        );
+        let visits = &scene.game.dialogue_memories()[&scene.guard].visits[GRAPH_PATH];
+        assert!(
+            !visits.contains_key("blocked"),
+            "{choice} visited its closed target"
+        );
+        assert!(
+            !visits.contains_key("fallback"),
+            "{choice} used the fallback"
+        );
+        scene.fact("flag", Fact::Bool(false))?;
+    }
+    Ok(())
 }
 
 #[test]
