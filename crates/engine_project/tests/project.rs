@@ -340,3 +340,107 @@ fn default_demo_is_a_valid_repository_project() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn new_and_demo_projects_ship_with_the_standard_actions() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path(), "Game", Some("default-controls-test"))?;
+    assert_eq!(project.actions(), &engine_core::ActionMap::default());
+    let manifest = fs::read_to_string(dir.path().join("project.ron"))?;
+    assert!(manifest.contains("actions:"));
+    assert_eq!(Project::open_demo()?.actions(), project.actions());
+    Ok(())
+}
+
+#[test]
+fn validates_action_names_and_sources_before_opening_project() -> anyhow::Result<()> {
+    use engine_core::{ButtonBinding, InputState, Key, MouseButton};
+
+    let dir = tempfile::tempdir()?;
+    Project::create(dir.path(), "Bindings", Some("binding-validation-test"))?;
+    let manifest = dir.path().join("project.ron");
+    let settings = |actions: &str| {
+        format!(
+            r#"(
+        version: 1,
+        id: "binding-validation-test",
+        name: "Bindings",
+        start_scene: "assets/scenes/main.ron",
+        languages: ["en"],
+        default_language: "en",
+        {actions}
+    )"#
+        )
+    };
+
+    fs::write(&manifest, settings(""))?;
+    assert_eq!(
+        Project::open(dir.path())?.actions(),
+        &engine_core::ActionMap::default()
+    );
+    fs::write(
+        &manifest,
+        settings(
+            r#"
+        actions: (
+            buttons: {"jump": [Key("J"), Mouse(Left)]},
+            axes: {"move_x": Keys(negative: "Left", positive: "Right")},
+        ),
+    "#,
+        ),
+    )?;
+    let project = Project::open(dir.path())?;
+    let mut input = InputState::default();
+    input.press(Key::Space);
+    assert_eq!(
+        project.actions().action_pressed(&input, "jump"),
+        Some(false)
+    );
+    input.press(Key::ArrowLeft);
+    input.press_mouse(MouseButton::Left);
+    assert!(
+        project
+            .actions()
+            .matches_button("jump", ButtonBinding::Key(Key::J))
+    );
+    assert_eq!(
+        project.actions().action_just_pressed(&input, "jump"),
+        Some(true)
+    );
+    assert_eq!(project.actions().axis(&input, "move_x"), Some(-1.0));
+
+    for (section, expected) in [
+        (
+            r#"buttons: {"jump": [Key("NotAKey")]}"#,
+            "unknown key \"NotAKey\" for input action \"jump\"",
+        ),
+        (r#"buttons: {"jump": []}"#, "has no bindings"),
+        (
+            r#"buttons: {"jump": [Key("w"), Key("W")]}"#,
+            "repeats a binding",
+        ),
+        (
+            r#"buttons: {"jump": [Key("J")], "jump": [Key("K")]}"#,
+            "duplicate input action \"jump\"",
+        ),
+        (r#"buttons: {"": [Key("J")]}"#, "invalid input action name"),
+        (
+            r#"axes: {"move_x": Keys(negative: "Up", positive: "ArrowUp")}"#,
+            "assigns both directions to the same key",
+        ),
+        (
+            r#"axes: {"look_x": MouseDelta(axis: X, sensitivity: NaN)}"#,
+            "needs a finite mouse sensitivity",
+        ),
+        (
+            r#"buttons: {"jump": [Key("J")]}, axes: {"jump": Keys(negative: "Q", positive: "E")}"#,
+            "defined as both a button and an axis",
+        ),
+    ] {
+        fs::write(&manifest, settings(&format!("actions: ({section}),")))?;
+        let error = Project::open(dir.path()).expect_err("invalid actions must reject the project");
+        let chain = format!("{:#}", anyhow::Error::new(error));
+        assert!(chain.contains(expected), "{chain}: missing {expected:?}");
+    }
+    Ok(())
+}

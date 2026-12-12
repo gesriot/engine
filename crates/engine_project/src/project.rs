@@ -5,9 +5,12 @@ use std::{
 
 use directories::ProjectDirs;
 use engine_assets::AssetPath;
+use engine_core::{ActionMap, ActionMapError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use unic_langid::LanguageIdentifier;
+
+use crate::actions::ManifestActions;
 
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const MANIFEST: &str = "project.ron";
@@ -48,6 +51,10 @@ pub enum ProjectError {
     DuplicateLanguage(String),
     #[error("default_language {0:?} is not in the project languages list")]
     MissingDefaultLanguage(String),
+    #[error("unknown key {key:?} for input action {action:?}")]
+    ActionKey { action: String, key: String },
+    #[error(transparent)]
+    ActionMap(#[from] ActionMapError),
     #[error("could not determine the system user-data directory for project {0:?}")]
     UserDirectory(String),
     #[error("invalid relative project path: {0}")]
@@ -75,6 +82,8 @@ pub(crate) struct Manifest {
     pub(crate) asset_root: String,
     pub(crate) languages: Vec<String>,
     pub(crate) default_language: String,
+    #[serde(default)]
+    pub(crate) actions: ManifestActions,
 }
 
 pub(crate) fn default_assets() -> String {
@@ -94,6 +103,7 @@ pub struct Project {
     config_dir: PathBuf,
     languages: Vec<LanguageIdentifier>,
     default_language: LanguageIdentifier,
+    actions: ActionMap,
 }
 
 impl Project {
@@ -119,6 +129,7 @@ impl Project {
         validate_id(&manifest.id)?;
         validate_name(&manifest.name)?;
         let (languages, default_language) = language_settings(&manifest)?;
+        let actions = manifest.actions.compile()?;
         let dirs = system_dirs(&manifest.id)?;
         let relative_assets = manifest.asset_root.trim_end_matches(['/', '\\']);
         let asset_path = if relative_assets == "." {
@@ -154,6 +165,7 @@ impl Project {
             config_dir: dirs.config_dir().to_owned(),
             languages,
             default_language,
+            actions,
         })
     }
 
@@ -227,6 +239,10 @@ impl Project {
 
     pub fn default_language(&self) -> &LanguageIdentifier {
         &self.default_language
+    }
+
+    pub fn actions(&self) -> &ActionMap {
+        &self.actions
     }
 }
 

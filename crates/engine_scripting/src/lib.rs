@@ -4,6 +4,7 @@ mod api;
 mod blueprint;
 mod commands;
 mod game;
+mod input_actions;
 mod loader;
 mod props;
 mod source;

@@ -52,6 +52,7 @@ impl Simulation {
         slots: SlotStore,
     ) -> Self {
         let mut simulation = Self::new(scene);
+        simulation.context_mut().actions = project.actions().clone();
         simulation.context_mut().game.store = Some(slots);
         simulation.project = Some(ProjectPlay {
             start: project.startup_scene().clone(),
@@ -359,6 +360,7 @@ impl Simulation {
         facts: Facts,
         spawn: Option<Uuid>,
     ) {
+        prepared.context.inherit_input_settings(self.context_mut());
         prepared.context.game.store = self.context_mut().game.store.take();
         prepared.context.game.facts = facts;
         self.context = Some(prepared.context);

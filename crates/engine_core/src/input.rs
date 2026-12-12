@@ -97,12 +97,31 @@ impl Key {
     }
 }
 
-/// Platform-independent held keys, transitions and pointer motion since the last frame.
+/// Physical mouse buttons, independent of the windowing backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+    Other(u16),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Button<K> {
+    Key(K),
+    Mouse(MouseButton),
+}
+
+/// Platform-independent held buttons, transitions and motion since the last frame.
 #[derive(Debug)]
 pub struct InputState<K> {
     held: HashSet<K>,
     pressed: HashSet<K>,
     released: HashSet<K>,
+    mouse_held: HashSet<MouseButton>,
+    button_changes: Vec<(Button<K>, bool)>,
     mouse_delta: Vec2,
 }
 
@@ -112,6 +131,8 @@ impl<K> Default for InputState<K> {
             held: HashSet::new(),
             pressed: HashSet::new(),
             released: HashSet::new(),
+            mouse_held: HashSet::new(),
+            button_changes: Vec::new(),
             mouse_delta: Vec2::ZERO,
         }
     }
@@ -133,12 +154,14 @@ impl<K: Copy + Eq + Hash> InputState<K> {
         // Repeated OS key events are not new edges.
         if self.held.insert(key) {
             self.pressed.insert(key);
+            self.button_changes.push((Button::Key(key), true));
         }
     }
 
     pub fn release(&mut self, key: K) {
         if self.held.remove(&key) {
             self.released.insert(key);
+            self.button_changes.push((Button::Key(key), false));
         }
     }
 
@@ -158,13 +181,78 @@ impl<K: Copy + Eq + Hash> InputState<K> {
     pub fn end_frame(&mut self) {
         self.pressed.clear();
         self.released.clear();
+        self.button_changes.clear();
         self.mouse_delta = Vec2::ZERO;
     }
 
     /// Prevent stuck keys and stale mouse motion when a window loses focus.
     pub fn release_all(&mut self) {
-        self.released.extend(self.held.drain());
+        for button in self.held.drain() {
+            self.released.insert(button);
+            self.button_changes.push((Button::Key(button), false));
+        }
+        self.button_changes.extend(
+            self.mouse_held
+                .drain()
+                .map(|button| (Button::Mouse(button), false)),
+        );
         self.mouse_delta = Vec2::ZERO;
+    }
+
+    /// Reset both devices without publishing synthetic button edges when input
+    /// capture changes. A held hardware key must report a new genuine press.
+    pub fn reset(&mut self) {
+        self.held.clear();
+        self.mouse_held.clear();
+        self.end_frame();
+    }
+}
+
+impl InputState<Key> {
+    pub fn press_mouse(&mut self, button: MouseButton) {
+        if self.mouse_held.insert(button) {
+            self.button_changes.push((Button::Mouse(button), true));
+        }
+    }
+
+    pub fn release_mouse(&mut self, button: MouseButton) {
+        if self.mouse_held.remove(&button) {
+            self.button_changes.push((Button::Mouse(button), false));
+        }
+    }
+
+    pub(crate) fn binding_down(&self, binding: crate::ButtonBinding) -> bool {
+        match binding {
+            crate::ButtonBinding::Key(key) => self.is_down(key),
+            crate::ButtonBinding::Mouse(button) => self.mouse_held.contains(&button),
+        }
+    }
+
+    pub(crate) fn action_edge(&self, bindings: &[crate::ButtonBinding]) -> bool {
+        // Walk backwards from the true held count. Undoing a press that
+        // takes the count to zero means that press raised the whole action,
+        // not merely a second binding while another one stayed held.
+        let mut held = bindings
+            .iter()
+            .filter(|&&key| self.binding_down(key))
+            .count();
+        for &(binding, pressed) in self.button_changes.iter().rev() {
+            let binding = match binding {
+                Button::Key(key) => crate::ButtonBinding::Key(key),
+                Button::Mouse(button) => crate::ButtonBinding::Mouse(button),
+            };
+            if bindings.contains(&binding) {
+                if pressed {
+                    held -= 1;
+                    if held == 0 {
+                        return true;
+                    }
+                } else {
+                    held += 1;
+                }
+            }
+        }
+        false
     }
 }
 

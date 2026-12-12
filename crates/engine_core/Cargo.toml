@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+thiserror.workspace = true
 glam.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

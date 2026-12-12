@@ -55,6 +55,7 @@ pub struct EditorDock {
     gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
     navigation: PointerNavigation,
+    game_capture: bool,
     render_stats: RenderStats,
     stats_panel: StatsPanel,
     blueprint: BlueprintEditor,
@@ -65,6 +66,7 @@ pub struct EditorDock {
 pub struct ViewportInput {
     pub pixels: [u32; 2],
     pub game_focus: bool,
+    pub(crate) capture_requested: bool,
     pub navigation: NavigationFrame,
     pub pick_uv: Option<Vec2>,
     pub(crate) pick_toggle: bool,
@@ -279,6 +281,7 @@ impl Default for EditorDock {
             gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
             navigation: PointerNavigation::default(),
+            game_capture: false,
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
             blueprint: BlueprintEditor::default(),
@@ -288,6 +291,10 @@ impl Default for EditorDock {
 }
 
 impl EditorDock {
+    pub(crate) fn set_game_capture(&mut self, active: bool) {
+        self.game_capture = active;
+    }
+
     pub(crate) fn viewport_settings(&self) -> ViewportSettings {
         self.viewport_settings
     }
@@ -353,6 +360,7 @@ impl EditorDock {
             camera,
             max_target_dimension,
             flying,
+            game_capture: self.game_capture,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             navigation: &mut self.navigation,
             settings: &mut self.viewport_settings,
@@ -402,6 +410,7 @@ impl EditorDock {
             viewer.navigation.cancel();
             viewer.input.navigation = NavigationFrame::default();
             viewer.input.game_focus = false;
+            viewer.input.capture_requested = false;
             viewer.input.pick_uv = None;
             *viewer.prefab_drop = None;
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
@@ -445,6 +454,7 @@ struct Viewer<'a> {
     max_target_dimension: u32,
     flying: bool,
     input_allowed: bool,
+    game_capture: bool,
     navigation: &'a mut PointerNavigation,
     settings: &'a mut ViewportSettings,
     stats: RenderStats,
@@ -539,6 +549,10 @@ impl TabViewer for Viewer<'_> {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        if self.game_capture {
+            self.input.game_focus = self.input_allowed && self.editor.mode() == EditorMode::Play;
+            return;
+        }
         let clicked = response.clicked_by(PointerButton::Primary);
         let hovered = response.contains_pointer();
         if ui.ctx().current_pass_index() == 0
@@ -612,6 +626,12 @@ impl TabViewer for Viewer<'_> {
             };
         self.input.game_focus =
             response.has_focus() && !self.gizmo.dragging() && !self.input.navigation.blocked;
+        self.input.capture_requested = clicked
+            && self.input_allowed
+            && !blocked
+            && !reserved
+            && !secondary_down
+            && self.editor.mode() == EditorMode::Play;
         if clicked
             && self.input_allowed
             && !blocked
@@ -1148,6 +1168,62 @@ mod tests {
         step(release(sphere_row, middle));
         step(press(sphere_row, left));
         assert_eq!(step(release(sphere_row, left)).1, Some(sphere));
+        Ok(())
+    }
+
+    #[test]
+    fn play_only_captures_a_viewport_click_and_separates_camera_gestures() -> anyhow::Result<()> {
+        use egui::{Event, Modifiers, pos2, vec2};
+
+        let mut dock = EditorDock::default();
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        state.play()?;
+        let ctx = egui::Context::default();
+        let mut step = |events, capture| {
+            dock.set_game_capture(capture);
+            let mut input = ViewportInput::default();
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    input = dock.show(
+                        ui,
+                        TextureId::User(3),
+                        &mut state,
+                        false,
+                        EditorCamera::default(),
+                        8192,
+                    )
+                },
+            )
+            .drop_without_applying_deltas();
+            input
+        };
+        let button = |pos, button, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let hierarchy = pos2(50.0, 180.0);
+        let viewport = pos2(475.0, 235.0);
+        step(vec![], false);
+        for (pos, wanted) in [(hierarchy, false), (viewport, true)] {
+            step(vec![Event::PointerMoved(pos)], false);
+            assert!(
+                !step(vec![button(pos, PointerButton::Primary, true)], false).capture_requested
+            );
+            assert_eq!(
+                step(vec![button(pos, PointerButton::Primary, false)], false).capture_requested,
+                wanted
+            );
+        }
+        let captured = step(vec![button(viewport, PointerButton::Secondary, true)], true);
+        assert!(captured.game_focus);
+        assert!(!captured.navigation.start_flight && captured.pick_uv.is_none());
         Ok(())
     }
 

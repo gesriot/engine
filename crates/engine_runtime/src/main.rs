@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_core::{InputState, Key, Time, logging};
+use engine_core::{ActionMap, ButtonBinding, InputState, Key, Time, logging};
 use engine_game::{Simulation, SimulationTimings};
 use engine_project::Project;
 use engine_render::{
@@ -29,7 +29,7 @@ use glam::Vec2;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize, Size},
-    event::{DeviceEvent, DeviceId, ElementState, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowAttributes, WindowId},
@@ -97,6 +97,7 @@ struct GameWindow {
     pending_acquire: Duration,
     keys: InputState<KeyCode>,
     input: InputState<Key>,
+    cursor: game_input::GameCursor,
     focused: bool,
     occluded: bool,
     stress_reported: bool,
@@ -170,6 +171,7 @@ impl GameWindow {
             pending_acquire: Duration::ZERO,
             keys: InputState::default(),
             input: InputState::default(),
+            cursor: game_input::GameCursor::default(),
             focused,
             occluded: false,
             stress_reported: false,
@@ -182,10 +184,15 @@ impl GameWindow {
         !self.occluded && self.window.is_minimized() != Some(true) && self.surface.is_drawable()
     }
 
+    fn capture(&mut self, active: bool) {
+        self.cursor
+            .set(&self.window, active, &mut self.keys, &mut self.input);
+    }
+
     fn release_input(&mut self) {
-        self.keys.release_all();
-        self.keys.end_frame();
-        self.input.release_all();
+        self.capture(false);
+        self.keys.reset();
+        self.input.reset();
     }
 
     fn pause_presenting(&mut self) {
@@ -195,9 +202,19 @@ impl GameWindow {
         self.pending_acquire = Duration::ZERO;
     }
 
-    fn key_event(&mut self, code: KeyCode, state: ElementState) {
+    fn key_event(&mut self, code: KeyCode, state: ElementState, repeat: bool, actions: &ActionMap) {
+        if !self.cursor.captured() {
+            return;
+        }
         match state {
-            ElementState::Pressed if self.focused && self.drawable() => {
+            ElementState::Pressed if !repeat && self.focused && self.drawable() => {
+                if let Some(key) = game_input::map_key(code)
+                    && !self.input.is_down(key)
+                    && actions.matches_button("menu", ButtonBinding::Key(key))
+                {
+                    self.release_input();
+                    return;
+                }
                 self.keys.press(code);
                 if let Some(key) = game_input::map_key(code) {
                     self.input.press(key);
@@ -215,6 +232,29 @@ impl GameWindow {
         }
         // Only held state, not edges, is used for physical aliases.
         self.keys.end_frame();
+    }
+
+    fn mouse_event(&mut self, button: MouseButton, state: ElementState, actions: &ActionMap) {
+        if !self.focused || !self.drawable() {
+            return;
+        }
+        if !self.cursor.captured() {
+            if state == ElementState::Pressed {
+                // The click that re-enters the game isn't a gameplay action.
+                self.capture(true);
+            }
+            return;
+        }
+        let button = game_input::map_mouse(button);
+        if state == ElementState::Pressed {
+            if actions.matches_button("menu", ButtonBinding::Mouse(button)) {
+                self.release_input();
+            } else {
+                self.input.press_mouse(button);
+            }
+        } else {
+            self.input.release_mouse(button);
+        }
     }
 
     fn redraw(
@@ -359,6 +399,7 @@ fn surface_format(formats: &[wgpu::TextureFormat]) -> Result<wgpu::TextureFormat
 
 struct RuntimeApp {
     project_name: String,
+    actions: ActionMap,
     assets: AssetServer,
     world: GameWorld,
     window: Option<GameWindow>,
@@ -386,7 +427,10 @@ impl ApplicationHandler for RuntimeApp {
                     .as_ref()
                     .map_or(0, Profile::remaining_gpu_samples),
             ) {
-                Ok(window) => {
+                Ok(mut window) => {
+                    if window.focused && !self.world.is_stress() {
+                        window.capture(true);
+                    }
                     window.window.request_redraw();
                     self.window = Some(window);
                 }
@@ -396,10 +440,11 @@ impl ApplicationHandler for RuntimeApp {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(mut window) = self.window.take()
-            && let Some(profile) = &mut self.profile
-        {
-            window.drain_gpu_samples(profile);
+        if let Some(mut window) = self.window.take() {
+            window.release_input();
+            if let Some(profile) = &mut self.profile {
+                window.drain_gpu_samples(profile);
+            }
         }
     }
 
@@ -417,7 +462,10 @@ impl ApplicationHandler for RuntimeApp {
         }
 
         match event {
-            WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
+            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                window.release_input();
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 // A queued Win32 WM_SIZE can describe a client rect that has
                 // already changed. Keep the zero-size minimize signal, but use
@@ -446,14 +494,23 @@ impl ApplicationHandler for RuntimeApp {
             }
             WindowEvent::Focused(focused) => {
                 window.focused = focused;
-                if !focused {
+                if focused && window.drawable() && !self.world.is_stress() {
+                    window.capture(true);
+                } else if !focused {
                     window.release_input();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    window.key_event(code, event.state);
+                    window.key_event(code, event.state, event.repeat, &self.actions);
                 }
+            }
+            WindowEvent::MouseInput { state, button, .. } if !self.world.is_stress() => {
+                window.mouse_event(button, state, &self.actions);
             }
             WindowEvent::RedrawRequested => {
                 let time_gpu_frame = self
@@ -503,6 +560,7 @@ impl ApplicationHandler for RuntimeApp {
         event: DeviceEvent,
     ) {
         if let Some(window) = &mut self.window
+            && window.cursor.captured()
             && window.focused
             && window.drawable()
             && let DeviceEvent::MouseMotion { delta } = event
@@ -599,6 +657,7 @@ fn run() -> Result<()> {
     let (assets, world) = load_world(&project, &options)?;
     let mut app = RuntimeApp {
         project_name: project.name().to_owned(),
+        actions: project.actions().clone(),
         assets,
         world,
         window: None,

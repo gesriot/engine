@@ -6,4 +6,17 @@
     asset_root: "assets",
     languages: ["en", "ru"],
     default_language: "en",
+    actions: (
+        buttons: {
+            "jump": [Key("Space")],
+            "interact": [Key("E")],
+            "menu": [Key("Escape")],
+        },
+        axes: {
+            "move_x": Keys(negative: "A", positive: "D"),
+            "move_y": Keys(negative: "S", positive: "W"),
+            "look_x": MouseDelta(axis: X, sensitivity: 0.002),
+            "look_y": MouseDelta(axis: Y, sensitivity: 0.002),
+        },
+    ),
 )

@@ -9,6 +9,7 @@ license.workspace = true
 directories.workspace = true
 dunce.workspace = true
 engine_assets.workspace = true
+engine_core.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true

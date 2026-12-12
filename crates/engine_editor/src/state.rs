@@ -89,6 +89,12 @@ pub(crate) struct EditorState {
 }
 
 impl EditorState {
+    pub(crate) fn menu_binding(&self, binding: engine_core::ButtonBinding) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|project| project.actions().matches_button("menu", binding))
+    }
+
     pub(crate) fn open_project(project: Project, logs: LogBuffer) -> Result<Self> {
         let path = project.startup_scene_path();
         let scene = SceneFile::read(path).with_context(|| format!("reading {}", path.display()))?;

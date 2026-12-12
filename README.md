@@ -49,6 +49,28 @@ Creation does not overwrite any files. An existing folder with unrelated files s
 
 Luau modules resolve from the project asset root: `local items = require("data/items")` loads `assets/data/items.luau` when the asset root is `assets/`. All scripts in one VM share the cached result; edits to a module reload its dependents in Play. Mutable state held in a module will not be included in saves. Keep per-entity state in `self.state`; the shared persistence APIs are planned for V2-2. To try module reload, open `scenes/modules_demo.ron`, start Play and change `speed` in `assets/data/spin.luau`. Both cubes change speed without resetting their current angle.
 
+### Game input
+
+Rebind controls in `project.ron` and reopen the project. Omitting `actions` uses the defaults below; specifying it replaces the full map. A button can also bind a mouse button, for example `Mouse(Left)`.
+
+```ron
+actions: (
+    buttons: {
+        "jump": [Key("Space")],
+        "interact": [Key("E")],
+        "menu": [Key("Escape")],
+    },
+    axes: {
+        "move_x": Keys(negative: "A", positive: "D"),
+        "move_y": Keys(negative: "S", positive: "W"),
+        "look_x": MouseDelta(axis: X, sensitivity: 0.002),
+        "look_y": MouseDelta(axis: Y, sensitivity: 0.002),
+    },
+),
+```
+
+The runtime captures the mouse while focused. Use the menu binding (Escape by default) to release it, then click the window to capture again. In Editor Play, click the Viewport to capture and press Escape to return to editor controls. Losing focus clears held inputs in both hosts.
+
 ### Standalone demo
 
 From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Move with WASD and jump with Space. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.

@@ -55,6 +55,7 @@ impl Project {
                 asset_root: default_assets(),
                 languages: vec!["en".to_owned(), "ru".to_owned()],
                 default_language: "en".to_owned(),
+                actions: Default::default(),
             },
             ron::ser::PrettyConfig::default(),
         )? + "\n";

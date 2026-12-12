@@ -1,7 +1,7 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use engine_assets::{AssetPath, AssetServer};
-use engine_core::{InputState, Key};
+use engine_core::{ActionMap, InputState, Key};
 use engine_physics::{PhysicsWorld, RayHit};
 use engine_scene::{PrefabAsset, RenderGlobalTransform, Scene, SceneError, Transform, Uuid};
 use glam::{EulerRot, Vec3};
@@ -20,6 +20,8 @@ pub struct ScriptContext {
     pub scene: Scene,
     pub physics: PhysicsWorld,
     pub input: InputState<Key>,
+    pub actions: ActionMap,
+    pub(crate) warned_actions: HashSet<String>,
     pub current_script: Option<Uuid>,
     pub fixed_hook: bool,
     pub game: GameApi,
@@ -34,6 +36,8 @@ impl ScriptContext {
             scene,
             physics: PhysicsWorld::new(),
             input: InputState::default(),
+            actions: ActionMap::default(),
+            warned_actions: HashSet::new(),
             current_script: None,
             fixed_hook: false,
             game: GameApi::default(),
@@ -41,6 +45,13 @@ impl ScriptContext {
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
         }
+    }
+
+    /// The scene can change within a running game, but input configuration
+    /// and warning deduplication belong to the game, not its active scene.
+    pub fn inherit_input_settings(&mut self, previous: &mut Self) {
+        self.actions = previous.actions.clone();
+        self.warned_actions = std::mem::take(&mut previous.warned_actions);
     }
 
     pub fn flush_commands(&mut self) -> Result<(), SceneError> {
@@ -261,6 +272,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     scene.set("raycast", lua.create_function(raycast)?)?;
 
     let input = lua.create_table()?;
+    crate::input_actions::install_action_api(lua, &input)?;
     input.set(
         "is_key_down",
         lua.create_function(|lua, name: mlua::String| {

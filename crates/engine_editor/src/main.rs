@@ -30,7 +30,7 @@ use std::{
 use anyhow::{Context, Result};
 use camera::{CameraDrag, CameraInput, CameraZoom, EditorCamera};
 use dock::{DragMode, EditorDock, ViewportInput};
-use engine_core::{InputState, Key, Time, logging};
+use engine_core::{ButtonBinding, InputState, Key, Time, logging};
 use engine_render::{
     GpuContext, PbrFrame, PbrRenderer, PickingRay, RenderError, RenderStats, RenderTimings,
     ViewportCamera, ViewportTarget, WindowSurface,
@@ -72,7 +72,7 @@ struct EditorWindow {
     time: Time,
     keys: InputState<KeyCode>,
     gameplay_input: InputState<Key>,
-    gameplay_focused: bool,
+    gameplay_cursor: game_input::GameCursor,
     motion: Vec2,
     focused: bool,
     occluded: bool,
@@ -193,7 +193,7 @@ impl EditorWindow {
             time: Time::default(),
             keys: InputState::default(),
             gameplay_input: InputState::default(),
-            gameplay_focused: false,
+            gameplay_cursor: game_input::GameCursor::default(),
             motion: Vec2::ZERO,
             focused,
             occluded: false,
@@ -354,10 +354,18 @@ impl EditorWindow {
         self.dock.reuse_scroll(scroll);
     }
 
+    fn set_gameplay_capture(&mut self, active: bool) {
+        self.gameplay_cursor.set(
+            &self.window,
+            active,
+            &mut self.keys,
+            &mut self.gameplay_input,
+        );
+    }
+
     fn reset_gameplay_focus(&mut self) {
-        self.gameplay_focused = false;
-        self.gameplay_input.release_all();
-        self.gameplay_input.end_frame();
+        self.set_gameplay_capture(false);
+        self.gameplay_input.reset();
     }
 
     fn redraw(
@@ -382,6 +390,7 @@ impl EditorWindow {
         let mut interaction = ViewportInput::default();
         let mut first_pass = true;
         let max_dimension = self.gpu.device.limits().max_texture_dimension_2d;
+        self.dock.set_game_capture(self.gameplay_cursor.captured());
         let mut output = self.egui_ctx.run_ui(raw, |ui| {
             let this_pass = self.dock.show(
                 ui,
@@ -394,6 +403,7 @@ impl EditorWindow {
             interaction.pixels = this_pass.pixels;
             interaction.game_focus = this_pass.game_focus;
             if first_pass {
+                interaction.capture_requested = this_pass.capture_requested;
                 interaction.navigation = this_pass.navigation;
                 interaction.pick_uv = this_pass.pick_uv;
                 interaction.pick_toggle = this_pass.pick_toggle;
@@ -412,13 +422,16 @@ impl EditorWindow {
             && !interaction.navigation.blocked
             && state.mode() == EditorMode::Play
         {
-            self.gameplay_focused = true;
+            if interaction.capture_requested {
+                self.set_gameplay_capture(true);
+            }
         } else {
             self.reset_gameplay_focus();
         }
         // The egui image the user clicked is the last completed viewport frame.
         // Ignore a result belonging to another loaded scene or simulation world.
         if !self.flying
+            && !self.gameplay_cursor.captured()
             && !interaction.navigation.blocked
             && self.focused
             && let (Some(uv), Some(frame)) = (interaction.pick_uv, self.last_pick_frame)
@@ -485,12 +498,15 @@ impl EditorWindow {
                 Default::default()
             });
         self.gameplay_input.end_frame();
+        if state.mode() != EditorMode::Play {
+            self.reset_gameplay_focus();
+        }
         let title = state.title();
         if self.title != title {
             self.window.set_title(&title);
             self.title = title;
         }
-        if self.flying {
+        if self.flying || self.gameplay_cursor.captured() {
             // The integration must not re-show the cursor while it is grabbed.
             output.platform_output.cursor_icon = egui::CursorIcon::None;
         }
@@ -691,6 +707,7 @@ impl ApplicationHandler for EditorApp {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(mut window) = self.window.take() {
+            window.reset_gameplay_focus();
             window.cancel_navigation();
         }
     }
@@ -708,9 +725,21 @@ impl ApplicationHandler for EditorApp {
             return;
         }
 
-        let _ = window.egui_winit.on_window_event(&window.window, &event);
+        // While the viewport has captured the game, input cannot edit the dock
+        // or start editor navigation. Focus and resize still reach egui.
+        if !window.gameplay_cursor.captured()
+            || !matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+            )
+        {
+            let _ = window.egui_winit.on_window_event(&window.window, &event);
+        }
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                window.reset_gameplay_focus();
                 window.cancel_navigation();
                 event_loop.exit();
             }
@@ -729,6 +758,7 @@ impl ApplicationHandler for EditorApp {
                 } else if window.drawable() {
                     window.window.request_redraw();
                 } else {
+                    window.reset_gameplay_focus();
                     window.cancel_navigation();
                 }
             }
@@ -749,12 +779,28 @@ impl ApplicationHandler for EditorApp {
                     window.cancel_navigation();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    if window.gameplay_cursor.captured()
+                        && event.state == ElementState::Pressed
+                        && !event.repeat
+                        && (key == KeyCode::Escape
+                            || game_input::map_key(key).is_some_and(|key| {
+                                self.state.menu_binding(ButtonBinding::Key(key))
+                            }))
+                    {
+                        window.reset_gameplay_focus();
+                        return;
+                    }
                     // egui-winit may not emit a key for OS clipboard shortcuts.
                     // Preserve this key for the separate scene clipboard.
                     if event.state == ElementState::Pressed
                         && !event.repeat
+                        && !window.gameplay_cursor.captured()
                         && !window.egui_ctx.text_edit_focused()
                         && let Some(key) = match key {
                             KeyCode::KeyC => Some(egui::Key::C),
@@ -787,7 +833,8 @@ impl ApplicationHandler for EditorApp {
                         ElementState::Pressed => {
                             window.keys.press(key);
                             if let Some(logical) = logical
-                                && window.gameplay_focused
+                                && window.gameplay_cursor.captured()
+                                && !event.repeat
                             {
                                 window.gameplay_input.press(logical);
                             }
@@ -803,12 +850,21 @@ impl ApplicationHandler for EditorApp {
                     }
                 }
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: MouseButton::Right,
-                ..
-            } => {
-                window.stop_flight();
+            WindowEvent::MouseInput { state, button, .. } => {
+                if window.gameplay_cursor.captured() {
+                    let button = game_input::map_mouse(button);
+                    if state == ElementState::Pressed {
+                        if self.state.menu_binding(ButtonBinding::Mouse(button)) {
+                            window.reset_gameplay_focus();
+                        } else {
+                            window.gameplay_input.press_mouse(button);
+                        }
+                    } else {
+                        window.gameplay_input.release_mouse(button);
+                    }
+                } else if button == MouseButton::Right && state == ElementState::Released {
+                    window.stop_flight();
+                }
             }
             WindowEvent::RedrawRequested => {
                 if let Err(error) =
@@ -833,7 +889,7 @@ impl ApplicationHandler for EditorApp {
             let motion = Vec2::new(delta.0 as f32, delta.1 as f32);
             if window.flying {
                 window.motion += motion;
-            } else if window.gameplay_focused {
+            } else if window.gameplay_cursor.captured() {
                 window.gameplay_input.add_mouse_delta(motion);
             }
         }

@@ -1,7 +1,80 @@
 //! Translate winit's physical keyboard positions into engine game controls.
 
-use engine_core::{InputState, Key};
-use winit::keyboard::KeyCode;
+use engine_core::{InputState, Key, MouseButton};
+use winit::{
+    event,
+    keyboard::KeyCode,
+    window::{CursorGrabMode, Window},
+};
+
+pub(crate) fn map_mouse(button: event::MouseButton) -> MouseButton {
+    match button {
+        event::MouseButton::Left => MouseButton::Left,
+        event::MouseButton::Right => MouseButton::Right,
+        event::MouseButton::Middle => MouseButton::Middle,
+        event::MouseButton::Back => MouseButton::Back,
+        event::MouseButton::Forward => MouseButton::Forward,
+        event::MouseButton::Other(index) => MouseButton::Other(index),
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct GameCursor {
+    captured: bool,
+    grabbed: bool,
+    warned: bool,
+}
+
+impl GameCursor {
+    pub(crate) fn captured(&self) -> bool {
+        self.captured
+    }
+
+    pub(crate) fn set(
+        &mut self,
+        window: &Window,
+        capture: bool,
+        keys: &mut InputState<KeyCode>,
+        input: &mut InputState<Key>,
+    ) {
+        if !self.transition(capture, keys, input) {
+            return;
+        }
+        if capture {
+            match window.set_cursor_grab(CursorGrabMode::Locked) {
+                Ok(()) => self.grabbed = true,
+                Err(locked) => match window.set_cursor_grab(CursorGrabMode::Confined) {
+                    Ok(()) => self.grabbed = true,
+                    Err(confined) if !self.warned => {
+                        self.warned = true;
+                        tracing::warn!(%locked, %confined, "Game cursor grab not supported; using relative input while focused");
+                    }
+                    Err(_) => {}
+                },
+            }
+        } else if std::mem::take(&mut self.grabbed)
+            && let Err(error) = window.set_cursor_grab(CursorGrabMode::None)
+        {
+            tracing::warn!(%error, "Could not release the game cursor grab");
+        }
+        window.set_cursor_visible(!capture);
+    }
+
+    fn transition(
+        &mut self,
+        capture: bool,
+        keys: &mut InputState<KeyCode>,
+        input: &mut InputState<Key>,
+    ) -> bool {
+        if self.captured == capture {
+            return false;
+        }
+        self.captured = capture;
+        keys.reset();
+        input.reset();
+        true
+    }
+}
 
 // More than one physical position can represent the same engine key.
 const ALIASES: &[(KeyCode, KeyCode, Key)] = &[
@@ -82,6 +155,26 @@ pub(crate) fn map_key(code: KeyCode) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_transitions_clear_button_edges_holds_and_mouse_motion() {
+        let mut cursor = GameCursor::default();
+        let mut keys = InputState::default();
+        let mut input = InputState::default();
+        for next in [true, false, true] {
+            keys.press(KeyCode::KeyW);
+            input.press(Key::W);
+            input.press_mouse(MouseButton::Left);
+            input.add_mouse_delta(glam::Vec2::ONE);
+            assert!(cursor.transition(next, &mut keys, &mut input));
+            assert_eq!(cursor.captured(), next);
+            assert!(!keys.is_down(KeyCode::KeyW));
+            assert!(!input.is_down(Key::W) && !input.just_pressed(Key::W));
+            assert_eq!(input.mouse_delta(), glam::Vec2::ZERO);
+            let actions = engine_core::ActionMap::default();
+            assert_eq!(actions.axis(&input, "move_y"), Some(0.0));
+        }
+    }
 
     #[test]
     fn physical_keycodes_collapse_to_platform_neutral_controls() {
