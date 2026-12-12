@@ -2,10 +2,12 @@
 //! only advance a cursor and steer capsules along the selected path.
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
-use engine_gameplay::{ResidentSave, Route, Schedule, WaypointGraph};
+use engine_gameplay::{NavigationError, ResidentSave, Route, Schedule, WaypointGraph};
 use engine_physics::PhysicsWorld;
 use engine_scene::{Animator, Entity, Resident, Scene, Transform, Uuid};
 use glam::{Quat, Vec2, Vec3};
@@ -15,11 +17,14 @@ use crate::api::{EntityHandle, read_context, with_context};
 
 const FADE: f32 = 0.2;
 const STUCK_SECONDS: f32 = 3.0;
+const SCHEDULE_POLL: Duration = Duration::from_millis(250);
+const TURN_RADIANS_PER_SECOND: f32 = 240.0_f32.to_radians();
 
 #[derive(Default)]
 pub struct ResidentSystem {
     graph: WaypointGraph,
-    schedules: HashMap<String, Option<Schedule>>,
+    assets_root: PathBuf,
+    schedules: HashMap<String, CachedSchedule>,
     states: HashMap<Uuid, Progress>,
     warned_goals: HashMap<Uuid, HashSet<String>>,
     actors: Vec<(Uuid, Entity)>,
@@ -27,6 +32,72 @@ pub struct ResidentSystem {
     ancestors: Vec<Entity>,
     arrivals: Vec<Arrival>,
     catch_up: bool,
+}
+
+#[derive(PartialEq, Eq)]
+enum ScheduleSource {
+    Unreadable,
+    Contents { hash: u64, graph_revision: u64 },
+}
+
+struct CachedSchedule {
+    last_good: Option<Schedule>,
+    observed: Option<ScheduleSource>,
+    poll_at: Instant,
+}
+
+impl CachedSchedule {
+    fn new(now: Instant) -> Self {
+        Self {
+            last_good: None,
+            observed: None,
+            poll_at: now,
+        }
+    }
+
+    fn refresh(&mut self, root: &Path, path: &str, graph: &WaypointGraph, now: Instant) {
+        if now < self.poll_at {
+            return;
+        }
+        self.poll_at = now + SCHEDULE_POLL;
+        let source = Schedule::read_source(root, path);
+        let observed = match &source {
+            Ok(source) => {
+                let mut hasher = DefaultHasher::new();
+                source.hash(&mut hasher);
+                ScheduleSource::Contents {
+                    hash: hasher.finish(),
+                    graph_revision: graph.revision(),
+                }
+            }
+            Err(_) => ScheduleSource::Unreadable,
+        };
+        if self.observed.as_ref() == Some(&observed) {
+            return;
+        }
+        self.observed = Some(observed);
+        let loaded = source.and_then(|source| {
+            let schedule = Schedule::from_ron(&source)?;
+            if let Some(entry) = schedule
+                .entries()
+                .iter()
+                .find(|entry| graph.position(&entry.point).is_none())
+            {
+                return Err(NavigationError::Invalid(format!(
+                    "unknown waypoint {:?}",
+                    entry.point
+                )));
+            }
+            Ok(schedule)
+        });
+        match loaded {
+            Ok(schedule) => self.last_good = Some(schedule),
+            Err(error) => tracing::warn!(
+                schedule = %path, %error, retained = self.last_good.is_some(),
+                "Cannot read resident schedule; keeping last valid version if available"
+            ),
+        }
+    }
 }
 
 struct Progress {
@@ -147,11 +218,20 @@ impl ResidentSystem {
     /// Cache this scene's authored graph and schedules before running scripts,
     /// so a synchronous go_to request in on_start can already validate a route.
     pub fn refresh(&mut self, scene: &Scene, root: &Path) {
+        self.refresh_at(scene, root, Instant::now());
+    }
+
+    fn refresh_at(&mut self, scene: &Scene, root: &Path, now: Instant) {
         self.actors.clear();
         if !scene.has_residents() {
             self.states.clear();
             return;
         }
+        if self.assets_root != root {
+            self.assets_root = root.to_owned();
+            self.schedules.clear();
+        }
+        self.graph.refresh(scene);
         scene.visit_residents(|entity, uuid, config| {
             if scene
                 .component::<engine_scene::CharacterController>(entity)
@@ -161,14 +241,11 @@ impl ResidentSystem {
                 return;
             }
             self.actors.push((uuid, entity));
-            if !self.schedules.contains_key(&config.schedule) {
-                let schedule = match Schedule::read(root, &config.schedule) {
-                    Ok(schedule) => Some(schedule),
-                    Err(error) => {
-                        tracing::warn!(schedule = %config.schedule, %error, "Cannot read resident schedule");
-                        None
-                    }
-                };
+            if let Some(schedule) = self.schedules.get_mut(&config.schedule) {
+                schedule.refresh(root, &config.schedule, &self.graph, now);
+            } else {
+                let mut schedule = CachedSchedule::new(now);
+                schedule.refresh(root, &config.schedule, &self.graph, now);
                 self.schedules.insert(config.schedule.clone(), schedule);
             }
             self.states
@@ -181,9 +258,6 @@ impl ResidentSystem {
                 .binary_search_by_key(uuid, |item| item.0)
                 .is_ok()
         });
-        if !self.actors.is_empty() {
-            self.graph.refresh(scene);
-        }
     }
 
     /// Select only the final entry after a jump in time. Ordinary fixed ticks
@@ -216,14 +290,20 @@ impl ResidentSystem {
                 let Some(schedule) = self
                     .schedules
                     .get(&config.schedule)
-                    .and_then(Option::as_ref)
+                    .and_then(|cached| cached.last_good.as_ref())
                 else {
                     continue;
                 };
                 let (index, entry) = schedule.active(hour, minute);
                 let target_changed = state.saved.point.as_deref() != Some(entry.point.as_str());
-                let changed =
-                    schedule_changed || state.saved.entry != Some(index) || target_changed;
+                let activity_changed = state
+                    .activity
+                    .as_deref()
+                    .is_some_and(|activity| activity != entry.activity);
+                let changed = schedule_changed
+                    || state.saved.entry != Some(index)
+                    || target_changed
+                    || activity_changed;
                 if state.activity.as_deref() != Some(entry.activity.as_str()) {
                     state.activity = Some(entry.activity.clone());
                 }
@@ -362,8 +442,7 @@ impl ResidentSystem {
                 movement.try_normalize()
             };
             if let Some(facing) = facing {
-                // Character and camera conventions use local -Z as forward.
-                let rotation = Quat::from_rotation_y((-facing.x).atan2(-facing.y));
+                let rotation = turn_towards(pose.rotation, facing, dt);
                 if rotation != pose.rotation {
                     let _ = scene.set_transform(entity, Transform { rotation, ..pose });
                 }
@@ -417,6 +496,19 @@ impl ResidentSystem {
             state.waiting = false;
             state.retrying = false;
         }
+    }
+}
+
+fn turn_towards(rotation: Quat, facing: Vec2, dt: f32) -> Quat {
+    // Character and camera conventions use local -Z as forward. Advance the
+    // shortest arc by at most one fixed step; render history interpolates it.
+    let target = Quat::from_rotation_y((-facing.x).atan2(-facing.y));
+    let angle = rotation.angle_between(target);
+    let limit = TURN_RADIANS_PER_SECOND * dt;
+    if angle <= limit {
+        target
+    } else {
+        rotation.slerp(target, limit / angle).normalize()
     }
 }
 
@@ -598,8 +690,10 @@ pub(crate) fn install<M: UserDataMethods<EntityHandle>>(methods: &mut M) {
 #[cfg(test)]
 mod tests {
     use anyhow::{Context, Result};
+    use engine_core::logging::LogBuffer;
     use engine_scene::{CharacterController, Waypoint};
     use std::fs;
+    use tracing_subscriber::prelude::*;
 
     use super::*;
 
@@ -663,5 +757,117 @@ mod tests {
         residents.select_schedules(&mut scene, &mut physics, 10, 0, false);
         assert_eq!(residents.graph.searches(), 3);
         Ok(())
+    }
+
+    #[test]
+    fn shared_schedule_reloads_only_after_a_valid_edit_and_warns_once_per_failure() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let filename = "town.schedule.ron";
+        let path = temp.path().join(filename);
+        let write = |target, activity| {
+            fs::write(
+                &path,
+                format!(
+                    r#"(version:1, entries:[(at:"08:00",point:"{target}",activity:"{activity}")])"#
+                ),
+            )
+        };
+        write("east", "work")?;
+        let mut scene = Scene::new();
+        let east = scene.spawn()?;
+        let west = scene.spawn()?;
+        for (entity, name, other, x) in [(east, "east", west, 4.0), (west, "west", east, -4.0)] {
+            scene.set_waypoint(
+                entity,
+                Waypoint {
+                    name: name.into(),
+                    links: vec![scene.uuid(other).context("linked waypoint UUID")?],
+                },
+            )?;
+            scene.set_transform(
+                entity,
+                Transform {
+                    position: Vec3::X * x,
+                    ..Default::default()
+                },
+            )?;
+        }
+        let mut actors = Vec::new();
+        for _ in 0..2 {
+            let actor = scene.spawn()?;
+            scene.set_character_controller(actor, CharacterController::default())?;
+            scene.set_resident(
+                actor,
+                Resident {
+                    schedule: filename.into(),
+                    ..Default::default()
+                },
+            )?;
+            actors.push(scene.uuid(actor).context("resident UUID")?);
+        }
+        let mut residents = ResidentSystem::default();
+        let mut physics = PhysicsWorld::new();
+        let now = Instant::now();
+        let logs = LogBuffer::new(8);
+        let subscriber = tracing_subscriber::registry().with(logs.clone());
+        tracing::subscriber::with_default(subscriber, || -> Result<()> {
+            let mut check = |poll, point, activity| -> Result<_> {
+                residents.refresh_at(&scene, temp.path(), now + poll);
+                residents.select_schedules(&mut scene, &mut physics, 8, 0, false);
+                for &actor in &actors {
+                    let view = residents.view(actor).context("runtime resident")?;
+                    assert_eq!((view.point, view.activity), (Some(point), Some(activity)));
+                }
+                Ok(residents.graph.searches())
+            };
+            assert_eq!(check(Duration::ZERO, "east", "work")?, 2);
+            fs::write(&path, "incomplete RON")?;
+            check(SCHEDULE_POLL, "east", "work")?;
+            check(SCHEDULE_POLL * 2, "east", "work")?;
+            write("missing", "unknown destination")?;
+            check(SCHEDULE_POLL * 3, "east", "work")?;
+            fs::remove_file(&path)?;
+            check(SCHEDULE_POLL * 4, "east", "work")?;
+            check(SCHEDULE_POLL * 5, "east", "work")?;
+            write("west", "rest")?;
+            check(
+                SCHEDULE_POLL * 5 + Duration::from_millis(100),
+                "east",
+                "work",
+            )?;
+            assert_eq!(check(SCHEDULE_POLL * 6, "west", "rest")?, 4);
+            write("west", "chat")?;
+            // An activity-only change reaches both residents without replanning.
+            assert_eq!(check(SCHEDULE_POLL * 7, "west", "chat")?, 4);
+            Ok(())
+        })?;
+        let messages = logs.snapshot();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|entry| entry.level == tracing::Level::WARN
+                    && entry.message.contains("keeping last valid version"))
+                .count(),
+            3,
+            "{messages:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resident_turns_across_the_yaw_seam_by_the_short_arc() {
+        let start = Quat::from_rotation_y(170.0_f32.to_radians());
+        let target = Quat::from_rotation_y((-170.0_f32).to_radians());
+        let dt = 1.0 / 60.0;
+        let limit = TURN_RADIANS_PER_SECOND * dt;
+        let facing = xz(target * -Vec3::Z);
+        let mut pose = start;
+        for _ in 0..8 {
+            let next = turn_towards(pose, facing, dt);
+            assert!(next.angle_between(target) <= pose.angle_between(target) + 1e-4);
+            assert!(next.angle_between(pose) <= limit + 1e-4);
+            pose = next;
+        }
+        assert!((pose * -Vec3::Z).abs_diff_eq(target * -Vec3::Z, 1e-5));
     }
 }

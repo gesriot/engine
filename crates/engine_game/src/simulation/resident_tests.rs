@@ -242,23 +242,34 @@ fn the_active_speaker_stops_and_resumes_its_route() -> Result<()> {
         uuid
     );
     let at = pos(&simulation, entity)?;
+    let rotation = |simulation: &Simulation| -> Result<_> {
+        Ok(simulation
+            .scene()
+            .component::<Transform>(entity)
+            .context("speaker pose")?
+            .rotation)
+    };
+    let mut previous = rotation(&simulation)?;
     for _ in 0..120 {
         simulation.tick(STEP, &assets)?;
+        let current = rotation(&simulation)?;
+        assert!(current.angle_between(previous).to_degrees() <= 4.01);
+        previous = current;
     }
     assert!((pos(&simulation, entity)?.x - at.x).abs() < 1e-4);
-    let rotation = simulation
-        .scene()
-        .component::<Transform>(entity)
-        .context("speaker pose")?
-        .rotation;
-    assert!((rotation * -Vec3::Z).dot(-Vec3::X) > 0.98);
+    assert!((rotation(&simulation)? * -Vec3::Z).dot(-Vec3::X) > 0.98);
     simulation.context_mut().input.press(Key::J);
     simulation.tick(STEP, &assets)?;
     assert!(simulation.dialogue().is_none());
-    for _ in 0..40 {
+    previous = rotation(&simulation)?;
+    for _ in 0..50 {
         simulation.tick(STEP, &assets)?;
+        let current = rotation(&simulation)?;
+        assert!(current.angle_between(previous).to_degrees() <= 4.01);
+        previous = current;
     }
     assert!(pos(&simulation, entity)?.x > at.x + 0.5);
+    assert!((rotation(&simulation)? * -Vec3::Z).dot(Vec3::X) > 0.98);
     Ok(())
 }
 

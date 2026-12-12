@@ -77,6 +77,12 @@ impl Schedule {
     }
 
     pub fn read(assets_root: &Path, text_path: &str) -> Result<Self, NavigationError> {
+        Self::from_ron(&Self::read_source(assets_root, text_path)?)
+    }
+
+    /// Read and confine the schedule path before a caller checks its contents
+    /// for changes. Unchanged sources need not be parsed again.
+    pub fn read_source(assets_root: &Path, text_path: &str) -> Result<String, NavigationError> {
         let invalid = || NavigationError::Path(text_path.to_owned());
         let asset = text_path.parse::<AssetPath>().map_err(|_| invalid())?;
         let relative = asset.to_string();
@@ -94,9 +100,7 @@ impl Schedule {
         if !path.starts_with(&root) || !path.is_file() {
             return Err(invalid());
         }
-        let source =
-            fs::read_to_string(&path).map_err(|source| NavigationError::Io { path, source })?;
-        Self::from_ron(&source)
+        fs::read_to_string(&path).map_err(|source| NavigationError::Io { path, source })
     }
 
     pub fn entries(&self) -> &[ScheduleEntry] {
