@@ -370,6 +370,8 @@ impl Simulation {
         spawn: Option<Uuid>,
     ) {
         prepared.context.inherit_input_settings(self.context_mut());
+        prepared.context.presentation = std::mem::take(&mut self.context_mut().presentation);
+        prepared.context.presentation.clear_ui();
         prepared.context.game.store = self.context_mut().game.store.take();
         prepared.context.game.facts = facts;
         self.context = Some(prepared.context);

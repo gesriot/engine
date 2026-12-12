@@ -178,6 +178,7 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
             })
         })?,
     )?;
+    crate::presentation::install_game_presentation(lua, &game)?;
     game.set_readonly(true);
 
     lua.globals().raw_set("State", state)?;

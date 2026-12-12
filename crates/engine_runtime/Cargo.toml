@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+engine_ui.workspace = true
+engine_ui_egui.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
 anyhow.workspace = true
 engine_assets.workspace = true
 engine_core.workspace = true
@@ -13,6 +18,7 @@ engine_game.workspace = true
 engine_project.workspace = true
 engine_render.workspace = true
 engine_scene.workspace = true
+engine_scripting.workspace = true
 glam.workspace = true
 pollster.workspace = true
 tracing.workspace = true

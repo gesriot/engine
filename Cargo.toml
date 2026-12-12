@@ -9,6 +9,8 @@ members = [
     "crates/engine_game",
     "crates/engine_gameplay",
     "crates/engine_project",
+    "crates/engine_ui",
+    "crates/engine_ui_egui",
     "crates/engine_editor",
     "crates/engine_runtime",
 ]
@@ -29,6 +31,8 @@ engine_physics = { path = "crates/engine_physics" }
 engine_game = { path = "crates/engine_game" }
 engine_gameplay = { path = "crates/engine_gameplay" }
 engine_project = { path = "crates/engine_project" }
+engine_ui = { path = "crates/engine_ui" }
+engine_ui_egui = { path = "crates/engine_ui_egui" }
 engine_scripting = { path = "crates/engine_scripting" }
 
 anyhow = "1.0"

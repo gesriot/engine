@@ -1,0 +1,344 @@
+use std::{collections::HashMap, str::FromStr};
+
+use engine_assets::AssetPath;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl FromStr for Anchor {
+    type Err = UiError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "top-left" => Ok(Self::TopLeft),
+            "top" => Ok(Self::Top),
+            "top-right" => Ok(Self::TopRight),
+            "left" => Ok(Self::Left),
+            "center" => Ok(Self::Center),
+            "right" => Ok(Self::Right),
+            "bottom-left" => Ok(Self::BottomLeft),
+            "bottom" => Ok(Self::Bottom),
+            "bottom-right" => Ok(Self::BottomRight),
+            _ => Err(UiError::Anchor(name.to_owned())),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum UiError {
+    #[error("unknown UI anchor {0:?}")]
+    Anchor(String),
+    #[error("UI ID must be 1–128 bytes without control characters: {0:?}")]
+    InvalidId(String),
+    #[error("duplicate UI ID {0:?} in its panel or script")]
+    DuplicateId(String),
+    #[error("UI {0} must be finite and positive")]
+    Size(&'static str),
+    #[error("UI {0} must be finite")]
+    Number(&'static str),
+    #[error("slider minimum must be less than its maximum")]
+    SliderRange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WidgetId {
+    pub owner: Uuid,
+    pub panel: String,
+    pub widget: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Widget {
+    Text(String),
+    Button {
+        id: String,
+        label: String,
+    },
+    Input {
+        id: String,
+        value: String,
+        hint: String,
+    },
+    Image {
+        path: AssetPath,
+        width: f32,
+        height: f32,
+    },
+    Progress {
+        value: f32,
+        label: Option<String>,
+    },
+    List(Vec<String>),
+    Slider {
+        id: String,
+        label: String,
+        value: f32,
+        min: f32,
+        max: f32,
+    },
+}
+
+impl Widget {
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Button { id, .. } | Self::Input { id, .. } | Self::Slider { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    fn validate(&self) -> Result<(), UiError> {
+        match self {
+            Self::Image { width, height, .. } => {
+                check_size(*width, "image width")?;
+                check_size(*height, "image height")?;
+            }
+            Self::Progress { value, .. } => check_number(*value, "progress")?,
+            Self::Slider {
+                value, min, max, ..
+            } => {
+                check_number(*value, "slider value")?;
+                check_number(*min, "slider minimum")?;
+                check_number(*max, "slider maximum")?;
+                if min >= max {
+                    return Err(UiError::SliderRange);
+                }
+            }
+            _ => {}
+        }
+        if let Some(id) = self.id() {
+            check_id(id)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    pub owner: Uuid,
+    pub id: String,
+    pub anchor: Anchor,
+    pub width: Option<f32>,
+    pub bare: bool,
+    widgets: Vec<Widget>,
+}
+
+impl Panel {
+    pub fn new(
+        owner: Uuid,
+        id: String,
+        anchor: Anchor,
+        width: Option<f32>,
+        bare: bool,
+    ) -> Result<Self, UiError> {
+        check_id(&id)?;
+        if let Some(width) = width {
+            check_size(width, "panel width")?;
+        }
+        Ok(Self {
+            owner,
+            id,
+            anchor,
+            width,
+            bare,
+            widgets: Vec::new(),
+        })
+    }
+
+    pub fn widget_id(&self, widget: &str) -> WidgetId {
+        WidgetId {
+            owner: self.owner,
+            panel: self.id.clone(),
+            widget: widget.to_owned(),
+        }
+    }
+
+    pub fn widgets(&self) -> &[Widget] {
+        &self.widgets
+    }
+
+    pub fn add(&mut self, widget: Widget) -> Result<(), UiError> {
+        widget.validate()?;
+        if let Some(id) = widget.id()
+            && self
+                .widgets
+                .iter()
+                .any(|existing| existing.id() == Some(id))
+        {
+            return Err(UiError::DuplicateId(id.to_owned()));
+        }
+        self.widgets.push(widget);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UiModel {
+    panels: Vec<Panel>,
+}
+
+impl UiModel {
+    pub fn panels(&self) -> &[Panel] {
+        &self.panels
+    }
+
+    pub fn add(&mut self, panel: Panel) -> Result<usize, UiError> {
+        if self
+            .panels
+            .iter()
+            .any(|existing| existing.owner == panel.owner && existing.id == panel.id)
+        {
+            return Err(UiError::DuplicateId(panel.id));
+        }
+        let index = self.panels.len();
+        self.panels.push(panel);
+        Ok(index)
+    }
+
+    pub fn panel_mut(&mut self, index: usize) -> Option<&mut Panel> {
+        self.panels.get_mut(index)
+    }
+
+    pub fn truncate(&mut self, panels: usize) {
+        self.panels.truncate(panels);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.panels.is_empty()
+    }
+}
+
+/// A widget response from the previous presentation pass. The model reads
+/// and consumes each response by stable owner/panel/widget ID.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiEvent {
+    Click,
+    Text(String),
+    Number(f32),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UiEvents {
+    widgets: HashMap<WidgetId, UiEvent>,
+}
+
+impl UiEvents {
+    pub fn insert(&mut self, id: WidgetId, event: UiEvent) {
+        self.widgets.insert(id, event);
+    }
+
+    pub fn take(&mut self, id: &WidgetId) -> Option<UiEvent> {
+        self.widgets.remove(id)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.widgets.is_empty()
+    }
+}
+
+fn check_id(id: &str) -> Result<(), UiError> {
+    if (1..=128).contains(&id.len()) && !id.chars().any(char::is_control) {
+        Ok(())
+    } else {
+        Err(UiError::InvalidId(id.to_owned()))
+    }
+}
+
+fn check_number(value: f32, purpose: &'static str) -> Result<(), UiError> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(UiError::Number(purpose))
+    }
+}
+
+fn check_size(value: f32, purpose: &'static str) -> Result<(), UiError> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        Err(UiError::Size(purpose))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widget_ids_are_scoped_by_owner_and_panel() -> Result<(), UiError> {
+        let owner = Uuid::from_u128(5);
+        let button = || Widget::Button {
+            id: "go".into(),
+            label: "Go".into(),
+        };
+        let mut main = Panel::new(owner, "main".into(), Anchor::Center, None, false)?;
+        main.add(button())?;
+        assert_eq!(main.add(button()), Err(UiError::DuplicateId("go".into())));
+        let other = Panel::new(owner, "other".into(), Anchor::Center, None, false)?;
+        let second = Panel::new(
+            Uuid::from_u128(6),
+            "main".into(),
+            Anchor::Center,
+            None,
+            false,
+        )?;
+        let mut events = UiEvents::default();
+        let id = main.widget_id("go");
+        events.insert(id.clone(), UiEvent::Click);
+        assert_eq!(events.take(&other.widget_id("go")), None);
+        assert_eq!(events.take(&second.widget_id("go")), None);
+        assert_eq!(events.take(&id), Some(UiEvent::Click));
+        assert_eq!(events.take(&id), None);
+
+        let mut model = UiModel::default();
+        model.add(main.clone())?;
+        assert_eq!(model.add(main), Err(UiError::DuplicateId("main".into())));
+        model.add(second)?;
+        assert_eq!(model.panels().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_sizes_and_ranges() -> Result<(), UiError> {
+        let owner = Uuid::nil();
+        assert_eq!(
+            Panel::new(
+                owner,
+                "x".to_owned(),
+                Anchor::Center,
+                Some(f32::INFINITY),
+                false
+            ),
+            Err(UiError::Size("panel width"))
+        );
+        let mut panel = Panel::new(owner, "x".to_owned(), Anchor::Center, None, false)?;
+        assert_eq!(
+            panel.add(Widget::Progress {
+                value: f32::NAN,
+                label: None
+            }),
+            Err(UiError::Number("progress"))
+        );
+        assert_eq!(
+            panel.add(Widget::Slider {
+                id: "a".into(),
+                label: "".into(),
+                value: 1.0,
+                min: 2.0,
+                max: 1.0
+            }),
+            Err(UiError::SliderRange)
+        );
+        Ok(())
+    }
+}

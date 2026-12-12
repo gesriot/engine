@@ -6,6 +6,8 @@ mod cli;
 mod game_camera;
 #[path = "../../shared/game_input.rs"]
 mod game_input;
+#[path = "../../shared/game_ui.rs"]
+mod game_ui;
 mod profile;
 mod stress;
 
@@ -18,7 +20,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_core::{ActionMap, ButtonBinding, InputState, Key, Time, logging};
+use engine_core::{ActionMap, InputState, Key, Time, logging};
 use engine_game::{Simulation, SimulationTimings};
 use engine_project::Project;
 use engine_render::{
@@ -26,6 +28,7 @@ use engine_render::{
     WindowSurface, initialize_culling_workers,
 };
 use engine_scene::{ComponentRegistry, DeserializeContext, Scene, SceneFile, Uuid};
+use engine_scripting::GameUiMode;
 use glam::Vec2;
 use winit::{
     application::ApplicationHandler,
@@ -56,6 +59,20 @@ impl GameWorld {
     fn preferred_camera(&self) -> Option<Uuid> {
         match self {
             Self::Game(simulation) => simulation.preferred_camera(),
+            Self::Stress(_) => None,
+        }
+    }
+
+    fn game(&self) -> Option<&Simulation> {
+        match self {
+            Self::Game(game) => Some(game),
+            Self::Stress(_) => None,
+        }
+    }
+
+    fn game_mut(&mut self) -> Option<&mut Simulation> {
+        match self {
+            Self::Game(game) => Some(game),
             Self::Stress(_) => None,
         }
     }
@@ -99,6 +116,8 @@ struct GameWindow {
     keys: InputState<KeyCode>,
     input: InputState<Key>,
     cursor: game_input::GameCursor,
+    ui: Option<game_ui::GameUi>,
+    fallback_menu: bool,
     focused: bool,
     occluded: bool,
     stress_reported: bool,
@@ -113,6 +132,7 @@ impl GameWindow {
         stress: bool,
         culling_workers_available: bool,
         gpu_sample_capacity: usize,
+        asset_root: &std::path::Path,
     ) -> Result<Self> {
         let (title, size) = if stress {
             (
@@ -162,6 +182,8 @@ impl GameWindow {
             }
         };
         let focused = window.has_focus();
+        let ui = (!stress)
+            .then(|| game_ui::GameUi::new(&window, event_loop, &gpu, surface.format(), asset_root));
         Ok(Self {
             surface,
             renderer,
@@ -173,6 +195,8 @@ impl GameWindow {
             keys: InputState::default(),
             input: InputState::default(),
             cursor: game_input::GameCursor::default(),
+            ui,
+            fallback_menu: false,
             focused,
             occluded: false,
             stress_reported: false,
@@ -190,10 +214,28 @@ impl GameWindow {
             .set(&self.window, active, &mut self.keys, &mut self.input);
     }
 
+    fn sync_cursor(&mut self, world: &GameWorld) {
+        self.capture(
+            self.focused
+                && self.drawable()
+                && !self.fallback_menu
+                && world
+                    .game()
+                    .is_some_and(|game| game.presentation().mode == GameUiMode::Game),
+        );
+    }
+
+    fn accepts_gameplay(&self) -> bool {
+        self.cursor.captured() && !self.ui.as_ref().is_some_and(game_ui::GameUi::keyboard)
+    }
+
     fn release_input(&mut self) {
         self.capture(false);
         self.keys.reset();
         self.input.reset();
+        if let Some(ui) = &mut self.ui {
+            ui.clear(&self.window);
+        }
     }
 
     fn pause_presenting(&mut self) {
@@ -203,19 +245,12 @@ impl GameWindow {
         self.pending_acquire = Duration::ZERO;
     }
 
-    fn key_event(&mut self, code: KeyCode, state: ElementState, repeat: bool, actions: &ActionMap) {
-        if !self.cursor.captured() {
+    fn key_event(&mut self, code: KeyCode, state: ElementState, repeat: bool) {
+        if !self.accepts_gameplay() {
             return;
         }
         match state {
             ElementState::Pressed if !repeat && self.focused && self.drawable() => {
-                if let Some(key) = game_input::map_key(code)
-                    && !self.input.is_down(key)
-                    && actions.matches_button("menu", ButtonBinding::Key(key))
-                {
-                    self.release_input();
-                    return;
-                }
                 self.keys.press(code);
                 if let Some(key) = game_input::map_key(code) {
                     self.input.press(key);
@@ -235,24 +270,22 @@ impl GameWindow {
         self.keys.end_frame();
     }
 
-    fn mouse_event(&mut self, button: MouseButton, state: ElementState, actions: &ActionMap) {
+    fn mouse_event(&mut self, button: MouseButton, state: ElementState) {
         if !self.focused || !self.drawable() {
             return;
         }
-        if !self.cursor.captured() {
-            if state == ElementState::Pressed {
-                // The click that re-enters the game isn't a gameplay action.
-                self.capture(true);
-            }
+        if self.fallback_menu && state == ElementState::Pressed {
+            // The click that re-enters the game isn't a gameplay action.
+            self.fallback_menu = false;
+            self.capture(true);
+            return;
+        }
+        if !self.accepts_gameplay() {
             return;
         }
         let button = game_input::map_mouse(button);
         if state == ElementState::Pressed {
-            if actions.matches_button("menu", ButtonBinding::Mouse(button)) {
-                self.release_input();
-            } else {
-                self.input.press_mouse(button);
-            }
+            self.input.press_mouse(button);
         } else {
             self.input.release_mouse(button);
         }
@@ -261,6 +294,8 @@ impl GameWindow {
     fn redraw(
         &mut self,
         world: &mut GameWorld,
+        event_loop: &ActiveEventLoop,
+        actions: &ActionMap,
         assets: &mut AssetServer,
         profiling: bool,
         time_gpu_frame: bool,
@@ -284,7 +319,16 @@ impl GameWindow {
         // Skip time the window spent suspended, hidden, or at zero size.
         let time = self.time.get_or_insert_with(|| Time::new(begin));
         time.update(begin);
-        let simulation = world.tick(time.raw_delta(), assets, &mut self.input)?;
+        let dt = time.raw_delta();
+        self.sync_cursor(world);
+        let menu_requested = actions
+            .action_just_pressed(&self.input, "menu")
+            .unwrap_or(false);
+        let simulation = world.tick(dt, assets, &mut self.input)?;
+        if menu_requested && world.game().is_some_and(|game| !game.presentation().has_ui) {
+            self.fallback_menu = true;
+        }
+        self.sync_cursor(world);
         let [width, height] = surface_frame.size();
         let (camera, ev100) = game_camera::camera_with_preference(
             world.scene(),
@@ -329,6 +373,24 @@ impl GameWindow {
         {
             eprintln!("warning: GPU timestamp capture disabled: {error}");
             self.gpu_timestamps = None;
+        }
+        if let (Some(ui), Some(game)) = (&mut self.ui, world.game_mut()) {
+            ui.draw(
+                game_ui::Overlay {
+                    window: &self.window,
+                    event_loop,
+                    gpu: &self.gpu,
+                    view: surface_frame.view(),
+                    size: [width, height],
+                    origin_pixels: egui::Vec2::ZERO,
+                    encoder: &mut encoder,
+                },
+                game.presentation_mut(),
+            );
+            if ui.keyboard() {
+                self.keys.reset();
+                self.input.reset();
+            }
         }
         self.window.pre_present_notify();
         let commands = encoder.finish();
@@ -427,11 +489,10 @@ impl ApplicationHandler for RuntimeApp {
                 self.profile
                     .as_ref()
                     .map_or(0, Profile::remaining_gpu_samples),
+                self.assets.root(),
             ) {
                 Ok(mut window) => {
-                    if window.focused && !self.world.is_stress() {
-                        window.capture(true);
-                    }
+                    window.sync_cursor(&self.world);
                     window.window.request_redraw();
                     self.window = Some(window);
                 }
@@ -462,6 +523,9 @@ impl ApplicationHandler for RuntimeApp {
             return;
         }
 
+        if let Some(ui) = &mut window.ui {
+            ui.event(&window.window, &event);
+        }
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
                 window.release_input();
@@ -495,8 +559,8 @@ impl ApplicationHandler for RuntimeApp {
             }
             WindowEvent::Focused(focused) => {
                 window.focused = focused;
-                if focused && window.drawable() && !self.world.is_stress() {
-                    window.capture(true);
+                if focused {
+                    window.sync_cursor(&self.world);
                 } else if !focused {
                     window.release_input();
                 }
@@ -507,13 +571,13 @@ impl ApplicationHandler for RuntimeApp {
                 ..
             } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    window.key_event(code, event.state, event.repeat, &self.actions);
+                    window.key_event(code, event.state, event.repeat);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if !self.world.is_stress() => {
-                window.mouse_event(button, state, &self.actions);
+                window.mouse_event(button, state);
             }
-            WindowEvent::MouseWheel { delta, .. } if window.cursor.captured() => {
+            WindowEvent::MouseWheel { delta, .. } if window.accepts_gameplay() => {
                 window
                     .input
                     .add_mouse_wheel(game_input::wheel_lines(delta, window.window.scale_factor()));
@@ -525,6 +589,8 @@ impl ApplicationHandler for RuntimeApp {
                     .is_some_and(Profile::time_next_gpu_frame);
                 match window.redraw(
                     &mut self.world,
+                    event_loop,
+                    &self.actions,
                     &mut self.assets,
                     self.profile.is_some(),
                     time_gpu_frame,
@@ -566,7 +632,7 @@ impl ApplicationHandler for RuntimeApp {
         event: DeviceEvent,
     ) {
         if let Some(window) = &mut self.window
-            && window.cursor.captured()
+            && window.accepts_gameplay()
             && window.focused
             && window.drawable()
             && let DeviceEvent::MouseMotion { delta } = event

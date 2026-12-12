@@ -179,6 +179,9 @@ impl Simulation {
             self.scripts = Some(ScriptRuntime::new(assets.read().root())?);
             self.timings.luau += start.elapsed();
         }
+        if self.presentation().mode == engine_scripting::GameUiMode::Menu {
+            self.context_mut().input.reset();
+        }
         self.run_phase(ScriptPhase::Begin, assets)?;
         if let Some(spawn) = self
             .project
@@ -233,7 +236,26 @@ impl Simulation {
         self.timings.hierarchy += start.elapsed();
         self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
         self.refresh_interaction();
-        Ok(())
+        self.tick_ui(assets)
+    }
+
+    fn tick_ui(&mut self, assets: &mut TickAssets<'_>) -> Result<(), SimulationError> {
+        let has_ui = self.scripts.as_ref().is_some_and(ScriptRuntime::has_ui);
+        self.context_mut().presentation.has_ui = has_ui;
+        if has_ui {
+            self.run_phase(ScriptPhase::Ui, assets)
+        } else {
+            self.context_mut().presentation.clear_ui();
+            Ok(())
+        }
+    }
+
+    pub fn presentation(&self) -> &engine_scripting::GamePresentation {
+        &self.context().presentation
+    }
+
+    pub fn presentation_mut(&mut self) -> &mut engine_scripting::GamePresentation {
+        &mut self.context_mut().presentation
     }
 
     fn refresh_interaction(&mut self) {

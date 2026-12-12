@@ -69,6 +69,7 @@ pub enum ScriptPhase {
     Collisions,
     /// Run after this frame's render poses have been interpolated.
     LateUpdate(f32),
+    Ui,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +80,7 @@ enum Hook {
     Update(f32),
     Fixed(f32),
     LateUpdate(f32),
+    Ui,
     Enter(Uuid),
     Exit(Uuid),
     Reload,
@@ -91,6 +93,7 @@ struct Hooks {
     update: Option<Function>,
     fixed: Option<Function>,
     late_update: Option<Function>,
+    ui: Option<Function>,
     enter: Option<Function>,
     exit: Option<Function>,
     reload: Option<Function>,
@@ -105,6 +108,7 @@ impl Hooks {
             update: table.raw_get("on_update")?,
             fixed: table.raw_get("on_fixed_update")?,
             late_update: table.raw_get("on_late_update")?,
+            ui: table.raw_get("on_ui")?,
             enter: table.raw_get("on_collision_enter")?,
             exit: table.raw_get("on_collision_exit")?,
             reload: table.raw_get("on_reload")?,
@@ -119,6 +123,7 @@ impl Hooks {
             Hook::Update(_) => self.update.as_ref(),
             Hook::Fixed(_) => self.fixed.as_ref(),
             Hook::LateUpdate(_) => self.late_update.as_ref(),
+            Hook::Ui => self.ui.as_ref(),
             Hook::Enter(_) => self.enter.as_ref(),
             Hook::Exit(_) => self.exit.as_ref(),
             Hook::Reload => self.reload.as_ref(),
@@ -322,6 +327,17 @@ impl ScriptRuntime {
         self.requested_reload.insert(path.clone());
     }
 
+    pub fn has_ui(&self) -> bool {
+        self.active.iter().any(|uuid| {
+            self.instances
+                .get(uuid)
+                .filter(|i| !i.faulted)
+                .and_then(|i| self.modules.get(i.path.as_ref()?))
+                .and_then(|m| m.hooks.as_ref()?.as_ref().ok())
+                .is_some_and(|hooks| hooks.ui.is_some())
+        })
+    }
+
     pub fn is_faulted(&self, uuid: Uuid) -> bool {
         self.instances
             .get(&uuid)
@@ -444,6 +460,12 @@ impl ScriptRuntime {
         if matches!(phase, ScriptPhase::LateUpdate(_)) {
             context.begin_late_update();
         }
+        if matches!(phase, ScriptPhase::Ui) {
+            self.lua
+                .set_app_data(crate::ui::UiFrame::new(std::mem::take(
+                    &mut context.presentation.events,
+                )));
+        }
         let previous = self
             .lua
             .app_data_mut::<Option<ScriptContext>>()
@@ -468,12 +490,22 @@ impl ScriptRuntime {
             ScriptPhase::Fixed(dt) => self.update_all(Hook::Fixed(dt)),
             ScriptPhase::Collisions => self.dispatch_collisions(),
             ScriptPhase::LateUpdate(dt) => self.update_all(Hook::LateUpdate(dt)),
+            ScriptPhase::Ui => self.update_all(Hook::Ui),
         }
-        self.lua
+        let mut context = self
+            .lua
             .app_data_mut::<Option<ScriptContext>>()
             .expect("the runtime installs its context slot once")
             .take()
-            .expect("the script phase inserted its context before dispatch")
+            .expect("the script phase inserted its context before dispatch");
+        if matches!(phase, ScriptPhase::Ui) {
+            context.presentation.model = self
+                .lua
+                .remove_app_data::<crate::ui::UiFrame>()
+                .expect("UI phases install a frame")
+                .finish();
+        }
+        context
     }
 
     fn reconcile(&mut self, scene: &Scene) -> bool {
@@ -725,6 +757,11 @@ fn invoke(
     deadline.set(Some(Instant::now() + HOOK_BUDGET));
     let result = match hook {
         Hook::Start | Hook::Reload => function.call::<()>(table.public.clone()),
+        Hook::Ui => crate::ui::UiHandle::begin(lua, uuid).and_then(|ui| {
+            let result = function.call::<()>((table.public.clone(), ui));
+            crate::ui::UiHandle::end(lua, result.is_ok());
+            result
+        }),
         Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
             function.call::<()>((table.public.clone(), dt))
         }

@@ -65,6 +65,7 @@ pub struct EditorDock {
 #[derive(Default, Clone, Copy)]
 pub struct ViewportInput {
     pub pixels: [u32; 2],
+    pub(crate) rect: Option<Rect>,
     pub game_focus: bool,
     pub(crate) capture_requested: bool,
     pub navigation: NavigationFrame,
@@ -538,6 +539,7 @@ impl TabViewer for Viewer<'_> {
         viewport_header(ui, self.settings, self.stats, self.gizmo);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
+        self.input.rect = Some(rect);
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
         if self.input.pixels.contains(&0) {
             return;
@@ -656,7 +658,7 @@ fn viewport_header(
         gizmo.controls(ui);
         ui.separator();
         ui.label("?").on_hover_text(
-            "Right mouse + mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor",
+            "Right mouse + mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nPlay: Shift+F1 returns control to the editor",
         );
         ui.separator();
         ui.label("MSAA");

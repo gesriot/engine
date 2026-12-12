@@ -7,9 +7,11 @@ mod game;
 mod input_actions;
 mod interaction;
 mod loader;
+mod presentation;
 mod props;
 mod source;
 mod state_value;
+mod ui;
 mod vm;
 
 pub use api::{EntityHandle, ScriptContext};
@@ -19,6 +21,7 @@ pub use blueprint::{
 };
 pub use game::{GameApi, GameCommand};
 pub use interaction::InteractionTarget;
+pub use presentation::{GamePresentation, GameUiMode};
 pub use props::{
     ScriptPropSchema, materialize_flattened_prefab_defaults, materialize_prefab_entity_defaults,
     read_script_props,

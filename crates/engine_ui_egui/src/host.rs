@@ -1,0 +1,352 @@
+use std::{cell::Cell, path::Path, sync::Arc};
+
+use egui::{
+    Align2, Area, Color32, Context, CornerRadius, Event, FontData, FontDefinitions, FontFamily,
+    Frame, FullOutput, Id, Margin, Modifiers, PointerButton, RawInput, Sense, TextEdit, Theme,
+    pos2, vec2,
+};
+use engine_ui::{Anchor, Panel, UiEvent, UiEvents, UiModel, UiTheme, Widget};
+
+use crate::{images::Images, input::apply_scale};
+
+/// Device-level consumption from this presentation pass, to be applied before
+/// simulating the corresponding game frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiCapture {
+    pub pointer: bool,
+    pub keyboard: bool,
+}
+
+pub struct UiOutput {
+    pub output: FullOutput,
+    /// Deliver once, to the next model-building pass.
+    pub events: UiEvents,
+    pub capture: UiCapture,
+}
+
+/// A game-only egui context and texture namespace. The platform passes native
+/// logical points and the game viewport's size; this host applies player scale.
+pub struct UiHost {
+    context: Context,
+    theme: UiTheme,
+    images: Images,
+    reset_input: Cell<bool>,
+}
+
+impl UiHost {
+    pub fn new(asset_root: &Path) -> Self {
+        let context = Context::default();
+        context.options_mut(|options| options.zoom_with_keyboard = false);
+        let mut host = Self {
+            context,
+            theme: UiTheme::default(),
+            images: Images::new(asset_root),
+            reset_input: Cell::new(false),
+        };
+        host.configure(&UiTheme::default(), &[]);
+        host
+    }
+
+    pub fn context(&self) -> &Context {
+        &self.context
+    }
+
+    /// Apply project theme and the already checked font bytes. The ordered
+    /// project faces precede egui's emergency fallback faces.
+    pub fn configure(&mut self, theme: &UiTheme, fonts: &[(String, Vec<u8>)]) {
+        self.theme = theme.clone();
+        self.context.set_theme(Theme::Dark);
+        self.context.global_style_mut(|style| {
+            let size = theme.font_size.clamp(8.0, 72.0);
+            for font in style.text_styles.values_mut() {
+                font.size = size;
+                font.family = FontFamily::Proportional;
+            }
+            style.spacing.item_spacing = vec2(theme.spacing, theme.spacing);
+            style.spacing.interact_size = vec2(32.0, size + 12.0);
+            style.spacing.button_padding = vec2(12.0, 4.0);
+            style.visuals.override_text_color = Some(color(theme.text));
+            style.visuals.extreme_bg_color = color(theme.field);
+            style.visuals.text_edit_bg_color = Some(color(theme.field));
+            style.visuals.selection.bg_fill = color(theme.accent);
+            let widgets = &mut style.visuals.widgets;
+            for (widget, rgba) in [
+                (&mut widgets.inactive, theme.button),
+                (&mut widgets.hovered, theme.button_hovered),
+                (&mut widgets.active, theme.button_active),
+                (&mut widgets.open, theme.button_active),
+            ] {
+                widget.bg_fill = color(rgba);
+                widget.weak_bg_fill = color(rgba);
+                widget.corner_radius = CornerRadius::same(theme.rounding);
+            }
+        });
+        let mut definitions = FontDefinitions::default();
+        let names = fonts
+            .iter()
+            .enumerate()
+            .map(|(index, (label, data))| {
+                let name = format!("project/{index}/{label}");
+                definitions
+                    .font_data
+                    .insert(name.clone(), Arc::new(FontData::from_owned(data.clone())));
+                name
+            })
+            .collect::<Vec<_>>();
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            definitions
+                .families
+                .entry(family)
+                .or_default()
+                .splice(..0, names.iter().cloned());
+        }
+        self.context.set_fonts(definitions);
+    }
+
+    /// Clear widget focus before returning input to the game or editor.
+    pub fn clear_focus(&self) {
+        self.reset_input.set(true);
+        self.context.memory_mut(|memory| {
+            if let Some(id) = memory.focused() {
+                memory.surrender_focus(id);
+            }
+        });
+    }
+
+    pub fn run(
+        &mut self,
+        mut raw: RawInput,
+        model: &UiModel,
+        scale: f32,
+        accepts_input: bool,
+    ) -> UiOutput {
+        let keyboard_before = self.context.egui_wants_keyboard_input();
+        let pointer_before = self.context.egui_is_using_pointer();
+        if !accepts_input || !raw.focused {
+            self.clear_focus();
+            raw.events.clear();
+            raw.focused = false;
+        }
+        if self.reset_input.replace(false) {
+            // PointerGone alone intentionally leaves drag buttons held in egui.
+            // Release outside any widget without emitting a synthetic click.
+            let mut reset = vec![Event::WindowFocused(false)];
+            self.context.input(|input| {
+                for button in [
+                    PointerButton::Primary,
+                    PointerButton::Secondary,
+                    PointerButton::Middle,
+                    PointerButton::Extra1,
+                    PointerButton::Extra2,
+                ] {
+                    if input.pointer.button_down(button) {
+                        reset.push(Event::PointerButton {
+                            pos: pos2(-1.0e6, -1.0e6),
+                            button,
+                            pressed: false,
+                            modifiers: Modifiers::NONE,
+                        });
+                    }
+                }
+            });
+            reset.push(Event::PointerGone);
+            reset.append(&mut raw.events);
+            raw.events = reset;
+        }
+        let accepts_input = raw.focused;
+        apply_scale(
+            &mut raw,
+            if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            },
+        );
+        let mut events = UiEvents::default();
+        let output = self.context.run_ui(raw, |ui| {
+            for panel in model.panels() {
+                show_panel(
+                    ui.ctx(),
+                    &self.theme,
+                    &mut self.images,
+                    panel,
+                    accepts_input,
+                    &mut events,
+                );
+            }
+        });
+        // A field can lose focus during the pass (for example on Enter or a
+        // click elsewhere), but its input still must not leak into the game.
+        let capture = UiCapture {
+            pointer: accepts_input && (pointer_before || self.context.egui_wants_pointer_input()),
+            keyboard: accepts_input
+                && (keyboard_before || self.context.egui_wants_keyboard_input()),
+        };
+        UiOutput {
+            output,
+            events,
+            capture,
+        }
+    }
+}
+
+fn show_panel(
+    ctx: &Context,
+    theme: &UiTheme,
+    images: &mut Images,
+    panel: &Panel,
+    accepts_input: bool,
+    events: &mut UiEvents,
+) {
+    let (anchor, x, y) = match panel.anchor {
+        Anchor::TopLeft => (Align2::LEFT_TOP, 1.0, 1.0),
+        Anchor::Top => (Align2::CENTER_TOP, 0.0, 1.0),
+        Anchor::TopRight => (Align2::RIGHT_TOP, -1.0, 1.0),
+        Anchor::Left => (Align2::LEFT_CENTER, 1.0, 0.0),
+        Anchor::Center => (Align2::CENTER_CENTER, 0.0, 0.0),
+        Anchor::Right => (Align2::RIGHT_CENTER, -1.0, 0.0),
+        Anchor::BottomLeft => (Align2::LEFT_BOTTOM, 1.0, -1.0),
+        Anchor::Bottom => (Align2::CENTER_BOTTOM, 0.0, -1.0),
+        Anchor::BottomRight => (Align2::RIGHT_BOTTOM, -1.0, -1.0),
+    };
+    let border = theme.padding.max(0.0);
+    let interactive = accepts_input && panel.widgets().iter().any(|widget| widget.id().is_some());
+    let screen = ctx.content_rect();
+    let width = panel
+        .width
+        .unwrap_or(250.0)
+        .min((screen.width() - 4.0 * border).max(1.0));
+    let id = Id::new((panel.owner, &panel.id));
+    Area::new(id)
+        .movable(false)
+        .interactable(interactive)
+        .sense(Sense::hover())
+        .default_size(vec2(width, 24.0))
+        .anchor(anchor, vec2(x * border, y * border))
+        .constrain_to(screen)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            let frame = if panel.bare {
+                Frame::NONE
+            } else {
+                Frame::default()
+                    .fill(color(theme.panel))
+                    .inner_margin(Margin::same(border.round().clamp(0.0, 127.0) as i8))
+                    .corner_radius(theme.rounding)
+            };
+            frame.show(ui, |ui| {
+                ui.set_max_width(width);
+                if panel.width.is_some() {
+                    ui.set_min_width(width);
+                }
+                // Panels fit small windows / large UI scale by scrolling,
+                // without altering their anchored position or widget IDs.
+                egui::ScrollArea::vertical()
+                    .max_height((screen.height() - 4.0 * border).max(1.0))
+                    .auto_shrink([true, true])
+                    .show(ui, |ui| {
+                        for widget in panel.widgets() {
+                            if let Some((id, event)) = show_widget(ui, images, widget)
+                                && interactive
+                            {
+                                events.insert(panel.widget_id(id), event);
+                            }
+                        }
+                    });
+            });
+        });
+}
+
+fn show_widget<'a>(
+    ui: &mut egui::Ui,
+    images: &mut Images,
+    widget: &'a Widget,
+) -> Option<(&'a str, UiEvent)> {
+    match widget {
+        Widget::Text(text) => {
+            ui.label(text);
+        }
+        Widget::Button { id, label } => {
+            if ui.push_id(id, |ui| ui.button(label)).inner.clicked() {
+                return Some((id, UiEvent::Click));
+            }
+        }
+        Widget::Input { id, value, hint } => {
+            let mut value = value.clone();
+            let widget_id = ui.id().with(id);
+            if ui
+                .add(
+                    TextEdit::singleline(&mut value)
+                        .id(widget_id)
+                        .hint_text(hint),
+                )
+                .changed()
+            {
+                return Some((id, UiEvent::Text(value)));
+            }
+        }
+        Widget::Image {
+            path,
+            width,
+            height,
+        } => {
+            if let Some(texture) = images.texture(ui.ctx(), path) {
+                ui.image(egui::load::SizedTexture::new(
+                    texture,
+                    vec2(*width, *height),
+                ));
+            } else {
+                let (rect, _) = ui.allocate_exact_size(vec2(*width, *height), Sense::hover());
+                ui.painter().line_segment(
+                    [rect.min, rect.max],
+                    ui.visuals().widgets.noninteractive.fg_stroke,
+                );
+                ui.painter().line_segment(
+                    [
+                        pos2(rect.left(), rect.bottom()),
+                        pos2(rect.right(), rect.top()),
+                    ],
+                    ui.visuals().widgets.noninteractive.fg_stroke,
+                );
+            }
+        }
+        Widget::Progress { value, label } => {
+            let mut progress = egui::ProgressBar::new(value.clamp(0.0, 1.0));
+            if let Some(label) = label {
+                progress = progress.text(label);
+            }
+            ui.add(progress);
+        }
+        Widget::List(values) => {
+            for value in values {
+                ui.label(value);
+            }
+        }
+        Widget::Slider {
+            id,
+            label,
+            value,
+            min,
+            max,
+        } => {
+            let mut value = *value;
+            if ui
+                .push_id(id, |ui| {
+                    ui.add(egui::Slider::new(&mut value, *min..=*max).text(label))
+                })
+                .inner
+                .changed()
+            {
+                return Some((id, UiEvent::Number(value)));
+            }
+        }
+    }
+    None
+}
+
+fn color([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+#[cfg(test)]
+mod tests;

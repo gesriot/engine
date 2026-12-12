@@ -916,3 +916,47 @@ return {
     assert!(!sim.is_script_faulted(id));
     Ok(())
 }
+
+#[test]
+fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let actor = scene.spawn()?;
+    fixture.attach(
+        &mut scene,
+        actor,
+        "ui_gate",
+        r#"return {
+            on_update = function(self, dt)
+                local x = Input.is_key_down("W") and 1 or 0
+                local y = Input.action_pressed("jump") and 1 or 0
+                self.entity:set_position(x, y, Input.axis("look_x"))
+            end,
+            on_ui = function(self, ui)
+                ui:panel("hud", "top-left"):text("HUD")
+            end,
+        }"#,
+    )?;
+    let project = engine_project::Project::open_demo()?;
+    let mut sim = Simulation::for_project(scene, &project, None);
+    let mut input = InputState::default();
+    let drive = |input: &mut InputState<Key>| {
+        input.press(Key::W);
+        input.press(Key::Space);
+        input.add_mouse_delta(Vec2::new(500.0, 0.0));
+    };
+    drive(&mut input);
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    assert_eq!(position(&sim, actor)?, Vec3::ONE);
+    assert!(sim.presentation().has_ui);
+
+    sim.presentation_mut().mode = engine_scripting::GameUiMode::Menu;
+    drive(&mut input);
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    assert_eq!(position(&sim, actor)?, Vec3::ZERO);
+    assert!(!input.is_down(Key::W));
+    sim.presentation_mut().mode = engine_scripting::GameUiMode::Game;
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    assert_eq!(position(&sim, actor)?, Vec3::ZERO);
+    Ok(())
+}

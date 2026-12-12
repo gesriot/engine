@@ -911,6 +911,8 @@ dependencies = [
  "engine_render",
  "engine_scene",
  "engine_scripting",
+ "engine_ui",
+ "engine_ui_egui",
  "glam 0.32.1",
  "pollster",
  "ron",
@@ -934,6 +936,7 @@ dependencies = [
  "engine_project",
  "engine_scene",
  "engine_scripting",
+ "engine_ui",
  "glam 0.32.1",
  "tempfile",
  "thiserror 2.0.21",
@@ -1013,12 +1016,18 @@ name = "engine_runtime"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
  "engine_assets",
  "engine_core",
  "engine_game",
  "engine_project",
  "engine_render",
  "engine_scene",
+ "engine_scripting",
+ "engine_ui",
+ "engine_ui_egui",
  "glam 0.32.1",
  "pollster",
  "tempfile",
@@ -1056,6 +1065,7 @@ dependencies = [
  "engine_gameplay",
  "engine_physics",
  "engine_scene",
+ "engine_ui",
  "glam 0.32.1",
  "mlua",
  "notify",
@@ -1065,6 +1075,31 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "engine_ui"
+version = "0.1.0"
+dependencies = [
+ "engine_assets",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "engine_ui_egui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "engine_assets",
+ "engine_ui",
+ "image",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
