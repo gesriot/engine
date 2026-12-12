@@ -539,6 +539,7 @@ fn sky_background_survives_mesh_and_grid() -> Result<()> {
                 renderer,
                 PbrFrame {
                     target: (&viewport).into(),
+                    post_process: None,
                     scene,
                     assets: &assets,
                     camera,
@@ -677,6 +678,7 @@ fn procedural_sky_lights_metallic_roughness_sphere_matrix() -> Result<()> {
     let render = |renderer: &mut PbrRenderer, scene: &Scene| {
         let frame = PbrFrame {
             target: (&viewport).into(),
+            post_process: None,
             scene,
             assets: &assets,
             camera,
@@ -766,6 +768,7 @@ fn hdr_panorama_agrees_with_mirror_sphere() -> Result<()> {
     };
     let frame = PbrFrame {
         target: (&viewport).into(),
+        post_process: None,
         scene: &scene,
         assets: &assets,
         camera,

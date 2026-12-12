@@ -117,6 +117,7 @@ fn frame_with_settings(
         &mut encoder,
         PbrFrame {
             target: viewport.into(),
+            post_process: None,
             scene,
             assets,
             camera,

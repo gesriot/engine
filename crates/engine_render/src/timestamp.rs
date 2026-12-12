@@ -49,6 +49,15 @@ impl<'a> GpuTimestampFrame<'a> {
         (first || last).then(|| self.boundary_writes(GpuTimestampPass::Shadow, first, last))
     }
 
+    /// Includes the bloom pyramid in the existing post/tonemap interval.
+    pub(crate) fn tonemap_boundary(
+        self,
+        first: bool,
+        last: bool,
+    ) -> wgpu::RenderPassTimestampWrites<'a> {
+        self.boundary_writes(GpuTimestampPass::Tonemap, first, last)
+    }
+
     fn boundary_writes(
         self,
         pass: GpuTimestampPass,

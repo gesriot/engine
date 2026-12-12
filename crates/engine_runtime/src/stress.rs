@@ -218,7 +218,7 @@ mod tests {
                 }
                 assert_eq!(depth, DEPTH);
             }
-            let (camera, _) =
+            let (camera, _, _) =
                 crate::game_camera::camera_with_preference(&stress.scene, aspect, None)?;
             let frustum = Frustum::from_view_projection(camera.view_projection)
                 .context("valid stress camera")?;

@@ -31,6 +31,10 @@ mod ibl_tests;
 mod mirrored_tests;
 mod pbr;
 mod picking;
+mod post;
+mod post_plan;
+#[cfg(test)]
+mod post_tests;
 #[cfg(test)]
 mod render_tests;
 mod shadow;

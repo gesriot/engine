@@ -45,11 +45,9 @@ impl ViewportTarget {
             height: size[1],
             depth_or_array_layers: 1,
         };
-        let mut color_usage =
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        if cfg!(test) {
-            color_usage |= wgpu::TextureUsages::COPY_SRC;
-        }
+        let color_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("viewport gamma color"),
             size: extent,

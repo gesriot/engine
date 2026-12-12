@@ -16,6 +16,8 @@ struct Frame {
     shadow_view_forward: vec4<f32>,
     // x: cascade count; y: debug overlay enabled; z: rendered-layer bitmask.
     shadow_options: vec4<u32>,
+    fog_color_density: vec4<f32>,
+    fog_start: vec4<f32>,
 }
 
 
@@ -437,13 +439,22 @@ fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32) -> ve
     return clamp(radiance * frame.eye_exposure.w, vec3<f32>(0.0), vec3<f32>(HALF_MAX));
 }
 
+fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    let density = frame.fog_color_density.w;
+    if density > 0.0 {
+        let opacity = fog_opacity(distance(world_position, frame.eye_exposure.xyz), density, frame.fog_start.x);
+        return mix(color, frame.fog_color_density.rgb, opacity);
+    }
+    return color;
+}
+
 @fragment
 fn fs_opaque(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let surface = surface_sample(fragment, front_facing);
     let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
     let shadow = directional_shadow(fragment, receiver_plane);
     let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(fogged(color, fragment.world_position), 1.0);
 }
 
 @fragment
@@ -456,7 +467,7 @@ fn fs_mask(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @l
     }
     let shadow = directional_shadow(fragment, receiver_plane);
     let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(fogged(color, fragment.world_position), 1.0);
 }
 
 @fragment
@@ -465,5 +476,6 @@ fn fs_blend(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @
     let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
     let shadow = directional_shadow(fragment, receiver_plane);
     let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
-    return vec4<f32>(color, surface.color.a);
+    // Fog each layer at its own distance before coverage or alpha blending.
+    return vec4<f32>(fogged(color, fragment.world_position), surface.color.a);
 }

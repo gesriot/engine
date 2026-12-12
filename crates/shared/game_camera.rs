@@ -2,19 +2,31 @@ use std::f32::consts::PI;
 
 use anyhow::{Context, Result, ensure};
 use engine_render::ViewportCamera;
-use engine_scene::{CameraComponent, RenderGlobalTransform, Scene, Uuid};
+use engine_scene::{CameraComponent, PostProcess, RenderGlobalTransform, Scene, Uuid};
 use glam::{Mat4, Vec3};
 
 pub(crate) fn camera_with_preference(
     scene: &Scene,
     aspect: f32,
     preference: Option<Uuid>,
-) -> Result<(ViewportCamera, f32)> {
-    let (pose, lens) = preference
-        .and_then(|uuid| scene.render_camera(uuid))
-        .or_else(|| scene.first_render_camera())
+) -> Result<(ViewportCamera, f32, Option<PostProcess>)> {
+    let (uuid, (pose, lens)) = preference
+        .and_then(|uuid| scene.render_camera(uuid).map(|camera| (uuid, camera)))
+        .or_else(|| {
+            scene
+                .first_render_camera_uuid()
+                .zip(scene.first_render_camera())
+        })
         .context("the scene has no CameraComponent; add a camera to run it")?;
-    Ok((from_component(pose, lens, aspect)?, lens.ev100))
+    Ok((
+        from_component(pose, lens, aspect)?,
+        lens.ev100,
+        post_process(scene, Some(uuid)),
+    ))
+}
+
+pub(crate) fn post_process(scene: &Scene, camera: Option<Uuid>) -> Option<PostProcess> {
+    scene.post_process(scene.entity_by_uuid(camera?)?)
 }
 
 fn from_component(
@@ -113,10 +125,11 @@ mod tests {
             },
         )?;
         scene.propagate_transforms();
-        let (wide, ev100) = camera_with_preference(&scene, 2.0, None)?;
-        let (square, _) = camera_with_preference(&scene, 1.0, None)?;
+        let (wide, ev100, post) = camera_with_preference(&scene, 2.0, None)?;
+        let (square, _, _) = camera_with_preference(&scene, 1.0, None)?;
         assert_eq!(wide.position, position);
         assert_eq!(ev100, 4.5);
+        assert_eq!(post, None);
         assert!(
             (wide.view_projection.row(0) * 2.0).abs_diff_eq(square.view_projection.row(0), 1e-6)
         );
@@ -124,6 +137,31 @@ mod tests {
         let clip = wide.view_projection.project_point3(position + forward);
         assert!(clip.truncate().abs_diff_eq(glam::Vec2::ZERO, 1e-6));
         assert!((0.0..1.0).contains(&clip.z));
+        Ok(())
+    }
+
+    #[test]
+    fn effects_come_only_from_the_selected_camera() -> Result<()> {
+        let mut scene = Scene::new();
+        let first = scene.spawn()?;
+        let second = scene.spawn()?;
+        scene.set_camera(first, CameraComponent::default())?;
+        scene.set_camera(second, CameraComponent::default())?;
+        let effects = PostProcess {
+            fog: Some(engine_scene::Fog::default()),
+            ..Default::default()
+        };
+        scene.set_post_process(first, effects)?;
+        scene.propagate_transforms();
+        assert_eq!(camera_with_preference(&scene, 1.0, None)?.2, Some(effects));
+        assert_eq!(
+            camera_with_preference(&scene, 1.0, scene.uuid(second))?.2,
+            None
+        );
+        assert_eq!(
+            camera_with_preference(&scene, 1.0, Some(Uuid::nil()))?.2,
+            Some(effects)
+        );
         Ok(())
     }
 

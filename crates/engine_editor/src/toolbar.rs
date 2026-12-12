@@ -59,6 +59,7 @@ impl Toolbar {
         state: &EditorState,
         collider_wireframe: &mut bool,
         show_waypoints: &mut bool,
+        preview_post: &mut bool,
     ) -> Option<Action> {
         let mode = state.mode();
         let edit = mode == EditorMode::Edit;
@@ -67,6 +68,8 @@ impl Toolbar {
         ui.horizontal_wrapped(|ui| {
             ui.strong(mode.label());
             ui.checkbox(collider_wireframe, "Collider wireframe");
+            ui.add_enabled(edit, egui::Checkbox::new(preview_post, "Post"))
+                .on_hover_text("Preview the active scene camera's post-processing in Edit.");
             action =
                 crate::waypoints::toolbar_controls(ui, state, show_waypoints, edit && available);
             ui.separator();

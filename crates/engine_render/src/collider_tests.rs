@@ -208,6 +208,7 @@ fn all_collider_wireframes_follow_nonuniform_scale_rules() -> Result<()> {
             &mut encoder,
             PbrFrame {
                 target: (&viewport).into(),
+                post_process: None,
                 scene: &scene,
                 assets: &assets,
                 camera,

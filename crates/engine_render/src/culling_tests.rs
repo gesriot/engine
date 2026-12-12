@@ -89,6 +89,7 @@ fn frustum_modes_match_and_batch_instances() -> Result<()> {
             &mut encoder,
             PbrFrame {
                 target: (&target).into(),
+                post_process: None,
                 scene: &scene,
                 assets: &assets,
                 camera,

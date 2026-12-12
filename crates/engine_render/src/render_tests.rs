@@ -164,6 +164,7 @@ fn frame_from(
         &mut encoder,
         PbrFrame {
             target: viewport.into(),
+            post_process: None,
             scene,
             assets,
             camera,
@@ -876,6 +877,7 @@ fn runtime_surface_tonemap_matches_editor_viewport() -> Result<()> {
         &mut encoder,
         PbrFrame {
             target: PbrTarget::test_texture(&direct_view),
+            post_process: None,
             scene: &scene,
             assets: &assets,
             camera: ViewportCamera {

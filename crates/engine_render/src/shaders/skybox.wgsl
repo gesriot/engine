@@ -12,6 +12,8 @@ struct Frame {
     shadow_bias: array<vec4<f32>, 4>,
     shadow_view_forward: vec4<f32>,
     shadow_options: vec4<u32>,
+    fog_color_density: vec4<f32>,
+    fog_start: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -33,8 +35,18 @@ fn vs_main(@builtin(vertex_index) index: u32) -> SkyVertex {
 @fragment
 fn fs_main(fragment: SkyVertex) -> @location(0) vec4<f32> {
     let point = frame.inverse_view_projection * vec4<f32>(fragment.ndc, 1.0, 1.0);
-    let ray = normalize(point.xyz - frame.eye_exposure.xyz * point.w);
+    let ray_delta = point.xyz - frame.eye_exposure.xyz * point.w;
+    let ray = normalize(ray_delta);
     let exposed = textureSampleLevel(sky, sky_sampler, ray, 0.0).rgb
         * (frame.environment.x * frame.eye_exposure.w);
-    return vec4<f32>(clamp(exposed, vec3<f32>(0.0), vec3<f32>(65504.0)), 1.0);
+    let color = clamp(exposed, vec3<f32>(0.0), vec3<f32>(65504.0));
+    let density = frame.fog_color_density.w;
+    if density > 0.0 {
+        // Match fogged distant geometry at the horizon, not the whole sky dome.
+        let far_distance = length(ray_delta) / max(abs(point.w), 1e-6);
+        let horizon = 1.0 - smoothstep(0.0, 0.35, abs(ray.y));
+        let opacity = horizon * fog_opacity(far_distance, density, frame.fog_start.x);
+        return vec4<f32>(mix(color, frame.fog_color_density.rgb, opacity), 1.0);
+    }
+    return vec4<f32>(color, 1.0);
 }

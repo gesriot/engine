@@ -391,7 +391,7 @@ impl GameWindow {
             title.clone_into(&mut self.title);
         }
         let [width, height] = surface_frame.size();
-        let (camera, ev100) = game_camera::camera_with_preference(
+        let (camera, ev100, post_process) = game_camera::camera_with_preference(
             world.scene(),
             width as f32 / height as f32,
             world.preferred_camera(),
@@ -428,6 +428,7 @@ impl GameWindow {
                 assets,
                 camera,
                 settings,
+                post_process,
             },
             timestamps,
         )?;

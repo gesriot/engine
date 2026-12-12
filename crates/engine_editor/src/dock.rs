@@ -61,6 +61,7 @@ pub struct EditorDock {
     gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
     show_waypoints: bool,
+    preview_post: bool,
     navigation: PointerNavigation,
     game_capture: bool,
     render_stats: RenderStats,
@@ -292,6 +293,7 @@ impl Default for EditorDock {
             gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
             show_waypoints: false,
+            preview_post: false,
             navigation: PointerNavigation::default(),
             game_capture: false,
             render_stats: RenderStats::default(),
@@ -306,6 +308,10 @@ impl Default for EditorDock {
 impl EditorDock {
     pub(crate) fn set_game_capture(&mut self, active: bool) {
         self.game_capture = active;
+    }
+
+    pub(crate) fn preview_post(&self) -> bool {
+        self.preview_post
     }
 
     pub(crate) fn viewport_settings(&self) -> ViewportSettings {
@@ -363,6 +369,7 @@ impl EditorDock {
                     editor,
                     &mut self.viewport_settings.collider_wireframe,
                     &mut self.show_waypoints,
+                    &mut self.preview_post,
                 )
             })
             .inner;

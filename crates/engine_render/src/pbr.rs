@@ -9,7 +9,7 @@ use std::{
 use bytemuck::{Pod, Zeroable};
 use engine_assets::{AssetServer, EnvironmentMapData, Handle};
 use engine_core::{Aabb, Frustum};
-use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
+use engine_scene::{Entity, EnvironmentComponent, LightKind, PostProcess, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use crate::{
@@ -22,18 +22,26 @@ use crate::{
     frame_packing::{FramePacking, PackingSample, RawPair},
     ibl::{BakedEnvironment, IblBaker},
     picking::{self, PickingRay},
+    post::{PostEffects, PostTargets, StyledFrame},
+    post_plan::PostPlan,
     shadow::{self, CASCADE_COUNT, ShadowLayerDraws, ShadowMap},
     shadow_math::{DEFAULT_CASCADE_SPLIT_LAMBDA, fit_directional_cascades},
 };
 
-const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const PBR_SHADER: &str = concat!(
     include_str!("shaders/skinning.wgsl"),
     "\n",
+    include_str!("shaders/fog.wgsl"),
+    "\n",
     include_str!("shaders/pbr.wgsl")
 );
-const SKY_SHADER: &str = include_str!("shaders/skybox.wgsl");
+const SKY_SHADER: &str = concat!(
+    include_str!("shaders/fog.wgsl"),
+    "\n",
+    include_str!("shaders/skybox.wgsl")
+);
 const TONEMAP_SHADER: &str = concat!(
     include_str!("shaders/color.wgsl"),
     "\n",
@@ -131,9 +139,9 @@ impl BufferPreparationTimings {
 /// it does not need an intermediate viewport texture in the runtime.
 #[derive(Clone, Copy)]
 pub struct PbrTarget<'a> {
-    view: &'a wgpu::TextureView,
-    size: [u32; 2],
-    format: wgpu::TextureFormat,
+    pub(crate) view: &'a wgpu::TextureView,
+    pub(crate) size: [u32; 2],
+    pub(crate) format: wgpu::TextureFormat,
 }
 
 impl<'a> From<&'a ViewportTarget> for PbrTarget<'a> {
@@ -175,6 +183,8 @@ pub struct PbrFrame<'a> {
     pub assets: &'a AssetServer,
     pub camera: ViewportCamera,
     pub settings: ViewportSettings,
+    /// Effect settings from the camera being rendered, or from Edit preview.
+    pub post_process: Option<PostProcess>,
 }
 
 #[repr(C, align(16))]
@@ -193,6 +203,8 @@ pub(crate) struct Frame {
     shadow_bias: [[f32; 4]; CASCADE_COUNT],
     shadow_view_forward: [f32; 4],
     shadow_options: [u32; 4],
+    fog_color_density: [f32; 4],
+    fog_start: [f32; 4],
 }
 
 #[repr(C, align(16))]
@@ -339,6 +351,7 @@ struct HdrTarget {
     multisampled: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
     tonemap_group: wgpu::BindGroup,
+    post: PostTargets,
 }
 
 impl HdrTarget {
@@ -382,6 +395,7 @@ impl HdrTarget {
             multisampled,
             depth,
             tonemap_group,
+            post: PostTargets::default(),
         }
     }
 }
@@ -850,6 +864,7 @@ pub struct PbrRenderer {
     shaders: Shaders,
     pipelines: ScenePipelines,
     tonemap: ToneMap,
+    post: Option<PostEffects>,
     hdr: Option<HdrTarget>,
     four_samples_supported: bool,
     warned_msaa: bool,
@@ -951,6 +966,7 @@ impl PbrRenderer {
             shaders,
             pipelines,
             tonemap,
+            post: None,
             hdr: None,
             four_samples_supported,
             warned_msaa: false,
@@ -1116,11 +1132,14 @@ impl PbrRenderer {
             self.hdr = Some(HdrTarget::new(device, &self.layouts.tone, size, samples));
         }
 
+        let post = PostPlan::new(frame.post_process, size);
         let prep_start = Instant::now();
         let (environment_handle, intensity, map) =
             self.select_environment(frame.scene, frame.assets);
         let mut uniforms =
             self.collect_frame(frame.scene, frame.camera, frame.settings, intensity)?;
+        uniforms.fog_color_density = post.fog_color_density;
+        uniforms.fog_start = post.fog_start;
         let candidate_start = Instant::now();
         let light_and_environment = candidate_start - prep_start;
         self.collect_candidates(frame.scene, frame.assets, frame.settings.parallel_culling);
@@ -1410,13 +1429,34 @@ impl PbrRenderer {
             }
             opaque_calls + mask_calls + blend_calls
         };
-        self.tonemap.encode(
-            device,
-            encoder,
-            &hdr.tonemap_group,
-            frame.target,
-            timestamps.map(|frame| frame.pass(GpuTimestampPass::Tonemap)),
-        );
+        if post.styled_output() {
+            let hdr = self
+                .hdr
+                .as_mut()
+                .expect("HDR targets were allocated for the current frame");
+            self.post
+                .get_or_insert_with(|| PostEffects::new(device))
+                .encode(
+                    device,
+                    queue,
+                    encoder,
+                    &mut hdr.post,
+                    StyledFrame {
+                        hdr: &hdr.resolved,
+                        target: frame.target,
+                        plan: post,
+                        timestamps,
+                    },
+                );
+        } else {
+            self.tonemap.encode(
+                device,
+                encoder,
+                &hdr.tonemap_group,
+                frame.target,
+                timestamps.map(|frame| frame.pass(GpuTimestampPass::Tonemap)),
+            );
+        }
         self.stats = RenderStats {
             visible_objects,
             draw_calls,
@@ -1654,6 +1694,8 @@ impl PbrRenderer {
             shadow_bias: [[0.0; 4]; CASCADE_COUNT],
             shadow_view_forward: [0.0; 4],
             shadow_options: [0; 4],
+            fog_color_density: [0.0; 4],
+            fog_start: [0.0; 4],
         })
     }
 
@@ -1746,7 +1788,9 @@ pub(crate) mod tests {
                 shadow_blend_start,
                 shadow_bias,
                 shadow_view_forward,
-                shadow_options
+                shadow_options,
+                fog_color_density,
+                fog_start
             );
         }
         verify_struct!(PBR_SHADER, PointData, position_range, intensity);

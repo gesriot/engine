@@ -636,15 +636,26 @@ impl EditorWindow {
                 .flatten();
             let view_projection = EditorCamera::projection(aspect) * self.camera.view();
             let mut settings = self.dock.viewport_settings();
-            let camera = if let Some((camera, exposure)) = game_camera {
+            let (camera, post_process) = if let Some((camera, exposure, post)) = game_camera {
                 settings.ev100 = exposure;
                 settings.grid = false;
-                camera
+                (camera, post)
             } else {
-                ViewportCamera {
-                    view_projection,
-                    position: self.camera.position,
-                }
+                let post = (state.mode() == EditorMode::Edit && self.dock.preview_post())
+                    .then(|| {
+                        game_camera::post_process(
+                            state.scene(),
+                            state.scene().first_render_camera_uuid(),
+                        )
+                    })
+                    .flatten();
+                (
+                    ViewportCamera {
+                        view_projection,
+                        position: self.camera.position,
+                    },
+                    post,
+                )
             };
             let encoded = self.renderer.encode(
                 &self.gpu.device,
@@ -656,6 +667,7 @@ impl EditorWindow {
                     assets: &state.assets,
                     camera,
                     settings,
+                    post_process,
                 },
             );
             if let Err(error) = encoded {

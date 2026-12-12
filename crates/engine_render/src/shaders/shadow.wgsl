@@ -12,6 +12,8 @@ struct Frame {
     shadow_bias: array<vec4<f32>, 4>,
     shadow_view_forward: vec4<f32>,
     shadow_options: vec4<u32>,
+    fog_color_density: vec4<f32>,
+    fog_start: vec4<f32>,
 }
 
 struct MaterialUniform {

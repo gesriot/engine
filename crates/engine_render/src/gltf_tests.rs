@@ -55,6 +55,7 @@ fn draw(
         &mut encoder,
         PbrFrame {
             target: target.into(),
+            post_process: None,
             scene,
             assets,
             camera,
