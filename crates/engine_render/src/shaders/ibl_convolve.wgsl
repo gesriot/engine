@@ -2,7 +2,9 @@
 @group(0) @binding(1) var linear_sampler: sampler;
 @group(0) @binding(2) var<uniform> params: Params;
 
-const DIFFUSE_SAMPLES: u32 = 256u;
+// Baked only when the environment changes. 256 filtered samples still missed
+// enough energy around small bright disks to leave visible local errors.
+const DIFFUSE_SAMPLES: u32 = 4096u;
 const SPECULAR_SAMPLES: u32 = 128u;
 
 @vertex
@@ -22,6 +24,9 @@ fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
 fn fs_irradiance(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let normal = face_direction(params.face, position.xy / f32(params.size));
     let basis = tangent_basis(normal);
+    let source_size = f32(textureDimensions(source, 0).x);
+    let texel_solid_angle = (4.0 * PI) / (6.0 * source_size * source_size);
+    let max_lod = f32(textureNumLevels(source) - 1u);
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < DIFFUSE_SAMPLES; i += 1u) {
         let xi = hammersley(i, DIFFUSE_SAMPLES);
@@ -29,9 +34,13 @@ fn fs_irradiance(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
         let r = sqrt(xi.y);
         let cosine = sqrt(1.0 - xi.y);
         let local_ray = vec3<f32>(r * cos(phi), r * sin(phi), cosine);
-        // The sampling PDF is cos(theta)/pi, so this average estimates E/pi.
-        // This normalization makes the result L for a constant environment L.
-        sum += textureSampleLevel(source, linear_sampler, basis * local_ray, params.lod).rgb;
+        // Filter over each sample's expected footprint, not one source texel.
+        // The cosine PDF is sparser toward the horizon, so those rays use
+        // coarser mip levels. The unweighted average still estimates E/pi.
+        let pdf = max(cosine / PI, 1e-8);
+        let sample_solid_angle = 1.0 / (f32(DIFFUSE_SAMPLES) * pdf);
+        let lod = clamp(0.5 * log2(sample_solid_angle / texel_solid_angle), 0.0, max_lod);
+        sum += textureSampleLevel(source, linear_sampler, basis * local_ray, lod).rgb;
     }
     return vec4<f32>(sum / f32(DIFFUSE_SAMPLES), 1.0);
 }

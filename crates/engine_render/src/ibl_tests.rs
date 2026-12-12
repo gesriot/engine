@@ -312,6 +312,121 @@ fn uniform_environment_preserves_irradiance_and_prefiltered_mips() -> Result<()>
     Ok(())
 }
 
+// Cube array layer axes as seen by wgpu's cube sampler. UV values denote
+// texel centers, with S right and T down within each face.
+fn cube_texel_normal(face: u32, x: u32, y: u32, size: u32) -> Vec3 {
+    let s = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
+    let t = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
+    match face {
+        0 => Vec3::new(1.0, -t, -s),
+        1 => Vec3::new(-1.0, -t, s),
+        2 => Vec3::new(s, 1.0, t),
+        3 => Vec3::new(s, -1.0, -t),
+        4 => Vec3::new(s, -t, 1.0),
+        _ => Vec3::new(-s, -t, -1.0),
+    }
+    .normalize()
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn small_hdr_sun_produces_smooth_analytic_irradiance() -> Result<()> {
+    const NAME: &str = "small_hdr_sun_produces_smooth_analytic_irradiance";
+    const BACKGROUND: f32 = 1.0;
+    // Excess radiance in the disk; its total radiance is 200 times the background.
+    const SUN_EXCESS: f32 = 199.0 * BACKGROUND;
+    const RADIUS: f32 = 3.0_f32.to_radians();
+    const W: u32 = 2048;
+    const H: u32 = W / 2;
+    let sun = Vec3::new(0.24, 0.48, -0.84).normalize();
+    let cos_radius = RADIUS.cos();
+    let sun_solid_angle = TAU * (1.0 - cos_radius);
+    let mut pixels = Vec::with_capacity((W * H) as usize);
+    for y in 0..H {
+        let latitude = PI * (0.5 - (y as f32 + 0.5) / H as f32);
+        let (sin_lat, cos_lat) = latitude.sin_cos();
+        for x in 0..W {
+            let longitude = TAU * ((x as f32 + 0.5) / W as f32 - 0.5);
+            let (sin_lon, cos_lon) = longitude.sin_cos();
+            let ray = Vec3::new(sin_lon * cos_lat, sin_lat, -cos_lon * cos_lat);
+            let l = BACKGROUND
+                + if ray.dot(sun) >= cos_radius {
+                    SUN_EXCESS
+                } else {
+                    0.0
+                };
+            pixels.push([l, l, l, 1.0]);
+        }
+    }
+    let input = EnvironmentMapData::new(W, H, pixels)?;
+    let gpu = test_gpu(NAME)?;
+    let mut baker = IblBaker::new(&gpu.device);
+    let mut commands = encoder(&gpu);
+    let baked = baker.bake(&gpu.device, &gpu.queue, &mut commands, &input)?;
+    let irradiance = PendingReadback::copy(&gpu, &mut commands, baked.irradiance(), 0)?;
+    gpu.queue.submit([commands.finish()]);
+    let actual = irradiance.resolve(&gpu)?;
+    assert_eq!(actual.layers, FACE_COUNT);
+    assert_eq!(actual.width, actual.height);
+    let size = actual.width;
+    let expected = |face, x, y| {
+        let cosine = cube_texel_normal(face, x, y, size).dot(sun);
+        // E/pi for a uniform sky and the small-disk approximation. Replacing
+        // the cosine by its disk-center value errs by <0.07% for radius 3°.
+        let expected = BACKGROUND + SUN_EXCESS * sun_solid_angle * cosine.max(0.0) / PI;
+        (expected, cosine.abs() < RADIUS.sin())
+    };
+    // Upper row: GPU. Lower row: analytic target (horizon-intersecting disk
+    // texels tinted there because the approximation is not tested on them).
+    let atlas = RgbaImage::from_fn(size * FACE_COUNT, size * 2, |x, y| {
+        let (face, x) = (x / size, x % size);
+        if y < size {
+            display(actual.pixel(face, x, y), 0.32)
+        } else {
+            let (l, skipped) = expected(face, x, y - size);
+            display([l, if skipped { l * 0.55 } else { l }, l, 1.0], 0.32)
+        }
+    });
+    save_png(NAME, &atlas)?;
+
+    let mut count = 0;
+    let mut worst = (0.0_f32, 0, 0, 0, 0.0, 0.0);
+    for face in 0..FACE_COUNT {
+        for y in 0..size {
+            for x in 0..size {
+                let (expected, horizon_intersection) = expected(face, x, y);
+                if horizon_intersection {
+                    continue;
+                }
+                count += 1;
+                for &l in &actual.pixel(face, x, y)[..3] {
+                    assert!(
+                        l.is_finite(),
+                        "non-finite irradiance on face {face} at ({x}, {y})"
+                    );
+                    let relative = (l - expected).abs() / expected;
+                    if relative > worst.0 {
+                        worst = (relative, face, x, y, l, expected);
+                    }
+                }
+            }
+        }
+    }
+    let (error, face, x, y, value, target) = worst;
+    eprintln!(
+        "{NAME}: {count}/{} texels, max relative error {:.2}% on face {face} ({x}, {y}): {value:.5} vs {target:.5}",
+        actual.layers * size * size,
+        100.0 * error
+    );
+    assert!(count > actual.layers * size * size * 9 / 10);
+    assert!(
+        error <= 0.05,
+        "bright disk irradiance must agree with the analytic target within 5% (max {:.2}%)",
+        100.0 * error
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a working native graphics adapter, but not a display server"]
 fn brdf_lut_matches_mirror_at_normal_incidence() -> Result<()> {
