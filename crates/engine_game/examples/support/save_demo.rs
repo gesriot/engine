@@ -1,13 +1,13 @@
 use std::path::Path;
 
 use anyhow::Result;
-use engine_assets::AssetServer;
+use engine_assets::{AssetServer, GltfModel, Handle};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
-    AudioListener, AudioSource, CameraComponent, CharacterController, ColliderComponent,
-    ColliderShape, ComponentRegistry, Entity, Interactable, Interactor, LightComponent,
-    MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent, ScriptPropValue,
-    SerializeContext, Tag, Transform, Uuid,
+    Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
+    ColliderComponent, ColliderShape, ComponentRegistry, Entity, Interactable, Interactor,
+    LightComponent, MeshComponent, RigidBodyComponent, Scene, SceneFile, ScriptComponent,
+    ScriptPropValue, SerializeContext, Tag, Transform, Uuid,
 };
 use glam::{Quat, Vec3};
 
@@ -16,6 +16,12 @@ mod chase_camera;
 
 pub(crate) const STREET: &str = "scenes/save_demo.ron";
 pub(crate) const HOUSE: &str = "scenes/save_demo_house.ron";
+const TOWNSFOLK: &str = "models/skinned_townsfolk.glb";
+
+enum Villager {
+    Guard,
+    Citizen,
+}
 
 struct Demo<'assets> {
     scene: Scene,
@@ -206,14 +212,18 @@ impl Demo<'_> {
         Ok(())
     }
 
-    fn townsfolk(
-        &mut self,
-        tag: &str,
-        name_key: &str,
-        faction: &str,
-        x: f32,
-        material: usize,
-    ) -> Result<()> {
+    fn townsfolk(&mut self, model: Handle<GltfModel>, villager: Villager) -> Result<Entity> {
+        let (tag, name_key, faction, x, material, phase) = match villager {
+            Villager::Guard => ("Town guard", "save-demo-guard-name", "guard", -2.0, 0, 0.0),
+            Villager::Citizen => (
+                "Town citizen",
+                "save-demo-citizen-name",
+                "citizen",
+                2.1,
+                1,
+                0.6,
+            ),
+        };
         let entity = self.entity(
             tag,
             Transform {
@@ -221,7 +231,18 @@ impl Demo<'_> {
                 ..Default::default()
             },
         )?;
-        self.mesh(entity, "models/dialogue_capsule.glb#mesh0.0", material)?;
+        let mesh = self
+            .assets
+            .mesh_handle(&format!("{TOWNSFOLK}#mesh0.0").parse()?)?;
+        let material = self
+            .assets
+            .material_handle(&format!("{TOWNSFOLK}#mat{material}").parse()?)?;
+        self.scene
+            .set_mesh(entity, MeshComponent::new(mesh, material))?;
+        let mut animator = Animator::new(model, 0, 0);
+        animator.clip = "idle".into();
+        animator.start_time = phase;
+        self.scene.set_animator(entity, animator)?;
         self.scene.set_collider(
             entity,
             ColliderComponent {
@@ -252,6 +273,34 @@ impl Demo<'_> {
             ScriptPropValue::Asset("dialogues/townsfolk.dialogue.ron".into()),
         );
         self.scene.set_script(entity, script)?;
+        Ok(entity)
+    }
+
+    fn guard_lantern(&mut self, guard: Entity) -> Result<()> {
+        let entity = self.entity("Guard lantern", Transform::default())?;
+        self.mesh(entity, "builtin://cube", 5)?;
+        let owner = self
+            .scene
+            .uuid(guard)
+            .expect("a newly authored guard has a UUID");
+        self.scene.set_bone_attachment(
+            entity,
+            BoneAttachment {
+                owner,
+                bone: "right.hand".into(),
+                offset: Transform {
+                    position: Vec3::new(0.065, -0.235, 0.063),
+                    scale: Vec3::new(0.115, 0.145, 0.105),
+                    ..Default::default()
+                },
+            },
+        )?;
+        // The small dark caps read clearly around the brass window. Their
+        // transforms are relative to the attached (scaled) lantern body.
+        for (name, y) in [("Lantern crown", 0.53), ("Lantern base", -0.53)] {
+            let cap = self.block(name, Vec3::new(0.0, y, 0.0), Vec3::new(1.25, 0.18, 1.25), 3)?;
+            self.scene.set_parent(cap, Some(entity))?;
+        }
         Ok(())
     }
 
@@ -281,7 +330,7 @@ impl Demo<'_> {
         Ok(())
     }
 
-    fn finish(mut self, music: &str) -> Result<SceneFile> {
+    fn setup_lighting_and_hud(&mut self, music: &str) -> Result<()> {
         let sun = self.entity(
             "Sun",
             Transform {
@@ -300,6 +349,10 @@ impl Demo<'_> {
             ScriptPropValue::Asset(format!("audio/save_demo/{music}.ogg")),
         );
         self.scene.set_script(ui, script)?;
+        Ok(())
+    }
+
+    fn serialize(self) -> Result<SceneFile> {
         Ok(SceneFile::from_scene(
             &self.scene,
             &SerializeContext {
@@ -310,7 +363,7 @@ impl Demo<'_> {
     }
 }
 
-fn street(assets: &AssetServer) -> Result<SceneFile> {
+fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile> {
     let mut demo = Demo {
         scene: Scene::new(),
         assets,
@@ -334,9 +387,11 @@ fn street(assets: &AssetServer) -> Result<SceneFile> {
     }
     demo.actor_and_camera(Vec3::new(0.0, 1.0, 3.0), Vec3::new(0.0, 1.0, 0.5), None)?;
     demo.fountain()?;
-    demo.townsfolk("Town guard", "save-demo-guard-name", "guard", -2.0, 4)?;
-    demo.townsfolk("Town citizen", "save-demo-citizen-name", "citizen", 2.1, 6)?;
-    demo.finish("street")
+    let guard = demo.townsfolk(townsfolk, Villager::Guard)?;
+    demo.townsfolk(townsfolk, Villager::Citizen)?;
+    demo.setup_lighting_and_hud("street")?;
+    demo.guard_lantern(guard)?;
+    demo.serialize()
 }
 
 fn house(assets: &AssetServer) -> Result<SceneFile> {
@@ -403,12 +458,16 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
     pose.position -= pose.rotation * Vec3::Z * (WANTED_ARM - INITIAL_ARM);
     demo.scene.set_transform(camera, pose)?;
     demo.study_book()?;
-    demo.finish("house")
+    demo.setup_lighting_and_hud("house")?;
+    demo.serialize()
 }
 
 pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 2]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&"models/demo_level.glb".parse()?)?;
-    assets.load_gltf_scene(&"models/dialogue_capsule.glb".parse()?)?;
-    Ok([(STREET, street(&assets)?), (HOUSE, house(&assets)?)])
+    let townsfolk = assets.load_gltf_model(&TOWNSFOLK.parse()?)?;
+    Ok([
+        (STREET, street(&assets, townsfolk)?),
+        (HOUSE, house(&assets)?),
+    ])
 }

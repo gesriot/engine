@@ -85,6 +85,7 @@ cargo run --locked -p engine_assets --example write_orientation_hdr
 cargo run --locked -p engine_assets --example write_material_spheres
 cargo run --locked -p engine_game --example write_hdr_test
 cargo run --locked -p engine_assets --example write_dialogue_capsule
+cargo run --locked -p engine_assets --example write_skinned_townsfolk
 ```
 
 ### Save and scene-transition demo
@@ -174,6 +175,34 @@ Audio.set_volume("music", 0.6)
 ```
 
 Pass `nil` to `Audio.music` to fade out, or call `Audio.current_music()` to read the selected clip. `Audio.volume(bus)` reads the saved gain for `master`, `music`, `sfx`, or `ui`. Without an audio device the game continues silently.
+
+### Skeletal animation
+
+Select a glTF model in the Asset Browser to see its named clips. Importing a
+skinned model gives the rendered mesh an `Animator`. In Edit it shows the
+first pose; use **Preview Clip** in the Inspector to play it without starting the
+game. Configure a `BoneAttachment` with the owner's UUID, bone and local offset.
+It changes the visible pose, not the physics body.
+
+```lua
+self.entity:play_animation("walk", 0.2, 1.0, true)
+local current = self.entity:animation() -- { name, time, speed, loop }, or nil
+self.entity:set_animation_speed(0.75)
+lantern:attach_to(self.entity, "right.hand")
+lantern:detach()
+```
+
+An unknown clip reports the available names. Edit-mode picking uses the deformed
+mesh’s conservative bounds (not individual skinned triangles). Saving keeps Animator settings
+and attachments, not live clip time or crossfade; loading starts the authored
+autoplay clip from the beginning. In a new `save_demo` game the two townsfolk
+have distinct idle phases and the guard's prop follows the right hand.
+
+```sh
+cargo run --release --locked -p engine_runtime --example skinned_crowd -- --count 50
+```
+
+See [BENCHMARKS.md](BENCHMARKS.md#v2-8-скелетная-анимация) for the 1080p benchmark procedure.
 
 ### Player settings
 

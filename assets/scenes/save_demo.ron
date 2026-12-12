@@ -549,6 +549,15 @@
             uuid: "00000000-0000-0000-0000-0000000003f5",
             parent: None,
             components: {
+                "Animator": {
+                    "autoplay": true,
+                    "clip": "idle",
+                    "looping": true,
+                    "model": Some("models/skinned_townsfolk.glb"),
+                    "node": 0,
+                    "skin": 0,
+                    "speed": 1.0,
+                },
                 "ColliderComponent": {
                     "friction": 0.5,
                     "is_sensor": false,
@@ -565,8 +574,8 @@
                     "verb": "save-demo-talk",
                 },
                 "MeshComponent": {
-                    "material": "models/demo_level.glb#mat4",
-                    "mesh": "models/dialogue_capsule.glb#mesh0.0",
+                    "material": "models/skinned_townsfolk.glb#mat0",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_townsfolk.luau",
@@ -610,6 +619,16 @@
             uuid: "00000000-0000-0000-0000-0000000003f6",
             parent: None,
             components: {
+                "Animator": {
+                    "autoplay": true,
+                    "clip": "idle",
+                    "looping": true,
+                    "model": Some("models/skinned_townsfolk.glb"),
+                    "node": 0,
+                    "skin": 0,
+                    "speed": 1.0,
+                    "start_time": 0.6,
+                },
                 "ColliderComponent": {
                     "friction": 0.5,
                     "is_sensor": false,
@@ -626,8 +645,8 @@
                     "verb": "save-demo-talk",
                 },
                 "MeshComponent": {
-                    "material": "models/demo_level.glb#mat6",
-                    "mesh": "models/dialogue_capsule.glb#mesh0.0",
+                    "material": "models/skinned_townsfolk.glb#mat1",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
                 },
                 "ScriptComponent": {
                     "path": "scripts/save_demo_townsfolk.luau",
@@ -733,6 +752,115 @@
                         1.0,
                         1.0,
                         1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f9",
+            parent: None,
+            components: {
+                "BoneAttachment": {
+                    "bone": "right.hand",
+                    "offset": {
+                        "position": [
+                            0.065,
+                            -0.235,
+                            0.063,
+                        ],
+                        "rotation": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                        ],
+                        "scale": [
+                            0.115,
+                            0.145,
+                            0.105,
+                        ],
+                    },
+                    "owner": "00000000-0000-0000-0000-0000000003f5",
+                },
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Guard lantern",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003fa",
+            parent: Some("00000000-0000-0000-0000-0000000003f9"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern crown",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.53,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        0.18,
+                        1.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003fb",
+            parent: Some("00000000-0000-0000-0000-0000000003f9"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/demo_level.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern base",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.53,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.25,
+                        0.18,
+                        1.25,
                     ],
                 },
             },

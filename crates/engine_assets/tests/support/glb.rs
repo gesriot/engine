@@ -25,11 +25,7 @@ impl Geometry {
 
     pub(super) fn scalars(&mut self, values: &[u16]) -> usize {
         let bytes: Vec<_> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let view = self.view(&bytes, Some(34963));
-        self.accessors.push(
-            json!({"bufferView":view, "componentType":5123, "count":values.len(), "type":"SCALAR"}),
-        );
-        self.accessors.len() - 1
+        self.accessor(&bytes, Some(34963), 5123, values.len(), "SCALAR")
     }
 
     pub(super) fn floats<const N: usize>(&mut self, values: &[[f32; N]], kind: &str) -> usize {
@@ -38,14 +34,29 @@ impl Geometry {
             .flatten()
             .flat_map(|v| v.to_le_bytes())
             .collect();
-        let view = self.view(&bytes, Some(34962));
+        self.accessor(&bytes, Some(34962), 5126, values.len(), kind)
+    }
+
+    pub(super) fn accessor(
+        &mut self,
+        bytes: &[u8],
+        target: Option<u32>,
+        component: u32,
+        count: usize,
+        kind: &str,
+    ) -> usize {
+        let view = self.view(bytes, target);
         self.accessors.push(
-            json!({"bufferView":view, "componentType":5126, "count":values.len(), "type":kind}),
+            json!({"bufferView":view, "componentType":component, "count":count, "type":kind}),
         );
         self.accessors.len() - 1
     }
 
     pub(super) fn position_bounds(&mut self, accessor: usize, min: [f32; 3], max: [f32; 3]) {
+        self.bounds(accessor, &min, &max);
+    }
+
+    pub(super) fn bounds(&mut self, accessor: usize, min: &[f32], max: &[f32]) {
         self.accessors[accessor]["min"] = json!(min);
         self.accessors[accessor]["max"] = json!(max);
     }

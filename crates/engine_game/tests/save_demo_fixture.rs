@@ -1,10 +1,12 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
+use engine_game::Simulation;
 use engine_scene::{
-    AudioListener, AudioSource, ColliderComponent, ComponentRegistry, DeserializeContext,
-    SceneFile, ScriptComponent, ScriptPropValue,
+    Animator, AudioListener, AudioSource, BoneAttachment, ColliderComponent, ColliderShape,
+    ComponentRegistry, DeserializeContext, MeshComponent, RenderGlobalTransform, SceneFile,
+    ScriptComponent, ScriptPropValue,
 };
 
 #[path = "../examples/support/save_demo.rs"]
@@ -70,7 +72,20 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
             assert!(fountain.is_none());
         }
         if path == save_demo::STREET {
-            for (name, faction) in [("Town guard", "guard"), ("Town citizen", "citizen")] {
+            for (name, faction, material, start_time) in [
+                (
+                    "Town guard",
+                    "guard",
+                    "models/skinned_townsfolk.glb#mat0",
+                    0.0,
+                ),
+                (
+                    "Town citizen",
+                    "citizen",
+                    "models/skinned_townsfolk.glb#mat1",
+                    0.6,
+                ),
+            ] {
                 let entity = scene
                     .find_by_name(name)
                     .and_then(|uuid| scene.entity_by_uuid(uuid))
@@ -89,16 +104,53 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
                     )),
                 );
                 let mesh = scene
-                    .component::<engine_scene::MeshComponent>(entity)
-                    .context("missing townsfolk capsule")?;
+                    .component::<MeshComponent>(entity)
+                    .context("missing townsfolk character mesh")?;
                 assert_eq!(
                     assets
                         .mesh_path(mesh.mesh)
                         .map(ToString::to_string)
                         .as_deref(),
-                    Some("models/dialogue_capsule.glb#mesh0.0"),
+                    Some("models/skinned_townsfolk.glb#mesh0.0"),
                 );
+                assert_eq!(
+                    assets
+                        .material_path(mesh.material)
+                        .map(ToString::to_string)
+                        .as_deref(),
+                    Some(material),
+                );
+                let animator = scene
+                    .component::<Animator>(entity)
+                    .context("missing townsfolk animator")?;
+                assert_eq!(animator.clip, "idle");
+                assert_eq!(animator.start_time, start_time);
+                assert!(animator.looping && animator.autoplay);
+                let model = animator
+                    .model()
+                    .and_then(|model| assets.gltf_model(model))
+                    .context("missing townsfolk model")?;
+                assert!(model.clip("idle").is_some() && model.clip("walk").is_some());
+                assert!(matches!(
+                    scene
+                        .component::<ColliderComponent>(entity)
+                        .context("missing townsfolk collider")?
+                        .shape,
+                    ColliderShape::Capsule {
+                        half_height: 0.45,
+                        radius: 0.30
+                    },
+                ));
             }
+            let lantern = scene
+                .find_by_name("Guard lantern")
+                .and_then(|uuid| scene.entity_by_uuid(uuid))
+                .context("missing guard lantern")?;
+            let attachment = scene
+                .component::<BoneAttachment>(lantern)
+                .context("guard lantern is not attached")?;
+            assert_eq!(Some(attachment.owner), scene.find_by_name("Town guard"));
+            assert_eq!(attachment.bone, "right.hand");
         } else {
             assert!(scene.find_by_name("Eloquence book").is_some());
         }
@@ -119,5 +171,71 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn street_npcs_play_different_idle_phases_and_hold_a_moving_lantern() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut assets = AssetServer::with_root(&root)?;
+    let scene = SceneFile::read(&root.join(save_demo::STREET))?.into_scene(
+        &mut DeserializeContext::new(&mut assets),
+        &ComponentRegistry::new(),
+    )?;
+    let find = |name| {
+        scene
+            .find_by_name(name)
+            .and_then(|id| scene.entity_by_uuid(id))
+            .with_context(|| format!("missing {name}"))
+    };
+    let guard = find("Town guard")?;
+    let citizen = find("Town citizen")?;
+    let lantern = find("Guard lantern")?;
+    let model = scene
+        .component::<Animator>(guard)
+        .and_then(|animator| animator.model())
+        .and_then(|model| assets.gltf_model(model))
+        .context("missing guard skin")?;
+    let skin = &model.skins()[0];
+    let hand = skin
+        .joint_index("right.hand")
+        .context("missing hand bone")?;
+    let bind = skin.joints()[hand].inverse_bind.inverse();
+    let offset = scene
+        .component::<BoneAttachment>(lantern)
+        .context("missing lantern attachment")?
+        .offset
+        .matrix();
+
+    let mut simulation = Simulation::new(scene);
+    let mut first_lantern_pose = None;
+    let mut moved = false;
+    for _ in 0..4 {
+        simulation.tick(Duration::from_millis(100), &assets)?;
+        let scene = simulation.scene();
+        let guard_pose = scene
+            .render_skin_pose(guard)
+            .context("missing guard pose")?;
+        let citizen_pose = scene
+            .render_skin_pose(citizen)
+            .context("missing citizen pose")?;
+        assert_ne!(guard_pose.palette()[hand], citizen_pose.palette()[hand]);
+        let guard_world = scene
+            .component::<RenderGlobalTransform>(guard)
+            .context("missing guard render transform")?
+            .0;
+        let lantern_world = scene
+            .component::<RenderGlobalTransform>(lantern)
+            .context("missing lantern render transform")?
+            .0;
+        let expected = guard_world * guard_pose.palette()[hand] * bind * offset;
+        assert!(lantern_world.abs_diff_eq(expected, 1e-5));
+        let first = first_lantern_pose.get_or_insert(lantern_world);
+        moved |= !first.abs_diff_eq(lantern_world, 0.001);
+    }
+    assert!(
+        moved,
+        "the guard's lantern should visibly move while idling"
+    );
     Ok(())
 }
