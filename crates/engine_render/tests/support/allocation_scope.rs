@@ -7,8 +7,12 @@ use std::{
 #[derive(Clone, Copy)]
 enum Role {
     Ignore,
-    Caller(usize, usize),
-    RayonWorker,
+    Caller {
+        calls: usize,
+        bytes: usize,
+        first_size: Option<usize>,
+    },
+    RayonWorker(usize),
 }
 
 thread_local! {
@@ -20,6 +24,9 @@ thread_local! {
 static COUNT_WORKERS: AtomicBool = AtomicBool::new(false);
 static WORKER_CALLS: AtomicUsize = AtomicUsize::new(0);
 static WORKER_BYTES: AtomicUsize = AtomicUsize::new(0);
+const NO_WORKER: usize = usize::MAX;
+static FIRST_WORKER: AtomicUsize = AtomicUsize::new(NO_WORKER);
+static FIRST_WORKER_SIZE: AtomicUsize = AtomicUsize::new(0);
 
 struct CountingAllocator;
 
@@ -28,14 +35,20 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn record(size: usize) {
     let _ = ROLE.try_with(|role| match role.get() {
-        Role::Caller(calls, bytes) => {
-            role.set(Role::Caller(
-                calls.saturating_add(1),
-                bytes.saturating_add(size),
-            ));
-        }
-        Role::RayonWorker if COUNT_WORKERS.load(Ordering::Acquire) => {
-            WORKER_CALLS.fetch_add(1, Ordering::Relaxed);
+        Role::Caller {
+            calls,
+            bytes,
+            first_size,
+        } => role.set(Role::Caller {
+            calls: calls.saturating_add(1),
+            bytes: bytes.saturating_add(size),
+            first_size: first_size.or(Some(size)),
+        }),
+        Role::RayonWorker(index) if COUNT_WORKERS.load(Ordering::Acquire) => {
+            if WORKER_CALLS.fetch_add(1, Ordering::Relaxed) == 0 {
+                FIRST_WORKER_SIZE.store(size, Ordering::Relaxed);
+                FIRST_WORKER.store(index, Ordering::Release);
+            }
             WORKER_BYTES.fetch_add(size, Ordering::Relaxed);
         }
         _ => {}
@@ -69,9 +82,23 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
-#[allow(dead_code, reason = "only alloc_cull_rayon marks Rayon worker threads")]
-pub(super) fn register_rayon_worker() {
-    ROLE.with(|role| role.set(Role::RayonWorker));
+#[allow(
+    dead_code,
+    reason = "worker registration is only used by parallel tests"
+)]
+pub(super) fn register_rayon_worker(index: usize) {
+    ROLE.with(|role| role.set(Role::RayonWorker(index)));
+}
+
+#[allow(
+    dead_code,
+    reason = "only parallel tests initialize worker-local state"
+)]
+pub(super) fn warm_worker_epoch() {
+    // In a job-free pool this makes Rayon 1.13 attempt a steal. Crossbeam's
+    // stealer pins even an empty victim deque, initializing its thread-local
+    // epoch participant (a 2304-byte allocation on x86_64 Linux).
+    assert!(matches!(rayon::yield_now(), Some(rayon::Yield::Idle)));
 }
 
 pub(super) struct Scope {
@@ -85,14 +112,19 @@ impl Scope {
                 matches!(role.get(), Role::Ignore),
                 "only the test caller starts a scope"
             );
-            role.set(Role::Caller(0, 0));
+            role.set(Role::Caller {
+                calls: 0,
+                bytes: 0,
+                first_size: None,
+            });
         });
         if parallel {
-            // The Rayon cull executable runs one test, with one measured scope
-            // at a time. Keep worker counters separate from serial scopes.
+            // Each executable has one measured parallel test. Keep its
+            // worker counters separate from serial scopes.
             assert!(!COUNT_WORKERS.load(Ordering::Relaxed));
             WORKER_CALLS.store(0, Ordering::Relaxed);
             WORKER_BYTES.store(0, Ordering::Relaxed);
+            FIRST_WORKER.store(NO_WORKER, Ordering::Relaxed);
             COUNT_WORKERS.store(true, Ordering::Release);
         }
         Self { parallel }
@@ -100,7 +132,7 @@ impl Scope {
 
     pub(super) fn counts(&self) -> (usize, usize) {
         let (mut calls, mut bytes) = ROLE.with(|role| match role.get() {
-            Role::Caller(calls, bytes) => (calls, bytes),
+            Role::Caller { calls, bytes, .. } => (calls, bytes),
             _ => unreachable!("a live scope belongs to its calling test thread"),
         });
         if self.parallel {
@@ -108,6 +140,24 @@ impl Scope {
             bytes += WORKER_BYTES.load(Ordering::Relaxed);
         }
         (calls, bytes)
+    }
+
+    #[allow(
+        dead_code,
+        reason = "only the skin packing test reports allocation samples"
+    )]
+    pub(super) fn first_allocations(&self) -> (Option<usize>, Option<(usize, usize)>) {
+        let caller = ROLE.with(|role| match role.get() {
+            Role::Caller { first_size, .. } => first_size,
+            _ => unreachable!("a live scope belongs to its calling test thread"),
+        });
+        let worker = if self.parallel {
+            let index = FIRST_WORKER.load(Ordering::Acquire);
+            (index != NO_WORKER).then(|| (index, FIRST_WORKER_SIZE.load(Ordering::Relaxed)))
+        } else {
+            None
+        };
+        (caller, worker)
     }
 }
 

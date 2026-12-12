@@ -8,11 +8,12 @@ fn warmed_rayon_culling_and_batching_do_not_allocate() {
     // Match the production setup, with one observer for worker allocations.
     rayon::ThreadPoolBuilder::new()
         .use_current_thread()
-        .start_handler(|_| allocation_scope::register_rayon_worker())
+        .start_handler(allocation_scope::register_rayon_worker)
         .build_global()
         .expect("the dedicated allocation-test process owns the Rayon pool");
     let worker_count = rayon::current_num_threads() - 1;
     if worker_count != 0 {
+        rayon::broadcast(|_| allocation_scope::warm_worker_epoch());
         let scope = allocation_scope::Scope::new(true);
         rayon::broadcast(|context| {
             if context.index() != 0 {

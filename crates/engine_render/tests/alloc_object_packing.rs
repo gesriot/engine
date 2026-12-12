@@ -10,6 +10,10 @@ use glam::{Mat4, Quat, Vec3};
 mod allocation_scope;
 use allocation_scope::measure;
 
+#[cfg(target_os = "macos")]
+#[path = "support/rayon_wait.rs"]
+mod rayon_wait;
+
 fn slot_for(fixture: &PackingFixture, indices: &[u32], model: Mat4) -> Option<u32> {
     indices
         .iter()
@@ -248,11 +252,32 @@ fn warmed_skin_palettes_share_color_and_shadow_storage_without_allocations() -> 
     // Count allocations made by the workers too, not unrelated libtest threads.
     // The test below uses a scoped pool so it cannot collide with the global
     // Rayon pool initialized by the direct/Vec byte-parity test.
+    const THREADS: usize = 4;
+    #[cfg(target_os = "macos")]
+    let waiting = rayon_wait::WorkerWaits::new(THREADS);
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
+        .num_threads(THREADS)
         .use_current_thread()
-        .start_handler(|_| allocation_scope::register_rayon_worker())
+        .start_handler({
+            #[cfg(target_os = "macos")]
+            let waiting = waiting.clone();
+            move |index| {
+                allocation_scope::register_rayon_worker(index);
+                #[cfg(target_os = "macos")]
+                waiting.started(index);
+            }
+        })
         .build()?;
+    // The pinned Rust version lazily boxes pthread Condvars on macOS, but its
+    // Linux and Windows Condvars do not allocate. The empty-pool rendezvous
+    // warms Rayon's actual waits; exercising frames alone can miss a worker.
+    #[cfg(target_os = "macos")]
+    waiting.warm(&pool)?;
+
+    // A broadcast reaches every lane including worker 0. Rendering warm-up
+    // alone may let the caller do all the work without ever attempting a steal.
+    pool.broadcast(|_| allocation_scope::warm_worker_epoch());
+
     pool.install(|| -> anyhow::Result<()> {
         const COUNT: usize = 1_024;
         const JOINTS: usize = 48;
@@ -311,8 +336,14 @@ fn warmed_skin_palettes_share_color_and_shadow_storage_without_allocations() -> 
                 true,
             );
             let counts = scope.counts();
+            let (caller, worker) = scope.first_allocations();
             drop(scope);
-            assert_eq!(counts, (0, 0), "warm skinned frame {frame}");
+            assert_eq!(
+                counts,
+                (0, 0),
+                "warm skinned frame {frame}: first allocation bytes on caller (Rayon worker 0) \
+                 {caller:?}; first allocation (Rayon worker index, bytes) {worker:?}"
+            );
             assert_eq!(actual?, expected);
             assert_eq!(staged.joints(), buffered.joints());
             for (fresh, normal) in staging.iter().zip([

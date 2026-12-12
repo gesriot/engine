@@ -24,6 +24,9 @@ image.workspace = true
 naga.workspace = true
 pollster.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "=0.2.191"
+
 [[bench]]
 name = "cull_batch"
 harness = false
