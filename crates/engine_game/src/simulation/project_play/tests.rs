@@ -733,7 +733,7 @@ fn saved_game_keeps_animator_settings_but_resets_transient_playback() -> Result<
         .animation(restored)
         .context("restored autoplay")?;
     assert_eq!(restored.name, "bend");
-    assert_eq!(restored.time, 0.0);
+    assert!((restored.time - authored.start_time).abs() < 1e-6);
     assert_eq!(restored.speed, 1.0);
     assert!(restored.looping);
     Ok(())

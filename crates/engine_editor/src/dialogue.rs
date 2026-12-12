@@ -15,7 +15,7 @@ use engine_game::{
     DialogueProblem as ProjectProblem, dialogue_project_files, validate_dialogue_project,
 };
 use engine_gameplay::{
-    DialogueGraph, DialogueProblem as GraphProblem, DialogueUsage, FactsCatalog,
+    DialogueGraph, DialogueProblem as GraphProblem, DialogueUsage, Expr, FactsCatalog, Reference,
 };
 use engine_project::Project;
 
@@ -91,6 +91,7 @@ struct Document {
     selected: Option<String>,
     facts: FactsCatalog,
     problems: Vec<GraphProblem>,
+    status: Option<String>,
 }
 
 impl Document {
@@ -134,6 +135,7 @@ impl Document {
             selected,
             facts,
             problems: Vec::new(),
+            status: None,
             history: History::default(),
         };
         document.validate(project);
@@ -177,6 +179,7 @@ impl Document {
 
     fn history_step(&mut self, project: &Project, redo: bool) {
         if self.history.step(&mut self.draft, redo) {
+            self.status = None;
             self.view = canvas::build_view(&self.draft.graph);
             if self
                 .selected
@@ -203,9 +206,9 @@ pub(crate) struct DialogueEditor {
     pending: Option<OpenRequest>,
     error: Option<String>,
     problems: Option<Vec<ProjectProblem>>,
-    usages: Vec<Match>,
+    usages: Option<Vec<Match>>,
     search: String,
-    search_memory: bool,
+    search_usage: DialogueUsage,
 }
 
 impl DialogueEditor {
@@ -330,6 +333,9 @@ impl DialogueEditor {
         ui.weak(
             "Click a node title to inspect it. Right-click to add or remove; drag pins to connect.",
         );
+        if let Some(status) = &doc.status {
+            ui.label(status);
+        }
         let shortcut = if ui.ctx().current_pass_index() == 0 && !ui.ctx().text_edit_focused() {
             ui.input_mut(|input| {
                 if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
@@ -393,6 +399,7 @@ impl DialogueEditor {
             &mut doc.view,
             &doc.address,
             &mut doc.selected,
+            &mut doc.status,
         );
         canvas::store_positions(&mut doc.draft.graph, &doc.view);
         if before
@@ -403,17 +410,25 @@ impl DialogueEditor {
         }
         doc.history.observe(before, &doc.draft, pointer_held);
 
-        if save {
-            match doc.save(project) {
-                Ok(()) => {
-                    self.problems = None;
-                    self.error = None;
-                    return true;
-                }
-                Err(error) => self.report("Save dialogue", error),
+        save && self.save_open(project)
+    }
+
+    pub(crate) fn save_open(&mut self, project: &Project) -> bool {
+        let Some(doc) = &mut self.doc else {
+            return false;
+        };
+        match doc.save(project) {
+            Ok(()) => {
+                self.problems = None;
+                self.usages = None;
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.report("Save dialogue", error);
+                false
             }
         }
-        false
     }
 
     pub(crate) fn show_problems(&mut self, ui: &mut Ui, project: &Project) -> bool {
@@ -465,23 +480,33 @@ impl DialogueEditor {
 
         ui.separator();
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.search_memory, false, "Fact");
-            ui.selectable_value(&mut self.search_memory, true, "Memory");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Variable name")
-                    .desired_width(140.0),
-            );
+            let mode = self.search_usage;
+            ui.selectable_value(&mut self.search_usage, DialogueUsage::Fact, "Fact");
+            ui.selectable_value(&mut self.search_usage, DialogueUsage::Memory, "Memory");
+            ui.selectable_value(&mut self.search_usage, DialogueUsage::Speaker, "Speaker");
+            let changed = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text(r#"name, mem.x, speaker.x, or fact("x")"#)
+                        .desired_width(245.0),
+                )
+                .changed();
+            if changed || mode != self.search_usage {
+                self.usages = None;
+            }
             if ui.button("Find Uses").clicked() {
-                let what = if self.search_memory {
-                    DialogueUsage::Memory
-                } else {
-                    DialogueUsage::Fact
-                };
-                self.usages = find_uses(project, what, &self.search, self.doc.as_ref());
+                self.usages = Some(find_uses(
+                    project,
+                    self.search_usage,
+                    &self.search,
+                    self.doc.as_ref(),
+                ));
             }
         });
-        for found in &self.usages {
+        if self.usages.as_ref().is_some_and(Vec::is_empty) {
+            ui.weak("No uses");
+        }
+        for found in self.usages.iter().flatten() {
             if ui
                 .selectable_label(
                     false,
@@ -551,22 +576,44 @@ struct Match {
     problem: GraphProblem,
 }
 
+fn search_term(fallback: DialogueUsage, input: &str) -> Option<(DialogueUsage, String)> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    let prefixed = input.starts_with("mem.")
+        || input.starts_with("speaker.")
+        || input
+            .strip_prefix("fact")
+            .is_some_and(|tail| tail.trim_start().starts_with('('));
+    if !prefixed {
+        return Some((fallback, input.to_owned()));
+    }
+    let expression = Expr::parse(input).ok()?;
+    match expression.as_reference()? {
+        Reference::Fact(key) => Some((DialogueUsage::Fact, key.to_owned())),
+        Reference::Memory(key) => Some((DialogueUsage::Memory, key.to_owned())),
+        Reference::Speaker(key) => Some((DialogueUsage::Speaker, key.to_owned())),
+        _ => None,
+    }
+}
+
 fn find_uses(
     project: &Project,
     what: DialogueUsage,
     name: &str,
     doc: Option<&Document>,
 ) -> Vec<Match> {
-    if name.is_empty() {
+    let Some((what, name)) = search_term(what, name) else {
         return Vec::new();
-    }
+    };
     let mut matches = Vec::new();
     for file in dialogue_project_files(project) {
         if doc.is_some_and(|draft| address_for(project, &file).as_ref() == Some(&draft.address)) {
             continue;
         }
         if let Ok(graph) = DialogueGraph::read(&file) {
-            matches.extend(graph.usages(what, name).into_iter().map(|problem| Match {
+            matches.extend(graph.usages(what, &name).into_iter().map(|problem| Match {
                 file: file.clone(),
                 problem,
             }));
@@ -578,7 +625,7 @@ fn find_uses(
         matches.extend(
             doc.draft
                 .graph
-                .usages(what, name)
+                .usages(what, &name)
                 .into_iter()
                 .map(|problem| Match {
                     file: file.clone(),
@@ -627,8 +674,12 @@ mod tests {
             "detail".into(),
             DialogueNode::Say {
                 text: None,
-                args: [("name".into(), "fact(\"needle\")".into())].into(),
-                effects: vec!["mem.needle = \"fact(needle)\"".into()],
+                args: [
+                    ("name".into(), r#"fact("player.eloquence")"#.into()),
+                    ("speaker".into(), "speaker.faction".into()),
+                ]
+                .into(),
+                effects: vec![r#"mem.disposition = "fact(needle)""#.into()],
                 next: SayNext::End,
             },
         );
@@ -645,13 +696,26 @@ mod tests {
         assert!(doc.focus_node(problem.node.as_deref().context("missing node")?));
         assert_eq!(doc.selected.as_deref(), Some("detail"));
         assert!(!doc.focus_node("nonexistent"));
-        let facts = find_uses(&project, DialogueUsage::Fact, "needle", Some(&doc));
+        let facts = find_uses(
+            &project,
+            DialogueUsage::Memory,
+            r#" fact ( "player.eloquence" ) "#,
+            Some(&doc),
+        );
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].problem.field, "args.name");
-        let memory = find_uses(&project, DialogueUsage::Memory, "needle", Some(&doc));
+        let memory = find_uses(&project, DialogueUsage::Fact, "mem.disposition", Some(&doc));
         assert_eq!(memory.len(), 1);
         assert_eq!(memory[0].problem.field, "effects[0]");
-        assert!(find_uses(&project, DialogueUsage::Fact, "need", Some(&doc)).is_empty());
+        let speaker = find_uses(&project, DialogueUsage::Fact, "speaker.faction", Some(&doc));
+        assert_eq!(speaker.len(), 1);
+        assert_eq!(speaker[0].problem.field, "args.speaker");
+        let bare = find_uses(&project, DialogueUsage::Speaker, "faction", Some(&doc));
+        assert_eq!(bare.len(), 1);
+        assert_eq!(bare[0].problem.field, "args.speaker");
+        for invalid in ["need", "mem.", "", r#"fact("player.eloquence") > 0"#] {
+            assert!(find_uses(&project, DialogueUsage::Fact, invalid, Some(&doc)).is_empty());
+        }
         Ok(())
     }
 }

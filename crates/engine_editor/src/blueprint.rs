@@ -333,16 +333,23 @@ impl BlueprintEditor {
                 .show(&mut doc.view, &mut viewer, ui);
         }
         doc.store_positions();
-        if save {
-            match doc.save(root) {
-                Ok(()) => {
-                    self.error = None;
-                    return true;
-                }
-                Err(error) => record_error(&mut self.error, "Saving blueprint", error),
+        save && self.save_open(root)
+    }
+
+    pub(crate) fn save_open(&mut self, root: &Path) -> bool {
+        let Some(doc) = &mut self.document else {
+            return false;
+        };
+        match doc.save(root) {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                record_error(&mut self.error, "Saving blueprint", error);
+                false
             }
         }
-        false
     }
 }
 

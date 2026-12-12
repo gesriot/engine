@@ -51,7 +51,6 @@ struct Player {
     fade: Option<Fade>,
     mode: Option<Mode>,
     preview: bool,
-    reset_phase: bool,
     dirty: bool,
     locals: Vec<JointTransform>,
     source: Vec<JointTransform>,
@@ -119,7 +118,7 @@ impl Player {
         };
         if let Some(clip) = clip {
             let (name, duration) = &resolved.clips[clip];
-            let initial = if mode == Mode::Play && !self.reset_phase {
+            let initial = if mode == Mode::Play {
                 animator.start_time
             } else {
                 0.0
@@ -418,16 +417,6 @@ impl Scene {
         self.component::<Animator>(entity)
             .and_then(|animator| self.follows_parent(&animator, self.parent(entity)))
             .unwrap_or(entity)
-    }
-
-    pub fn reset_animation_playback(&mut self) {
-        for player in self.world.query_mut::<&mut Player>() {
-            player.reset_phase = true;
-            player.mode = None;
-            player.current = None;
-            player.clip = None;
-            player.fade = None;
-        }
     }
 
     pub fn play_animation(

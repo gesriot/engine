@@ -398,17 +398,17 @@ impl EditorDock {
                 .hierarchy
                 .apply(viewer.editor, std::mem::take(&mut viewer.hierarchy_actions));
         }
-        if viewer.focus_blueprint
-            && let Some(tab) = self.state.find_tab(&Tab::Blueprint)
-            && let Err(error) = self.state.set_active_tab(tab)
-        {
-            tracing::error!(%error, "Could not focus Blueprint tab");
-        }
-        if viewer.focus_dialogue
-            && let Some(tab) = self.state.find_tab(&Tab::Dialogue)
-            && let Err(error) = self.state.set_active_tab(tab)
-        {
-            tracing::error!(%error, "Could not focus Dialogue tab");
+        for (requested, tab) in [
+            (viewer.focus_blueprint, Tab::Blueprint),
+            (viewer.focus_dialogue, Tab::Dialogue),
+        ] {
+            if requested && let Some(path) = self.state.find_tab(&tab) {
+                if let Err(error) = self.state.set_active_tab(path) {
+                    tracing::error!(%error, tab = tab.title(), "Could not focus document tab");
+                } else {
+                    self.state.set_focused_node_and_surface(path.node_path());
+                }
+            }
         }
         if !viewer.inspector_visible
             && let Err(error) = viewer.editor.finish_edit()
@@ -421,9 +421,35 @@ impl EditorDock {
                 tracing::error!(%error, "Could not finish hidden gizmo edit");
             }
         }
-        let document_action = viewer.editor.take_prefab_document();
-        self.toolbar
-            .show_dialogs(ui.ctx(), viewer.editor, document_action.or(action));
+        let mut action = viewer.editor.take_prefab_document().or(action);
+        if action.is_none()
+            && viewer.input_allowed
+            && !viewer.game_capture
+            && save_shortcut(ui.ctx())
+        {
+            match self.state.find_active_focused().map(|(_, tab)| *tab) {
+                Some(Tab::Blueprint) => {
+                    if viewer
+                        .blueprint
+                        .save_open(viewer.editor.asset_browser.root())
+                    {
+                        viewer.editor.asset_browser.refresh();
+                    }
+                }
+                Some(Tab::Dialogue) => {
+                    if let Some(project) = viewer.editor.project()
+                        && viewer.dialogue.save_open(project)
+                    {
+                        viewer.editor.asset_browser.refresh();
+                    }
+                }
+                _ if viewer.editor.mode() == EditorMode::Edit => {
+                    action = Some(crate::toolbar::Action::Save);
+                }
+                _ => {}
+            }
+        }
+        self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
         if self.toolbar.modal_open() {
             viewer.navigation.cancel();
             viewer.input.navigation = NavigationFrame::default();
@@ -752,6 +778,30 @@ fn viewport_header(
     });
 }
 
+fn save_shortcut(ctx: &egui::Context) -> bool {
+    if ctx.current_pass_index() != 0 {
+        return false;
+    }
+    ctx.input_mut(|input| {
+        let mut save = false;
+        input.events.retain(|event| {
+            let matched = matches!(
+                event,
+                Event::Key {
+                    key: egui::Key::S,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } if modifiers.command && !modifiers.alt && !modifiers.shift
+            );
+            save |= matched;
+            !matched
+        });
+        save
+    })
+}
+
 fn history_shortcut(ctx: &egui::Context, navigating: bool) -> Option<bool> {
     if navigating || ctx.text_edit_focused() {
         return None;
@@ -992,6 +1042,96 @@ mod tests {
                 .navigation
                 .start_flight
         );
+        Ok(())
+    }
+
+    #[test]
+    fn command_save_routes_to_the_focused_document() -> anyhow::Result<()> {
+        use anyhow::Context;
+        use egui::{Key, Modifiers};
+        use engine_core::logging::LogBuffer;
+        use engine_gameplay::DialogueGraph;
+        use engine_project::Project;
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path(), "Save Shortcut", None)?;
+        let root = project.assets_root().to_owned();
+        let startup = project.startup_scene_path().to_path_buf();
+        let original_scene = fs::read(&startup)?;
+        let dialogue_address: engine_assets::AssetPath = "dialogues/test.dialogue.ron".parse()?;
+        let dialogue_file = root.join(dialogue_address.to_string());
+        fs::create_dir_all(root.join("dialogues"))?;
+        let original_dialogue = DialogueGraph::default().to_ron()?;
+        fs::write(&dialogue_file, &original_dialogue)?;
+
+        let mut dock = EditorDock::default();
+        dock.blueprint.request(&root, OpenRequest::New);
+        dock.dialogue.open(&project, dialogue_address);
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+
+        let ctx = egui::Context::default();
+        let mac = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        let windows = Modifiers::CTRL | Modifiers::COMMAND;
+        let step = |dock: &mut EditorDock, state: &mut EditorState, tab, modifiers, pressed| {
+            let path = dock.state.find_tab(&tab).context("missing dock tab")?;
+            dock.state.set_active_tab(path)?;
+            dock.state.set_focused_node_and_surface(path.node_path());
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                    events: vec![
+                        Event::ModifiersChanged(modifiers),
+                        Event::Key {
+                            key: Key::S,
+                            physical_key: Some(Key::S),
+                            modifiers,
+                            pressed,
+                            repeat: false,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    dock.show(
+                        ui,
+                        TextureId::User(3),
+                        state,
+                        false,
+                        EditorCamera::default(),
+                        8192,
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+            anyhow::Ok(())
+        };
+
+        step(&mut dock, &mut state, Tab::Blueprint, windows, true)?;
+        assert!(
+            root.join("untitled.bp.ron").is_file()
+                || root.join("blueprints/untitled.bp.ron").is_file()
+        );
+        assert_eq!(fs::read(&startup)?, original_scene);
+        assert_eq!(fs::read_to_string(&dialogue_file)?, original_dialogue);
+
+        step(&mut dock, &mut state, Tab::Blueprint, windows, false)?;
+        step(&mut dock, &mut state, Tab::Dialogue, mac, true)?;
+        assert_ne!(fs::read_to_string(&dialogue_file)?, original_dialogue);
+        assert_eq!(fs::read(&startup)?, original_scene);
+        assert!(state.is_dirty());
+
+        step(&mut dock, &mut state, Tab::Dialogue, mac, false)?;
+        step(&mut dock, &mut state, Tab::Viewport, windows, true)?;
+        assert_ne!(fs::read(&startup)?, original_scene);
+        assert!(!state.is_dirty());
+
+        state.new_scene()?;
+        step(&mut dock, &mut state, Tab::Viewport, windows, false)?;
+        step(&mut dock, &mut state, Tab::Viewport, windows, true)?;
+        assert!(dock.toolbar.modal_open(), "untitled uses the usual Save As");
+        assert!(!root.join("scenes/untitled.ron").exists());
         Ok(())
     }
 

@@ -49,12 +49,14 @@ pub(super) fn show(
     view: &mut Snarl<String>,
     address: &AssetPath,
     selected: &mut Option<String>,
+    status: &mut Option<String>,
 ) {
     let size = ui.available_size().max(egui::Vec2::ZERO);
     let mut viewer = Viewer {
         graph,
         address,
         selected,
+        status,
     };
     SnarlWidget::new()
         .id_salt(("dialogue-canvas", address.to_string()))
@@ -169,6 +171,7 @@ struct Viewer<'a> {
     graph: &'a mut DialogueGraph,
     address: &'a AssetPath,
     selected: &'a mut Option<String>,
+    status: &'a mut Option<String>,
 }
 
 impl SnarlViewer<String> for Viewer<'_> {
@@ -356,25 +359,102 @@ impl SnarlViewer<String> for Viewer<'_> {
             ui.close();
         }
         if ui.button("Remove Node").clicked() {
-            self.graph.nodes.remove(id);
-            self.graph.positions.remove(id);
-            for model in self.graph.nodes.values_mut() {
-                for output in 0..output_count(model) {
-                    if let Some(target) = target_mut(model, output)
-                        && target == id
-                    {
-                        DIALOGUE_END.clone_into(target);
-                    }
-                }
-            }
-            if self.graph.start == *id {
-                self.graph.start = self.graph.nodes.keys().next().cloned().unwrap_or_default();
-            }
+            let redirects = remove_node(self.graph, id);
+            *self.status = Some(format!(
+                "Removed {id}: redirected {redirects} incoming link(s) to end."
+            ));
             if self.selected.as_ref() == Some(id) {
                 *self.selected = None;
             }
             view.remove_node(node);
             ui.close();
         }
+    }
+}
+
+fn remove_node(graph: &mut DialogueGraph, id: &str) -> usize {
+    graph.nodes.remove(id);
+    graph.positions.remove(id);
+    let mut redirects = 0;
+    for node in graph.nodes.values_mut() {
+        for output in 0..output_count(node) {
+            if let Some(target) = target_mut(node, output)
+                && target == id
+            {
+                DIALOGUE_END.clone_into(target);
+                redirects += 1;
+            }
+        }
+    }
+    if graph.start == id {
+        graph.start = graph.nodes.keys().next().cloned().unwrap_or_default();
+    }
+    redirects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_gameplay::Choice;
+
+    #[test]
+    fn remove_node_counts_edges_redirected_to_end_and_updates_start() {
+        let start = "victim";
+        let mut graph = DialogueGraph {
+            start: start.into(),
+            ..Default::default()
+        };
+        graph.nodes.clear();
+        let say = |next| DialogueNode::Say {
+            text: None,
+            args: BTreeMap::new(),
+            effects: Vec::new(),
+            next,
+        };
+        graph.nodes.extend([
+            (start.into(), say(SayNext::Next(start.into()))),
+            ("say".into(), say(SayNext::Next(start.into()))),
+            (
+                "hub".into(),
+                say(SayNext::Choices(vec![Choice {
+                    id: "choice".into(),
+                    text: "choice".into(),
+                    args: BTreeMap::new(),
+                    condition: None,
+                    effects: Vec::new(),
+                    target: start.into(),
+                }])),
+            ),
+            (
+                "branch".into(),
+                DialogueNode::Branch {
+                    cases: vec![BranchCase {
+                        condition: "true".into(),
+                        target: start.into(),
+                    }],
+                    otherwise: "say".into(),
+                },
+            ),
+            (
+                "check".into(),
+                DialogueNode::Check {
+                    name: "test".into(),
+                    difficulty: 0.0,
+                    success: start.into(),
+                    failure: start.into(),
+                },
+            ),
+        ]);
+        graph.positions.insert(start.into(), [1.0, 2.0]);
+        assert_eq!(remove_node(&mut graph, start), 5); // Self-edge was deleted, not redirected.
+        assert!(!graph.nodes.contains_key(start));
+        assert!(!graph.positions.contains_key(start));
+        assert_eq!(graph.start, "branch");
+        assert_eq!(target(&graph.nodes["say"], 0), Some(DIALOGUE_END));
+        assert_eq!(target(&graph.nodes["hub"], 0), Some(DIALOGUE_END));
+        assert_eq!(target(&graph.nodes["branch"], 0), Some(DIALOGUE_END));
+        assert_eq!(target(&graph.nodes["branch"], 1), Some("say"));
+        assert_eq!(target(&graph.nodes["check"], 0), Some(DIALOGUE_END));
+        assert_eq!(target(&graph.nodes["check"], 1), Some(DIALOGUE_END));
     }
 }

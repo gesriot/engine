@@ -215,6 +215,7 @@ fn animator_round_trip_does_not_store_playback_and_edit_preview_has_its_own_cloc
             .time,
         0.375
     );
+    let authored_palette = palette(&scene, arm)?;
     scene.update_animation_poses(&assets, 0.5, true);
     assert_eq!(scene.animation(arm).context("Play advances")?.time, 0.875);
     let registry = ComponentRegistry::new();
@@ -233,15 +234,14 @@ fn animator_round_trip_does_not_store_playback_and_edit_preview_has_its_own_cloc
     assert_eq!(authored.clip, "bend");
     assert_eq!(authored.start_time, 0.375);
     drop(authored);
-    restored.reset_animation_playback();
     restored.update_animation_poses(&fresh_assets, 0.0, true);
     assert_eq!(
         restored
             .animation(arm)
-            .context("slot restore restarts the clip")?
+            .context("slot restore starts at the authored phase")?
             .time,
-        0.0
+        0.375
     );
-    assert_eq!(palette(&restored, arm)?, [Mat4::IDENTITY; 2]);
+    assert_eq!(palette(&restored, arm)?, authored_palette);
     Ok(())
 }

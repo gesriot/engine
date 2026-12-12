@@ -283,6 +283,14 @@ impl Expr {
         self.0.eval(context)
     }
 
+    /// A single content reference, rather than a larger expression that uses it.
+    pub fn as_reference(&self) -> Option<Reference<'_>> {
+        match &self.0 {
+            Node::Lookup(lookup) => Some(lookup.reference()),
+            _ => None,
+        }
+    }
+
     pub fn visit_references<'a>(&'a self, mut visit: impl FnMut(Reference<'a>)) {
         self.0.visit_references(&mut visit);
     }

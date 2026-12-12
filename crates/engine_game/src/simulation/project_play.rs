@@ -450,7 +450,6 @@ impl Simulation {
         self.context_mut().audio.music_fade_seconds = 0.0;
         self.install(prepared, active, snapshot.facts, None);
         let context = self.context_mut();
-        context.scene.reset_animation_playback();
         context.scene.update_animation_poses(assets, 0.0, true);
         context.scene.apply_bone_attachments();
         context.game.journal = snapshot.journal;

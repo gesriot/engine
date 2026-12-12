@@ -145,10 +145,12 @@ impl fmt::Display for DialogueProblem {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DialogueUsage {
+    #[default]
     Fact,
     Memory,
+    Speaker,
 }
 
 #[derive(Clone, Debug)]
@@ -306,7 +308,7 @@ impl DialogueGraph {
         }
     }
 
-    /// Find a field that reads or writes a fact or memory variable, even
+    /// Find a field that uses a fact, a memory variable or a speaker prop, even
     /// when other fields in the graph are invalid.
     pub fn usages(&self, what: DialogueUsage, name: &str) -> Vec<DialogueProblem> {
         let mut sites = Vec::new();
@@ -317,6 +319,7 @@ impl DialogueGraph {
                     used |= match reference {
                         Reference::Fact(key) => what == DialogueUsage::Fact && key == name,
                         Reference::Memory(key) => what == DialogueUsage::Memory && key == name,
+                        Reference::Speaker(key) => what == DialogueUsage::Speaker && key == name,
                         _ => false,
                     };
                 };
