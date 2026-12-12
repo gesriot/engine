@@ -1,0 +1,59 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use anyhow::Result;
+use engine_localization::Localization;
+use engine_project::Project;
+
+fn check(project: &Path) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_engine_runtime"))
+        .args(["--check", "--project"])
+        .arg(project)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()?)
+}
+
+#[test]
+fn check_passes_for_a_new_project_without_a_display() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("Игры и тесты");
+    let project = Project::create(&path, r#"Gate {One} "Test" \ West"#, None)?;
+    let output = check(&path)?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Project check passed"));
+    let (mut localization, _) = Localization::load(
+        project.root(),
+        project.languages(),
+        project.default_language(),
+    );
+    assert_eq!(localization.title("Fallback"), project.name());
+    localization.set_language("ru")?;
+    assert_eq!(localization.title("Fallback"), project.name());
+    Ok(())
+}
+
+#[test]
+fn check_fails_with_a_missing_key_and_an_uncovered_glyph() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("demo");
+    Project::create(&path, "Checklist", None)?;
+    fs::write(
+        path.join("locales/en/test.ftl"),
+        "only-in-english = Test 🦀\n",
+    )?;
+    let output = check(&path)?;
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("missing Fluent key"), "{stdout}");
+    assert!(stdout.contains("only-in-english"), "{stdout}");
+    assert!(stdout.contains("U+1F980"), "{stdout}");
+    Ok(())
+}

@@ -5,23 +5,23 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::ProjectError;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ManifestActions {
     #[serde(default, deserialize_with = "unique_entries")]
-    buttons: BTreeMap<String, Vec<Button>>,
+    pub(crate) buttons: BTreeMap<String, Vec<Button>>,
     #[serde(default, deserialize_with = "unique_entries")]
-    axes: BTreeMap<String, Axis>,
+    pub(crate) axes: BTreeMap<String, Axis>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-enum Button {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) enum Button {
     Key(String),
     Mouse(Mouse),
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-enum Mouse {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) enum Mouse {
     Left,
     Right,
     Middle,
@@ -30,16 +30,16 @@ enum Mouse {
     Other(u16),
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-enum Axis {
+pub(crate) enum Axis {
     Keys { negative: String, positive: String },
     MouseDelta { axis: MotionAxis, sensitivity: f32 },
     MouseWheel { sensitivity: f32 },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-enum MotionAxis {
+pub(crate) enum MotionAxis {
     X,
     Y,
 }
@@ -88,6 +88,14 @@ impl Default for ManifestActions {
 }
 
 impl ManifestActions {
+    /// Unlike a project manifest, player overrides start with no entries.
+    pub(crate) fn empty() -> Self {
+        Self {
+            buttons: BTreeMap::new(),
+            axes: BTreeMap::new(),
+        }
+    }
+
     pub(crate) fn compile(self) -> Result<ActionMap, ProjectError> {
         let buttons = self
             .buttons
@@ -139,6 +147,41 @@ impl From<Mouse> for MouseButton {
             Mouse::Back => Self::Back,
             Mouse::Forward => Self::Forward,
             Mouse::Other(number) => Self::Other(number),
+        }
+    }
+}
+
+impl From<ButtonBinding> for Button {
+    fn from(binding: ButtonBinding) -> Self {
+        match binding {
+            ButtonBinding::Key(key) => Self::Key(key.name().into()),
+            ButtonBinding::Mouse(button) => Self::Mouse(match button {
+                MouseButton::Left => Mouse::Left,
+                MouseButton::Right => Mouse::Right,
+                MouseButton::Middle => Mouse::Middle,
+                MouseButton::Back => Mouse::Back,
+                MouseButton::Forward => Mouse::Forward,
+                MouseButton::Other(number) => Mouse::Other(number),
+            }),
+        }
+    }
+}
+
+impl From<AxisBinding> for Axis {
+    fn from(binding: AxisBinding) -> Self {
+        match binding {
+            AxisBinding::Keys { negative, positive } => Self::Keys {
+                negative: negative.name().into(),
+                positive: positive.name().into(),
+            },
+            AxisBinding::MouseDelta { axis, sensitivity } => Self::MouseDelta {
+                axis: match axis {
+                    MouseAxis::X => MotionAxis::X,
+                    MouseAxis::Y => MotionAxis::Y,
+                },
+                sensitivity,
+            },
+            AxisBinding::MouseWheel { sensitivity } => Self::MouseWheel { sensitivity },
         }
     }
 }

@@ -10,6 +10,7 @@ mod loader;
 mod localization_api;
 mod presentation;
 mod props;
+mod settings_api;
 mod source;
 mod state_value;
 mod ui;

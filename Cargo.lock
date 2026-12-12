@@ -1008,6 +1008,7 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
  "unic-langid",
 ]
 
@@ -1087,6 +1088,7 @@ dependencies = [
  "engine_gameplay",
  "engine_localization",
  "engine_physics",
+ "engine_project",
  "engine_scene",
  "engine_ui",
  "glam 0.32.1",

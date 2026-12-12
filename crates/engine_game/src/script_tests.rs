@@ -960,3 +960,44 @@ fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
     assert_eq!(position(&sim, actor)?, Vec3::ZERO);
     Ok(())
 }
+
+#[test]
+fn pause_requested_in_a_fixed_hook_does_not_queue_more_steps_for_resume() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let actor = scene.spawn()?;
+    fixture.attach(
+        &mut scene,
+        actor,
+        "pause_in_fixed",
+        r#"return {
+            on_fixed_update = function(self, dt)
+                self.entity:translate(1, 0, 0)
+                if not self.state.paused_once then
+                    self.state.paused_once = true
+                    Game.set_paused(true)
+                end
+            end,
+            on_late_update = function(self, dt)
+                self.entity:translate(0, 1, 0)
+            end,
+            on_ui = function(self, ui)
+                ui:panel("pause", "center"):text("paused")
+            end,
+        }"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.tick(Duration::from_millis(60), &fixture.assets)?;
+    assert!(sim.presentation().paused);
+    assert!(sim.presentation().has_ui);
+    assert_eq!(position(&sim, actor)?, Vec3::X);
+
+    sim.tick(Duration::from_millis(60), &fixture.assets)?;
+    assert_eq!(position(&sim, actor)?, Vec3::X);
+    sim.presentation_mut().paused = false;
+    sim.tick(Duration::ZERO, &fixture.assets)?;
+    assert_eq!(position(&sim, actor)?, Vec3::new(1.0, 1.0, 0.0));
+    sim.tick(FIXED_FRAME, &fixture.assets)?;
+    assert_eq!(position(&sim, actor)?, Vec3::new(2.0, 2.0, 0.0));
+    Ok(())
+}

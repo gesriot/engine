@@ -838,6 +838,9 @@ impl ApplicationHandler for EditorApp {
                 if event.state == ElementState::Pressed && !event.repeat
                     && event.physical_key == PhysicalKey::Code(KeyCode::F1))
         {
+            if let Some(sim) = self.state.simulation_mut() {
+                sim.presentation_mut().cancel_rebind();
+            }
             window.reset_gameplay_focus();
             return;
         }
@@ -858,6 +861,16 @@ impl ApplicationHandler for EditorApp {
             event,
             WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_)
         );
+        if window.play_focused
+            && (!pointer_control || viewport_pointer)
+            && let Some(binding) = game_ui::pressed_binding(&event)
+            && self
+                .state
+                .simulation_mut()
+                .is_some_and(|sim| sim.capture_player_binding(binding))
+        {
+            return;
+        }
         if window.play_focused
             && (!pointer_control
                 || viewport_pointer
@@ -916,6 +929,9 @@ impl ApplicationHandler for EditorApp {
                 if !focused {
                     window.keys.release_all();
                     window.shift_down = false;
+                    if let Some(sim) = self.state.simulation_mut() {
+                        sim.presentation_mut().cancel_rebind();
+                    }
                     window.reset_gameplay_focus();
                     window.cancel_navigation();
                 }
@@ -1047,6 +1063,7 @@ fn run() -> Result<()> {
     tracing::info!(
         project_root = %project.root().display(),
         user_data_dir = %project.data_dir().display(),
+        user_config_dir = %project.config_dir().display(),
         "Opening project"
     );
     let ui_report = engine_localization::validate_project_ui(

@@ -90,13 +90,37 @@ cargo run --locked -p engine_game --example write_hdr_test
 
 Open `scenes/save_demo.ron` in the editor and enter Play, or run
 `cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
-Aim the camera at a door or the item within reach and press E (the default Interact binding). Use F5 to save and F9 to load. In Play, the **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
+Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens the pause menu: choose Continue, Save, Load, English or Russian, UI scale, rebind Jump or Interact, enter a character name, or quit. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+F1** to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
 
 **Saves contain full snapshots of visited scenes.** Editing an authoring
 scene later does not update that scene inside an existing save. Unvisited
-scenes still load from their current authored files. For the V2-4 demo, start a fresh slot: older demo saves still contain the old rigid-body player and the pre-interaction scene.
+scenes still load from their current authored files. Use a fresh slot to see the V2-5 UI: old snapshots do not contain the menu/HUD entity.
+
+### Player settings
+
+The project settings directory in the startup log contains `settings.ron`.
+The game writes preferences atomically; it does not change `project.ron`.
+Omitted bindings use project defaults. To invert vertical mouse look, use a
+negative Y sensitivity (game and editor Play use the same settings):
+
+```ron
+(
+    version: 1,
+    language: Some("ru"),
+    ui_scale: Some(1.25),
+    actions: (
+        buttons: { "jump": [Key("J")] },
+        axes: { "look_y": MouseDelta(axis: Y, sensitivity: -0.002) },
+    ),
+)
+```
+
+Rebinding replaces the selected action's alternatives. An input may be shared
+by different actions, with a warning; games can use that for different contexts.
+Escape cancels in-progress capture, and Restore Project Defaults removes the
+overrides. Restart to apply hand-edited settings.
 
 ### Prefab and placement demo
 
@@ -123,7 +147,14 @@ The ignored GPU tests render offscreen without a window and save PNGs under `tar
 cargo test --locked -p engine_render -- --ignored --nocapture --test-threads=1
 ```
 
-The workspace pins one compatible egui/wgpu/winit stack. An editor-only test compiles the pinned UI adapters without pulling them into the standalone runtime.
+Use `cargo run --locked -p engine_runtime -- --project DIR --check` in CI to
+validate the manifest, locales, and project fonts without opening a window.
+Omit `--project DIR` to check the repository demo.
+
+The workspace pins one compatible egui/wgpu/winit stack. The editor and
+runtime share the game UI host; dock, node graph, and gizmo adapters stay
+editor-only. The `engine_ui` model does not depend on the windowing or
+rendering stack.
 
 ## License
 

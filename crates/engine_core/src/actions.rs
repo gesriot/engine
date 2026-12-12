@@ -97,6 +97,14 @@ impl ActionMap {
         Ok(Self(Arc::new(Definitions { buttons, axes })))
     }
 
+    pub fn buttons(&self) -> &BTreeMap<String, Vec<ButtonBinding>> {
+        &self.0.buttons
+    }
+
+    pub fn axes(&self) -> &BTreeMap<String, AxisBinding> {
+        &self.0.axes
+    }
+
     pub fn matches_button(&self, name: &str, binding: ButtonBinding) -> bool {
         self.0
             .buttons

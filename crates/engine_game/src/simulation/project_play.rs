@@ -42,17 +42,41 @@ struct PreparedScene {
 impl Simulation {
     pub fn for_project(scene: Scene, project: &Project, active: Option<AssetPath>) -> Self {
         let slots = SlotStore::new(project.saves_dir(), project.id().to_owned());
-        Self::for_project_with_slots(scene, project, active, slots)
+        Self::for_project_with_settings(
+            scene,
+            project,
+            active,
+            slots,
+            engine_project::PlayerSettings::load(project),
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn for_project_with_slots(
         scene: Scene,
         project: &Project,
         active: Option<AssetPath>,
         slots: SlotStore,
     ) -> Self {
+        let path = slots.root().with_extension("settings.ron");
+        Self::for_project_with_settings(
+            scene,
+            project,
+            active,
+            slots,
+            engine_project::PlayerSettings::load_at(project, path),
+        )
+    }
+
+    fn for_project_with_settings(
+        scene: Scene,
+        project: &Project,
+        active: Option<AssetPath>,
+        slots: SlotStore,
+        settings: engine_project::PlayerSettings,
+    ) -> Self {
         let mut simulation = Self::new(scene);
-        simulation.context_mut().actions = project.actions().clone();
+        simulation.context_mut().actions = settings.actions().clone();
         simulation.context_mut().game.store = Some(slots);
         let (localization, _) = engine_localization::Localization::load(
             project.root(),
@@ -62,6 +86,7 @@ impl Simulation {
         simulation
             .presentation_mut()
             .localize(project.name().to_owned(), localization);
+        simulation.presentation_mut().set_player_settings(settings);
         simulation.project = Some(ProjectPlay {
             start: project.startup_scene().clone(),
             active: active.unwrap_or_else(|| {
@@ -183,6 +208,7 @@ impl Simulation {
                 let snapshot = self.store()?.load(&slot)?;
                 let active = snapshot.active_scene.clone();
                 self.load_game(snapshot, assets)?;
+                self.presentation_mut().reset_after_load();
                 tracing::info!(%slot, scene = %active, "Game loaded");
                 Ok(true)
             }
@@ -196,6 +222,7 @@ impl Simulation {
                 let prepared = prepare(authored_snapshot(scene), &empty_state(), assets)?;
                 self.check_runtime_camera(&prepared)?;
                 self.install(prepared, start, Facts::default(), None);
+                self.presentation_mut().reset_after_load();
                 self.project_mut()?.visited.clear();
                 Ok(true)
             }
@@ -381,6 +408,7 @@ impl Simulation {
         prepared.context.inherit_input_settings(self.context_mut());
         prepared.context.presentation = std::mem::take(&mut self.context_mut().presentation);
         prepared.context.presentation.clear_ui();
+        prepared.context.presentation.cancel_rebind();
         prepared.context.game.store = self.context_mut().game.store.take();
         prepared.context.game.facts = facts;
         self.context = Some(prepared.context);

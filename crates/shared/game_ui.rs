@@ -89,7 +89,9 @@ impl GameUi {
             mut output,
             events,
             capture,
-        } = self.host.run(raw, &game.model, 1.0, accepts_input);
+        } = self
+            .host
+            .run(raw, &game.model, game.ui_scale(), accepts_input);
         game.events = events;
         self.keyboard = accepts_input && capture.keyboard;
         if game.mode == GameUiMode::Game {
@@ -175,5 +177,29 @@ pub(crate) fn log_report(report: &engine_localization::ProjectUiReport) {
             engine_localization::Severity::Warning => tracing::warn!("{issue}"),
             engine_localization::Severity::Error => tracing::error!("{issue}"),
         }
+    }
+}
+
+/// Rebind intercepts a fresh physical press before egui or either gameplay API.
+pub(crate) fn pressed_binding(event: &WindowEvent) -> Option<engine_core::ButtonBinding> {
+    use engine_core::ButtonBinding;
+    use winit::{event::ElementState, keyboard::PhysicalKey};
+    match event {
+        WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } if event.state == ElementState::Pressed && !event.repeat => {
+            let PhysicalKey::Code(code) = event.physical_key else {
+                return None;
+            };
+            crate::game_input::map_key(code).map(ButtonBinding::Key)
+        }
+        WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } => Some(ButtonBinding::Mouse(crate::game_input::map_mouse(*button))),
+        _ => None,
     }
 }

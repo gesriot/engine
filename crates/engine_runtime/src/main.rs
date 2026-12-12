@@ -20,7 +20,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_core::{ActionMap, InputState, Key, Time, logging};
+use engine_core::{InputState, Key, Time, logging};
 use engine_game::{Simulation, SimulationTimings};
 use engine_project::Project;
 use engine_render::{
@@ -297,7 +297,6 @@ impl GameWindow {
         &mut self,
         world: &mut GameWorld,
         event_loop: &ActiveEventLoop,
-        actions: &ActionMap,
         assets: &mut AssetServer,
         profiling: bool,
         time_gpu_frame: bool,
@@ -323,9 +322,12 @@ impl GameWindow {
         time.update(begin);
         let dt = time.raw_delta();
         self.sync_cursor(world);
-        let menu_requested = actions
-            .action_just_pressed(&self.input, "menu")
-            .unwrap_or(false);
+        let menu_requested = world.game().is_some_and(|game| {
+            game.actions()
+                .action_just_pressed(&self.input, "menu")
+                .unwrap_or(false)
+        });
+
         let simulation = world.tick(dt, assets, &mut self.input)?;
         if menu_requested && world.game().is_some_and(|game| !game.presentation().has_ui) {
             self.fallback_menu = true;
@@ -474,7 +476,6 @@ struct RuntimeApp {
     project_name: String,
     ui_theme: engine_ui::UiTheme,
     ui_fonts: Vec<(String, Vec<u8>)>,
-    actions: ActionMap,
     assets: AssetServer,
     world: GameWorld,
     window: Option<GameWindow>,
@@ -541,6 +542,15 @@ impl ApplicationHandler for RuntimeApp {
             return;
         }
 
+        if window.focused
+            && let Some(binding) = game_ui::pressed_binding(&event)
+            && self
+                .world
+                .game_mut()
+                .is_some_and(|game| game.capture_player_binding(binding))
+        {
+            return;
+        }
         if let Some(ui) = &mut window.ui {
             ui.event(&window.window, &event);
         }
@@ -579,7 +589,10 @@ impl ApplicationHandler for RuntimeApp {
                 window.focused = focused;
                 if focused {
                     window.sync_cursor(&self.world);
-                } else if !focused {
+                } else {
+                    if let Some(game) = self.world.game_mut() {
+                        game.presentation_mut().cancel_rebind();
+                    }
                     window.release_input();
                 }
             }
@@ -608,7 +621,6 @@ impl ApplicationHandler for RuntimeApp {
                 match window.redraw(
                     &mut self.world,
                     event_loop,
-                    &self.actions,
                     &mut self.assets,
                     self.profile.is_some(),
                     time_gpu_frame,
@@ -636,7 +648,18 @@ impl ApplicationHandler for RuntimeApp {
                         }
                     }
                     Ok(None) => {}
-                    Err(error) => self.stop_with_error(event_loop, error),
+                    Err(error) => {
+                        self.stop_with_error(event_loop, error);
+                        return;
+                    }
+                }
+                if self
+                    .world
+                    .game()
+                    .is_some_and(|game| game.presentation().quit)
+                {
+                    window.release_input();
+                    event_loop.exit();
                 }
             }
             _ => {}
@@ -736,6 +759,7 @@ fn run() -> Result<()> {
     tracing::info!(
         project_root = %project.root().display(),
         user_data_dir = %project.data_dir().display(),
+        user_config_dir = %project.config_dir().display(),
         "Opening project"
     );
     if options.check {
@@ -766,7 +790,6 @@ fn run() -> Result<()> {
         project_name: project.name().to_owned(),
         ui_theme,
         ui_fonts,
-        actions: project.actions().clone(),
         assets,
         world,
         window: None,

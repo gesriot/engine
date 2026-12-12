@@ -48,9 +48,9 @@
             parent: None,
             components: {
                 "Interactable": {
-                    "hint": "interaction-door-hint",
+                    "hint": "save-demo-open-door-hint",
                     "range": 1.8,
-                    "verb": "interaction-open",
+                    "verb": "save-demo-open-door",
                 },
                 "MeshComponent": {
                     "material": "models/demo_level.glb#mat7",
@@ -463,6 +463,34 @@
                         0.2952034,
                         0.0,
                         0.8573261,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000003f4",
+            parent: None,
+            components: {
+                "ScriptComponent": {
+                    "path": "scripts/save_demo_ui.luau",
+                },
+                "Tag": "Save demo HUD",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
                     ],
                     "scale": [
                         1.0,

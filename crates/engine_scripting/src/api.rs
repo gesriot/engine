@@ -58,6 +58,26 @@ impl ScriptContext {
         self.warned_actions = std::mem::take(&mut previous.warned_actions);
     }
 
+    /// A host gives the next physical press exclusively to a pending bind.
+    /// Return true even on cancellation/write failure so it never hits gameplay.
+    pub fn capture_player_binding(&mut self, binding: engine_core::ButtonBinding) -> bool {
+        let Some(action) = self.presentation.rebind.take() else {
+            return false;
+        };
+        if binding != engine_core::ButtonBinding::Key(Key::Escape)
+            && let Some(settings) = &mut self.presentation.settings
+        {
+            match settings.rebind(&action, binding) {
+                Ok(()) => self.actions = settings.actions().clone(),
+                Err(error) => {
+                    tracing::warn!(%error, cause = ?error, %action, "Could not change binding")
+                }
+            }
+        }
+        self.input.reset();
+        true
+    }
+
     pub fn flush_commands(&mut self) -> Result<(), SceneError> {
         self.flush(None)
     }

@@ -54,6 +54,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     .localization
                     .as_mut()
                     .ok_or_else(|| mlua::Error::runtime("Loc.set_language needs a project"))?;
+                if let Some(settings) = &mut ctx.presentation.settings {
+                    settings
+                        .set_language(&language)
+                        .map_err(mlua::Error::external)?;
+                }
                 catalog
                     .set_language(&language)
                     .map_err(mlua::Error::external)?;

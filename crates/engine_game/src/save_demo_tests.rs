@@ -180,7 +180,10 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
 
     let quick = store.list()?.into_iter().next().context("no quick slot")?;
     assert_eq!(quick.slot, "quick");
-    assert_eq!(quick.label.as_deref(), Some("Quick save"));
+    assert!(matches!(
+        quick.label.as_deref(),
+        Some("Quick save" | "Быстрое сохранение")
+    ));
     assert_eq!(quick.scene, HOUSE);
     assert_eq!(store.load("quick")?.scenes.len(), 2);
     let size = fs::metadata(temp.path().join("slot-quick.ron"))?.len();
@@ -219,5 +222,64 @@ fn shipped_save_demo_keeps_the_token_and_both_scenes_across_a_fresh_run() -> Res
             "missing developer log: {event}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn save_demo_pause_menu_accepts_cyrillic_and_saves_with_physics_frozen() -> Result<()> {
+    use engine_ui::UiEvent;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let project = Project::open(root)?;
+    let temp = tempfile::tempdir()?;
+    let store = SlotStore::new(temp.path().into(), project.id().into());
+    let mut demo = DemoRun::start(&project, store.clone())?;
+    demo.tick()?;
+    assert!(
+        demo.simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .any(|panel| panel.id == "counters"),
+        "the shipped scene must show its HUD before pausing"
+    );
+    demo.tap(Key::Escape)?;
+    let paused_position = demo.position("Street cube 1")?;
+    for _ in 0..30 {
+        demo.tick()?;
+    }
+    assert_eq!(demo.position("Street cube 1")?, paused_position);
+
+    let send = |demo: &mut DemoRun, widget, event| -> Result<()> {
+        let id = demo
+            .simulation
+            .presentation()
+            .model
+            .panels()
+            .iter()
+            .find(|panel| panel.id == "pause")
+            .context("game pause menu was not built")?
+            .widget_id(widget);
+        demo.simulation.presentation_mut().events.insert(id, event);
+        demo.tick()
+    };
+    send(&mut demo, "name", UiEvent::Text("Алёна".into()))?;
+    send(&mut demo, "save", UiEvent::Click)?;
+    let slot = store.load("quick")?;
+    assert_eq!(
+        slot.game_state,
+        StateValue::Table(vec![(
+            StateValue::String("character_name".into()),
+            StateValue::String("Алёна".into())
+        )])
+    );
+    assert_eq!(demo.position("Street cube 1")?, paused_position);
+
+    send(&mut demo, "continue", UiEvent::Click)?;
+    for _ in 0..5 {
+        demo.tick()?;
+    }
+    assert!(demo.position("Street cube 1")?.y < paused_position.y);
     Ok(())
 }

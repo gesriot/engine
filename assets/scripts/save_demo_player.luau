@@ -23,7 +23,7 @@ return {
         controller.on_update(self, dt)
         if Input.is_key_just_pressed("F5") then
             Log.info("Saving slot quick")
-            Game.save("quick", "Quick save")
+            Game.save("quick", Loc.t("save-demo-quick-label"))
         elseif Input.is_key_just_pressed("F9") then
             Log.info("Loading slot quick")
             Game.load("quick")

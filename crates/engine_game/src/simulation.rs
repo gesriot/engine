@@ -114,6 +114,14 @@ impl Simulation {
         &self.context().physics
     }
 
+    pub fn actions(&self) -> &engine_core::ActionMap {
+        &self.context().actions
+    }
+
+    pub fn capture_player_binding(&mut self, binding: engine_core::ButtonBinding) -> bool {
+        self.context_mut().capture_player_binding(binding)
+    }
+
     pub fn interaction_target(&self) -> Option<engine_scripting::InteractionTarget> {
         self.context().interaction
     }
@@ -179,16 +187,24 @@ impl Simulation {
             self.scripts = Some(ScriptRuntime::new(assets.read().root())?);
             self.timings.luau += start.elapsed();
         }
-        if self.presentation().mode == engine_scripting::GameUiMode::Menu {
+        if self.presentation().paused
+            || self.presentation().mode == engine_scripting::GameUiMode::Menu
+        {
             self.context_mut().input.reset();
         }
         self.run_phase(ScriptPhase::Begin, assets)?;
+        if self.presentation().paused || self.presentation().quit {
+            return self.tick_ui(assets);
+        }
         if let Some(spawn) = self
             .project
             .as_mut()
             .and_then(|project| project.pending_spawn.take())
         {
             self.run_phase(ScriptPhase::SceneEnter(spawn), assets)?;
+        }
+        if self.presentation().paused || self.presentation().quit {
+            return self.tick_ui(assets);
         }
         if !self.physics().has_synchronized() {
             // Casts (including the first late camera update) need authored
@@ -209,10 +225,18 @@ impl Simulation {
                 self.run_phase(ScriptPhase::Interact(selected), assets)?;
             }
         }
-        self.run_phase(ScriptPhase::Update(dt.as_secs_f32()), assets)?;
+        if !self.presentation().paused && !self.presentation().quit {
+            self.run_phase(ScriptPhase::Update(dt.as_secs_f32()), assets)?;
+        }
+        if self.presentation().paused || self.presentation().quit {
+            return self.tick_ui(assets);
+        }
 
         self.accumulator += dt.as_secs_f64();
-        while self.accumulator + f64::EPSILON >= FIXED_SECONDS {
+        while self.accumulator + f64::EPSILON >= FIXED_SECONDS
+            && !self.presentation().paused
+            && !self.presentation().quit
+        {
             let start = Instant::now();
             self.scene_mut().snapshot_physics_transforms();
             self.timings.physics += start.elapsed();
@@ -229,12 +253,19 @@ impl Simulation {
                 self.run_phase(ScriptPhase::Collisions, assets)?;
             }
         }
+        if self.presentation().paused {
+            // A fixed/collision hook may pause in a frame with several queued
+            // steps. Freeze the remainder, not a backlog to advance on Resume.
+            self.accumulator %= FIXED_SECONDS;
+        }
         let alpha = self.alpha();
         let start = Instant::now();
         self.scene_mut().propagate_transforms();
         self.scene_mut().update_render_transforms(alpha);
         self.timings.hierarchy += start.elapsed();
-        self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
+        if !self.presentation().paused && !self.presentation().quit {
+            self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
+        }
         self.refresh_interaction();
         self.tick_ui(assets)
     }

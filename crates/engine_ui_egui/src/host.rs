@@ -209,13 +209,16 @@ fn show_panel(
         Anchor::Bottom => (Align2::CENTER_BOTTOM, 0.0, -1.0),
         Anchor::BottomRight => (Align2::RIGHT_BOTTOM, -1.0, -1.0),
     };
-    let border = theme.padding.max(0.0);
-    let interactive = accepts_input && panel.widgets().iter().any(|widget| widget.id().is_some());
     let screen = ctx.content_rect();
+    let border = theme
+        .padding
+        .clamp(0.0, screen.width().min(screen.height()).max(0.0) / 8.0);
+    let interactive = accepts_input && panel.widgets().iter().any(|widget| widget.id().is_some());
     let width = panel
         .width
         .unwrap_or(250.0)
         .min((screen.width() - 4.0 * border).max(1.0));
+    let height = (screen.height() - 4.0 * border).max(1.0);
     let id = Id::new((panel.owner, &panel.id));
     Area::new(id)
         .movable(false)
@@ -236,14 +239,21 @@ fn show_panel(
             };
             frame.show(ui, |ui| {
                 ui.set_max_width(width);
+                // Area starts with its last measured size. Without expanding
+                // the layout budget here, ScrollArea can get stuck at its
+                // 64-point minimum even on screens with room for more rows.
+                ui.set_max_height(height);
                 if panel.width.is_some() {
                     ui.set_min_width(width);
                 }
                 // Panels fit small windows / large UI scale by scrolling,
                 // without altering their anchored position or widget IDs.
                 egui::ScrollArea::vertical()
-                    .max_height((screen.height() - 4.0 * border).max(1.0))
-                    .auto_shrink([true, true])
+                    .max_height(height)
+                    .min_scrolled_height(height.min(64.0))
+                    // An explicit panel width also applies to the wheel hit
+                    // region, even if its labels only fill part of the row.
+                    .auto_shrink([panel.width.is_none(), true])
                     .show(ui, |ui| {
                         for widget in panel.widgets() {
                             if let Some((id, event)) = show_widget(ui, images, widget)

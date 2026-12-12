@@ -58,6 +58,10 @@ impl SlotStore {
         Self { root, project_id }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn save(
         &self,
         slot: &str,

@@ -196,3 +196,68 @@ fn passive_hud_does_not_consume_mouse() -> anyhow::Result<()> {
     assert_eq!(output.capture, UiCapture::default());
     Ok(())
 }
+
+#[test]
+fn tall_center_panel_fits_a_small_scaled_viewport_and_its_last_button_is_reachable()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Center, Some(210.0), false)?;
+    for index in 0..16 {
+        panel.add(Widget::Button {
+            id: format!("b{index}"),
+            label: format!("Button {index}"),
+        })?;
+    }
+    let mut model = UiModel::default();
+    model.add(panel)?;
+    let mut host = UiHost::new(temp.path());
+    let zoom = 2.5;
+    let frame = |host: &mut UiHost, events| present(host, raw(events, 2.0), &model, zoom, true);
+    for _ in 0..3 {
+        let _ = frame(&mut host, Vec::new());
+    }
+    let rect = panel_rect(&host)?;
+    let screen = Rect::from_min_size(Pos2::ZERO, SCREEN.size() / zoom);
+    // The available screen height, not Area's initial size or egui's 64-point
+    // minimum scroll height, should determine how much of this menu is visible.
+    assert!(rect.height() > screen.height() * 0.75, "{rect:?}");
+    assert!(screen.contains_rect(rect), "{rect:?}");
+    assert!(rect.center().distance(screen.center()) < 1.0, "{rect:?}");
+    let center = (rect.center().to_vec2() * zoom).to_pos2();
+    let _ = frame(
+        &mut host,
+        vec![
+            Event::PointerMoved(center),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -2400.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    let mut last = None;
+    for _ in 0..30 {
+        let rendered = frame(&mut host, Vec::new());
+        last = rendered.output.shapes.iter().find_map(|clipped| {
+            if let egui::Shape::Text(text) = &clipped.shape
+                && text.galley.job.text == "Button 15"
+            {
+                let pos = text.visual_bounding_rect().center();
+                clipped.clip_rect.contains(pos).then_some(pos)
+            } else {
+                None
+            }
+        });
+    }
+    let last =
+        last.ok_or_else(|| anyhow::anyhow!("expected the last button inside the scrolled panel"))?;
+    let last = (last.to_vec2() * zoom).to_pos2();
+    let _ = frame(
+        &mut host,
+        vec![Event::PointerMoved(last), pointer(last, true)],
+    );
+    let mut click = frame(&mut host, vec![pointer(last, false)]);
+    assert_eq!(click.events.take(&key("b15")), Some(UiEvent::Click));
+    Ok(())
+}

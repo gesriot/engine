@@ -91,8 +91,8 @@ impl Demo<'_> {
         self.scene.set_interactable(
             door,
             Interactable {
-                verb: "interaction-open".into(),
-                hint: "interaction-door-hint".into(),
+                verb: "save-demo-open-door".into(),
+                hint: "save-demo-open-door-hint".into(),
                 range: 1.8,
             },
         )?;
@@ -186,6 +186,9 @@ impl Demo<'_> {
             },
         )?;
         self.scene.set_light(sun, LightComponent::directional())?;
+        let ui = self.entity("Save demo HUD", Transform::default())?;
+        self.scene
+            .set_script(ui, ScriptComponent::new("scripts/save_demo_ui.luau"))?;
         Ok(SceneFile::from_scene(
             &self.scene,
             &SerializeContext {
@@ -266,8 +269,8 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
     demo.scene.set_interactable(
         item,
         Interactable {
-            verb: "interaction-take".into(),
-            hint: "interaction-token-hint".into(),
+            verb: "save-demo-take-token".into(),
+            hint: "save-demo-take-token-hint".into(),
             range: 1.7,
         },
     )?;

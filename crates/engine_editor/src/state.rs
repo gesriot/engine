@@ -181,6 +181,10 @@ impl EditorState {
                 session.paused = true;
             }
             let timings = session.simulation.timings();
+            if session.simulation.presentation().quit {
+                self.stop();
+                return result.map(|()| timings).map_err(Into::into);
+            }
             if revision != session.simulation.scene_revision() {
                 self.advance_scene_revision();
                 self.reset_inspector();
@@ -222,6 +226,7 @@ impl EditorState {
         self.finish_edit()?;
         if let Some(session) = &mut self.runtime {
             session.paused = true;
+            session.simulation.presentation_mut().cancel_rebind();
         }
         Ok(())
     }
