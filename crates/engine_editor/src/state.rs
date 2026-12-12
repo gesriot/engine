@@ -80,6 +80,7 @@ pub(crate) struct EditorState {
     pub(crate) console: Console,
     pub(crate) logs: LogBuffer,
     pub(crate) selected: Option<Uuid>,
+    pub(crate) placement: crate::placement::PlacementTools,
     undo: UndoStack,
     editing: Option<(Uuid, &'static str)>,
     coalescer: EditCoalescer,
@@ -123,6 +124,7 @@ impl EditorState {
             console: Console::default(),
             logs,
             selected: None,
+            placement: crate::placement::PlacementTools::default(),
             undo: UndoStack::default(),
             editing: None,
             coalescer: EditCoalescer::default(),
@@ -323,6 +325,8 @@ impl EditorState {
         self.editor_scene = scene;
         self.scene_path = path;
         self.selected = None;
+        self.placement.group.clear();
+        self.placement.range_anchor = None;
         self.dirty = false;
         self.undo.clear();
         self.prefab_watcher.reset();
@@ -359,10 +363,8 @@ impl EditorState {
     }
 
     pub(crate) fn select(&mut self, uuid: Uuid) -> Result<()> {
-        if self.selected != Some(uuid) {
-            self.resolve(uuid)?;
-            self.finish_edit()?;
-            self.selected = Some(uuid);
+        if self.selected != Some(uuid) || self.selection_ids().count() > 1 {
+            self.set_selection(vec![uuid])?;
         }
         Ok(())
     }
@@ -370,22 +372,27 @@ impl EditorState {
     pub(crate) fn select_from_viewport(&mut self, uuid: Option<Uuid>) -> Result<()> {
         if let Some(uuid) = uuid {
             self.select(uuid)
+        } else if self.selected.is_some() {
+            self.set_selection(Vec::new())
         } else {
-            self.finish_edit()?;
-            self.selected = None;
             Ok(())
         }
     }
 
     pub(crate) fn reconcile_selection(&mut self) {
-        if self
-            .selected
-            .is_some_and(|uuid| self.scene().entity_by_uuid(uuid).is_none())
-        {
-            self.selected = None;
+        let mut group = std::mem::take(&mut self.placement.group);
+        if group.last().copied() != self.selected {
+            group.clear();
+            group.extend(self.selected);
+            self.placement.range_anchor = self.selected;
+        }
+        group.retain(|&id| self.scene().entity_by_uuid(id).is_some());
+        if group.last().copied() != self.selected {
+            self.selected = group.last().copied();
             self.editing = None;
             self.coalescer.cancel();
         }
+        self.placement.group = group;
     }
 
     pub(crate) fn push(&mut self, command: EditorCommand) {
@@ -502,7 +509,7 @@ impl EditorState {
             }
         };
         self.push(EditorCommand::CreateEntity { subtree });
-        self.selected = Some(uuid);
+        self.set_selection(vec![uuid])?;
         Ok(())
     }
 
@@ -536,7 +543,7 @@ impl EditorState {
             }
         };
         self.push(EditorCommand::CreateEntity { subtree });
-        self.selected = Some(uuid);
+        self.set_selection(vec![uuid])?;
         Ok(())
     }
 

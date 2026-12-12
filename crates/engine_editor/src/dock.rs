@@ -67,6 +67,8 @@ pub struct ViewportInput {
     pub game_focus: bool,
     pub navigation: NavigationFrame,
     pub pick_uv: Option<Vec2>,
+    pub(crate) pick_toggle: bool,
+    pub(crate) placement: crate::placement::ViewportActions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,6 +415,22 @@ impl EditorDock {
         {
             let _ = viewer.editor.undo_or_redo(redo);
         }
+        let drop_button = viewer.gizmo.take_drop_request();
+        if ui.ctx().current_pass_index() == 0 && viewer.editor.mode() == EditorMode::Edit {
+            let blocked = self.toolbar.modal_open()
+                || !viewer.input_allowed
+                || flying
+                || viewer.input.navigation.blocked
+                || viewer.gizmo.dragging();
+            let viewport_visible = !viewer.input.pixels.contains(&0);
+            let (shortcut, placement) =
+                crate::placement::shortcuts(ui.ctx(), viewport_visible, blocked);
+            viewer.input.placement = placement;
+            viewer.input.placement.drop |= drop_button && !blocked;
+            if let Err(error) = viewer.editor.apply_placement_shortcut(shortcut) {
+                tracing::warn!(error = %format_args!("{error:#}"), "Placement edit rejected");
+            }
+        }
         viewer.input
     }
 }
@@ -603,6 +621,7 @@ impl TabViewer for Viewer<'_> {
             && rect.contains(position)
         {
             self.input.pick_uv = Some(pointer_uv(rect, position));
+            self.input.pick_toggle = ui.input(|input| input.modifiers.command);
         }
     }
 }

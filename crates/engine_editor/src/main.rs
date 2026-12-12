@@ -12,6 +12,7 @@ mod gizmo;
 mod hierarchy;
 mod inspector;
 mod launch;
+mod placement;
 mod prefab_editor;
 mod state;
 mod stats;
@@ -395,6 +396,8 @@ impl EditorWindow {
             if first_pass {
                 interaction.navigation = this_pass.navigation;
                 interaction.pick_uv = this_pass.pick_uv;
+                interaction.pick_toggle = this_pass.pick_toggle;
+                interaction.placement = this_pass.placement;
                 first_pass = false;
             }
         });
@@ -427,7 +430,7 @@ impl EditorWindow {
                 .renderer
                 .pick_last_frame(ray, &state.assets)
                 .and_then(|entity| state.scene().uuid(entity));
-            if let Err(error) = state.select_from_viewport(selection) {
+            if let Err(error) = state.select_viewport(selection, interaction.pick_toggle) {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
             }
         }
@@ -453,6 +456,29 @@ impl EditorWindow {
             }
         }
         self.advance_camera(interaction, state, max_dimension);
+        if interaction.placement.drop
+            && let Err(error) = state.drop_selection_to_surfaces()
+        {
+            tracing::error!(error = %format_args!("{error:#}"), "Could not drop selection");
+        }
+        if interaction.placement.frame {
+            match state.selected_bounds() {
+                Ok(Some(bounds)) => {
+                    let aspect = gizmo::target_aspect(interaction.pixels, max_dimension);
+                    self.camera = self.camera.frame_sphere(
+                        bounds.center(),
+                        bounds.half_extents().length(),
+                        aspect,
+                    );
+                    self.last_pivot_distance = self.camera.position.distance(bounds.center());
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(error = %format_args!("{error:#}"), "Could not frame selection")
+                }
+            }
+        }
+
         let simulation_timings = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input)
             .unwrap_or_else(|error| {
                 tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
@@ -725,6 +751,37 @@ impl ApplicationHandler for EditorApp {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    // egui-winit may not emit a key for OS clipboard shortcuts.
+                    // Preserve this key for the separate scene clipboard.
+                    if event.state == ElementState::Pressed
+                        && !event.repeat
+                        && !window.egui_ctx.text_edit_focused()
+                        && let Some(key) = match key {
+                            KeyCode::KeyC => Some(egui::Key::C),
+                            KeyCode::KeyV => Some(egui::Key::V),
+                            _ => None,
+                        }
+                    {
+                        let raw = window.egui_winit.egui_input_mut();
+                        let modifiers = raw
+                            .events
+                            .iter()
+                            .rev()
+                            .find_map(|event| match event {
+                                egui::Event::ModifiersChanged(modifiers) => Some(*modifiers),
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| window.egui_ctx.input(|input| input.modifiers));
+                        if modifiers.command {
+                            raw.events.push(egui::Event::Key {
+                                key,
+                                physical_key: Some(key),
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                            });
+                        }
+                    }
                     let logical = game_input::map_key(key);
                     match event.state {
                         ElementState::Pressed => {

@@ -4,9 +4,9 @@
 use anyhow::{Context, Result};
 use egui::{Key, Modifiers, PointerButton, Rect, Ui, epaint::Vertex};
 use engine_scene::{Entity, Scene, Transform, Uuid};
-use glam::{DMat4, DQuat, DVec3, DVec4, Mat4};
+use glam::{DMat4, DQuat, DVec3, DVec4, Mat4, Quat, Vec3};
 use transform_gizmo_egui::{
-    GizmoInteraction,
+    GizmoInteraction, GizmoResult,
     config::TransformPivotPoint,
     math::Transform as GizmoTransform,
     prelude::{Gizmo, GizmoConfig, GizmoMode, GizmoOrientation},
@@ -14,8 +14,8 @@ use transform_gizmo_egui::{
 
 use crate::{
     camera::EditorCamera,
+    placement::{SnapSettings, StartPose},
     state::{EditorMode, EditorState},
-    undo::EditCoalescer,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -45,7 +45,8 @@ struct Target {
 
 struct Drag {
     target: Target,
-    coalescer: EditCoalescer,
+    poses: Vec<StartPose>,
+    pivot: Transform,
 }
 
 #[derive(Default)]
@@ -53,9 +54,11 @@ pub(crate) struct ViewportGizmo {
     widget: Gizmo,
     tool: Tool,
     local: bool,
+    snap: SnapSettings,
     target: Option<Target>,
     drag: Option<Drag>,
     blocked_pointer: bool,
+    drop_requested: bool,
 }
 
 pub(crate) struct HandleViewport {
@@ -75,7 +78,13 @@ impl ViewportGizmo {
             ui.weak(self.tool.label());
             ui.selectable_value(&mut self.local, false, "World axes");
             ui.selectable_value(&mut self.local, true, "Local axes");
+            self.snap.controls(ui);
+            self.drop_requested |= ui.button("Drop [End]").clicked();
         });
+    }
+
+    pub(crate) fn take_drop_request(&mut self) -> bool {
+        std::mem::take(&mut self.drop_requested)
     }
 
     fn shortcuts(&mut self, ui: &Ui, viewport: &HandleViewport) {
@@ -162,11 +171,12 @@ impl ViewportGizmo {
             ..Default::default()
         });
         if first_pass {
-            let (pointer, pressed, down) = ui.input(|input| {
+            let (pointer, pressed, down, shift) = ui.input(|input| {
                 (
                     input.pointer.interact_pos(),
                     input.pointer.button_pressed(PointerButton::Primary),
                     input.pointer.button_down(PointerButton::Primary),
+                    input.modifiers.shift,
                 )
             });
             let had_drag = self.dragging();
@@ -185,18 +195,10 @@ impl ViewportGizmo {
             let on_handle = hovered && self.widget.is_focused();
             self.blocked_pointer = had_drag || on_handle;
             if pressed && on_handle && down && !had_drag {
-                self.begin_drag(editor, target)?;
+                self.begin_drag(editor, target, world)?;
             }
-            if self.dragging()
-                && let Some((_, outputs)) = result
-                && let Some(&modified) = outputs.first()
-                && let Some(updated) = from_world_result(parent, local, modified, self.tool)
-                && !same_pose(local, updated)
-            {
-                editor.scene_mut().set_transform(entity, updated)?;
-                if target.mode != EditorMode::Edit {
-                    editor.scene_mut().mark_physics_teleport(entity)?;
-                }
+            if let Some((result, _)) = result {
+                self.apply_drag(editor, result, shift)?;
             }
             if !down || pointer.is_none() {
                 self.finish_drag(editor)?;
@@ -224,27 +226,57 @@ impl ViewportGizmo {
         Ok(self.blocked_pointer)
     }
 
-    fn begin_drag(&mut self, editor: &mut EditorState, target: Target) -> Result<()> {
+    fn begin_drag(
+        &mut self,
+        editor: &mut EditorState,
+        target: Target,
+        pivot: Transform,
+    ) -> Result<()> {
         editor.finish_edit()?;
-        let before = editor
-            .serialize(target.uuid, "Transform")?
-            .context("gizmo target has a serializable transform")?;
-        let mut coalescer = EditCoalescer::default();
-        coalescer.begin(target.uuid, "Transform", before);
-        self.drag = Some(Drag { target, coalescer });
+        self.drag = Some(Drag {
+            target,
+            poses: editor.selected_poses()?,
+            pivot,
+        });
+        Ok(())
+    }
+
+    fn apply_drag(&self, editor: &mut EditorState, result: GizmoResult, shift: bool) -> Result<()> {
+        let Some(drag) = &self.drag else {
+            return Ok(());
+        };
+        let relative = GroupMotion::new(
+            result,
+            drag.pivot,
+            self.local,
+            self.snap.active(shift).then_some(self.snap),
+        );
+        for &pose in &drag.poses {
+            let Some(updated) = relative.apply(pose) else {
+                continue;
+            };
+            let entity = editor.resolve(pose.uuid)?;
+            let current = *editor
+                .scene()
+                .component::<Transform>(entity)
+                .context("the selected entity still has its transform")?;
+            if !same_pose(current, updated) {
+                editor.scene_mut().set_transform(entity, updated)?;
+                if drag.target.mode != EditorMode::Edit {
+                    editor.scene_mut().mark_physics_teleport(entity)?;
+                }
+            }
+        }
         Ok(())
     }
 
     fn finish_drag(&mut self, editor: &mut EditorState) -> Result<()> {
-        if let Some(mut drag) = self.drag.take()
+        if let Some(drag) = self.drag.take()
             && drag.target.revision == editor.scene_revision()
             && drag.target.mode == EditorMode::Edit
             && editor.mode() == EditorMode::Edit
-            && editor.scene().entity_by_uuid(drag.target.uuid).is_some()
-            && let Some(after) = editor.serialize(drag.target.uuid, "Transform")?
-            && let Some(command) = drag.coalescer.finish(drag.target.uuid, "Transform", after)
         {
-            editor.push(command);
+            editor.record_placement(&drag.poses)?;
         }
         Ok(())
     }
@@ -286,7 +318,7 @@ fn gizmo_projection(wgpu_projection: Mat4) -> DMat4 {
     ) * wgpu_projection.as_dmat4()
 }
 
-fn parent_matrix(scene: &Scene, entity: Entity) -> Result<Mat4> {
+pub(crate) fn parent_matrix(scene: &Scene, entity: Entity) -> Result<Mat4> {
     let mut product = Mat4::IDENTITY;
     let mut parent = scene.parent(entity);
     while let Some(entity) = parent {
@@ -299,7 +331,7 @@ fn parent_matrix(scene: &Scene, entity: Entity) -> Result<Mat4> {
     Ok(product)
 }
 
-fn invert(matrix: Mat4) -> Option<Mat4> {
+pub(crate) fn invert(matrix: Mat4) -> Option<Mat4> {
     let det = matrix.determinant();
     if !det.is_finite() || det == 0.0 {
         return None;
@@ -308,7 +340,7 @@ fn invert(matrix: Mat4) -> Option<Mat4> {
     inverse.is_finite().then_some(inverse)
 }
 
-fn decompose(matrix: Mat4) -> Option<Transform> {
+pub(crate) fn decompose(matrix: Mat4) -> Option<Transform> {
     let det = matrix.determinant();
     if !det.is_finite() || det == 0.0 {
         return None;
@@ -347,51 +379,90 @@ fn to_gizmo(transform: Transform) -> GizmoTransform {
     )
 }
 
-fn from_world_result(
-    parent: Mat4,
-    current: Transform,
-    world: GizmoTransform,
-    tool: Tool,
-) -> Option<Transform> {
-    let inverse = invert(parent)?;
-    let position = DVec3::from(world.translation).as_vec3();
-    if !position.is_finite() {
-        return None;
+enum GroupMotion {
+    Translation(Vec3),
+    Affine(Mat4),
+}
+
+impl GroupMotion {
+    fn new(result: GizmoResult, pivot: Transform, local: bool, snap: Option<SnapSettings>) -> Self {
+        let around = |matrix| {
+            Mat4::from_translation(pivot.position)
+                * matrix
+                * Mat4::from_translation(-pivot.position)
+        };
+        let rotation = |axis: Vec3, angle: f32| {
+            let angle = snap.map_or(angle, |snap| {
+                if angle.abs() < 1e-6 {
+                    return 0.0;
+                }
+                // In World axes snap the resulting twist about the dragged
+                // axis; in Local axes only snap the increment of this drag.
+                let twist = if local {
+                    0.0
+                } else {
+                    2.0 * pivot.rotation.xyz().dot(axis).atan2(pivot.rotation.w)
+                };
+                snap.rotate(angle + twist) - twist
+            });
+            around(Mat4::from_quat(Quat::from_axis_angle(axis, angle)))
+        };
+        match result {
+            GizmoResult::Translation { total, .. } => {
+                let raw = DVec3::from(total).as_vec3();
+                let world = if local { pivot.rotation * raw } else { raw };
+                let translation = snap.map_or(world, |snap| {
+                    snap.translate(pivot.position, world, local.then_some(pivot.rotation))
+                        - pivot.position
+                });
+                Self::Translation(translation)
+            }
+            GizmoResult::Rotation {
+                axis,
+                total,
+                is_view_axis,
+                ..
+            } => {
+                let raw = DVec3::from(axis).as_vec3();
+                let axis = if local && !is_view_axis {
+                    pivot.rotation * raw
+                } else {
+                    raw
+                };
+                Self::Affine(
+                    axis.try_normalize()
+                        .map_or(Mat4::IDENTITY, |axis| rotation(axis, -total as f32)),
+                )
+            }
+            GizmoResult::Arcball { total, .. } => {
+                let (axis, angle) = DQuat::from(total).as_quat().to_axis_angle();
+                Self::Affine(rotation(axis, angle))
+            }
+            GizmoResult::Scale { total } => {
+                let factor = DVec3::from(total).as_vec3();
+                let factor = snap.map_or(factor, |snap| snap.scale(pivot.scale, factor, local));
+                let matrix = Mat4::from_scale(factor);
+                let matrix = if local {
+                    let orientation = Mat4::from_quat(pivot.rotation);
+                    orientation * matrix * orientation.transpose()
+                } else {
+                    matrix
+                };
+                Self::Affine(around(matrix))
+            }
+        }
     }
-    if tool == Tool::Translate {
-        // This is the translation column of inverse(parent) * world.
-        // Leave the authored rotation/scale bit-for-bit alone even if the
-        // scaled parent gave the world basis some shear.
-        let position = inverse.transform_point3(position);
-        return position.is_finite().then_some(Transform {
-            position,
-            ..current
-        });
-    }
-    let scale = DVec3::from(world.scale).as_vec3();
-    let rotation = DQuat::from(world.rotation).as_quat();
-    if !scale.is_finite()
-        || !rotation.is_finite()
-        || rotation.length_squared() == 0.0
-        || scale.abs().min_element() == 0.0
-    {
-        return None;
-    }
-    let world = Transform {
-        scale,
-        rotation: rotation.normalize(),
-        position,
-    };
-    if parent == Mat4::IDENTITY {
-        Some(world)
-    } else {
-        // TRS storage approximates a sheared local basis, as can happen under
-        // a rotated, nonuniformly scaled parent.
-        decompose(inverse * world.matrix())
+
+    fn apply(&self, pose: StartPose) -> Option<Transform> {
+        match *self {
+            Self::Translation(delta) => pose.translate(delta),
+            Self::Affine(matrix) if matrix.abs_diff_eq(Mat4::IDENTITY, 1e-6) => Some(pose.local),
+            Self::Affine(matrix) => pose.transform(matrix),
+        }
     }
 }
 
-fn same_pose(first: Transform, second: Transform) -> bool {
+pub(crate) fn same_pose(first: Transform, second: Transform) -> bool {
     const EPS: f32 = 1e-6;
     first.position.abs_diff_eq(second.position, EPS)
         && first.scale.abs_diff_eq(second.scale, EPS)
@@ -402,7 +473,6 @@ fn same_pose(first: Transform, second: Transform) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Quat, Vec3};
 
     #[test]
     fn gizmo_gl_depth_remap_preserves_xy_handedness_and_wgpu_ray() {
@@ -446,20 +516,29 @@ mod tests {
         };
         let world = world_pose(parent, local).expect("fixture has an invertible world pose");
         let delta = Vec3::new(-1.1, 0.4, -0.8);
-        let desired = Transform {
-            position: world.position + delta,
-            ..world
+        let pose = StartPose {
+            uuid: Uuid::nil(),
+            local,
+            parent,
         };
-        let updated = from_world_result(parent, local, to_gizmo(desired), Tool::Translate)
+        let updated = GroupMotion::Translation(delta)
+            .apply(pose)
             .expect("fixture parent can map a world-space translation");
         assert!(
             parent
                 .transform_point3(updated.position)
-                .abs_diff_eq(desired.position, 1e-5)
+                .abs_diff_eq(world.position + delta, 1e-5)
         );
         assert_eq!(updated.rotation, local.rotation);
         assert_eq!(updated.scale, local.scale);
-        assert!(from_world_result(Mat4::ZERO, local, to_gizmo(desired), Tool::Translate).is_none());
+        assert!(
+            GroupMotion::Translation(delta)
+                .apply(StartPose {
+                    parent: Mat4::ZERO,
+                    ..pose
+                })
+                .is_none()
+        );
     }
 
     #[test]
@@ -476,7 +555,8 @@ mod tests {
             mode: editor.mode(),
         };
         let mut gizmo = ViewportGizmo::default();
-        gizmo.begin_drag(&mut editor, target)?;
+        editor.select(uuid)?;
+        gizmo.begin_drag(&mut editor, target, Transform::default())?;
         for x in [1.0, 2.0, 3.0] {
             editor.scene_mut().set_transform(
                 entity,
@@ -500,5 +580,167 @@ mod tests {
         editor.undo_or_redo(true)?;
         assert_eq!(position(&editor), Vec3::X * 3.0);
         Ok(())
+    }
+
+    #[test]
+    fn synthetic_gizmo_drag_moves_group_from_last_selected_and_undoes_once() -> Result<()> {
+        use egui::{Event, Pos2, RawInput, pos2, vec2};
+
+        let mut editor = EditorState::new(engine_core::logging::LogBuffer::new(4))?;
+        let first = editor.scene_mut().spawn()?;
+        let child = editor.scene_mut().spawn()?;
+        let pivot = editor.scene_mut().spawn()?;
+        let first_pos = -Vec3::X * 2.0;
+        let child_pos = Vec3::Y;
+        editor.scene_mut().set_transform(
+            first,
+            Transform {
+                position: first_pos,
+                ..Transform::default()
+            },
+        )?;
+        editor.scene_mut().set_transform(
+            child,
+            Transform {
+                position: child_pos,
+                ..Transform::default()
+            },
+        )?;
+        editor.scene_mut().set_parent(child, Some(first))?;
+        let group: Vec<_> = [first, child, pivot]
+            .into_iter()
+            .map(|entity| editor.scene().uuid(entity).context("fixture UUID"))
+            .collect::<Result<Vec<_>>>()?;
+        editor.set_selection(group)?;
+
+        let camera = EditorCamera::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(768.0, 512.0));
+        let aspect = rect.width() / rect.height();
+        let mut gizmo = ViewportGizmo::default();
+        let ctx = egui::Context::default();
+        let draw = |gizmo: &mut ViewportGizmo,
+                    editor: &mut EditorState,
+                    events: Vec<Event>|
+         -> Result<()> {
+            let mut result = Ok(false);
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    result = gizmo.show(
+                        ui,
+                        editor,
+                        HandleViewport {
+                            rect,
+                            aspect,
+                            hovered: true,
+                            focused: true,
+                        },
+                        camera,
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+            result.map(|_| ())
+        };
+        draw(&mut gizmo, &mut editor, vec![])?;
+        let proj = EditorCamera::projection(aspect) * camera.view();
+        let project = |point| {
+            let ndc = proj.project_point3(point);
+            pos2(
+                rect.center().x + ndc.x * rect.width() * 0.5,
+                rect.center().y - ndc.y * rect.height() * 0.5,
+            )
+        };
+        let origin = project(Vec3::ZERO);
+        let screen_x = (project(Vec3::X) - origin).normalized();
+        let arrow = (28..=68)
+            .rev()
+            .map(|pixels| origin + screen_x * pixels as f32)
+            .find(|point| gizmo.widget.pick_preview((point.x, point.y)))
+            .context("gizmo exposes the X-axis handle")?;
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(
+            &mut gizmo,
+            &mut editor,
+            vec![Event::PointerMoved(arrow), button(arrow, true)],
+        )?;
+        assert!(gizmo.dragging());
+        let end = arrow + screen_x * 90.0;
+        draw(&mut gizmo, &mut editor, vec![Event::PointerMoved(end)])?;
+        draw(&mut gizmo, &mut editor, vec![button(end, false)])?;
+        assert!(!gizmo.dragging());
+        let position = |editor: &EditorState, entity| -> Result<Vec3> {
+            Ok(editor
+                .scene()
+                .component::<Transform>(entity)
+                .context("fixture transform")?
+                .position)
+        };
+        let delta = position(&editor, pivot)?;
+        assert!(delta.length() > 0.1);
+        assert!((position(&editor, first)? - first_pos).abs_diff_eq(delta, 1e-5));
+        assert_eq!(position(&editor, child)?, child_pos);
+        editor.undo_or_redo(false)?;
+        assert_eq!(position(&editor, first)?, first_pos);
+        assert_eq!(position(&editor, pivot)?, Vec3::ZERO);
+        assert_eq!(position(&editor, child)?, child_pos);
+        editor.undo_or_redo(true)?;
+        assert!(position(&editor, pivot)?.abs_diff_eq(delta, 1e-5));
+        Ok(())
+    }
+
+    #[test]
+    fn group_rotation_and_scale_use_the_last_selected_pivot() {
+        let pivot = Transform {
+            position: Vec3::X * 3.0,
+            ..Transform::default()
+        };
+        let base = StartPose {
+            uuid: Uuid::nil(),
+            local: Transform {
+                position: pivot.position + Vec3::X,
+                ..Transform::default()
+            },
+            parent: Mat4::IDENTITY,
+        };
+        let rotation = GroupMotion::new(
+            GizmoResult::Rotation {
+                axis: DVec3::Y.into(),
+                delta: 0.0,
+                total: -std::f64::consts::FRAC_PI_2,
+                is_view_axis: false,
+            },
+            pivot,
+            false,
+            None,
+        );
+        let rotated = rotation
+            .apply(base)
+            .expect("world group rotation decomposes");
+        assert!(rotated.position.abs_diff_eq(pivot.position - Vec3::Z, 1e-6));
+        let scale = GroupMotion::new(
+            GizmoResult::Scale {
+                total: DVec3::splat(2.0).into(),
+            },
+            pivot,
+            false,
+            None,
+        );
+        let scaled = scale.apply(base).expect("world group scale decomposes");
+        assert!(
+            scaled
+                .position
+                .abs_diff_eq(pivot.position + Vec3::X * 2.0, 1e-6)
+        );
+        assert!(scaled.scale.abs_diff_eq(Vec3::splat(2.0), 1e-6));
     }
 }

@@ -32,6 +32,8 @@ impl HierarchyDrag {
 
 pub(crate) enum HierarchyAction {
     Select(Uuid),
+    ToggleSelection(Uuid),
+    RangeSelection(Uuid, Vec<Uuid>),
     Create(Option<Uuid>, Option<Primitive>),
     Delete(Uuid),
     Move(Uuid, Option<Uuid>),
@@ -46,6 +48,8 @@ impl Hierarchy {
             ui.weak("Right-click to create an entity.");
         }
         let mut actions = Vec::new();
+        let mut visible_order = Vec::new();
+        let mut range_clicked = None;
         let mut nodes: Vec<_> = state
             .scene()
             .roots()
@@ -57,6 +61,7 @@ impl Hierarchy {
             let Some(uuid) = state.scene().uuid(entity) else {
                 continue;
             };
+            visible_order.push(uuid);
             let children = state.scene().children(entity);
             let tag = state.scene().component::<Tag>(entity);
             let name = tag.as_ref().map_or("Entity", |tag| tag.0.as_str());
@@ -83,7 +88,7 @@ impl Hierarchy {
                         ui.add_space(18.0);
                     }
                     let response = ui.add(
-                        Button::selectable(state.selected == Some(uuid), row_name)
+                        Button::selectable(state.is_selected(uuid), row_name)
                             .sense(Sense::click_and_drag())
                             .min_size(egui::vec2(
                                 ui.available_width(),
@@ -94,7 +99,14 @@ impl Hierarchy {
                     // Inspector entity field is a valid way to reference it.
                     response.dnd_set_drag_payload(HierarchyDrag::Entity(uuid));
                     if response.clicked() {
-                        actions.push(HierarchyAction::Select(uuid));
+                        let modifiers = ui.input(|input| input.modifiers);
+                        if modifiers.shift {
+                            range_clicked = Some(uuid);
+                        } else if modifiers.command {
+                            actions.push(HierarchyAction::ToggleSelection(uuid));
+                        } else {
+                            actions.push(HierarchyAction::Select(uuid));
+                        }
                     }
                     let hovered = is_drop_target(&response);
                     if let Some(drop) = take_drop(&response, Some(uuid)) {
@@ -154,6 +166,9 @@ impl Hierarchy {
             }
         }
 
+        if let Some(uuid) = range_clicked {
+            actions.push(HierarchyAction::RangeSelection(uuid, visible_order));
+        }
         let empty = ui.allocate_response(
             egui::vec2(ui.available_width(), ui.available_height().max(26.0)),
             Sense::click(),
@@ -169,6 +184,8 @@ impl Hierarchy {
         for action in actions {
             let result = match action {
                 HierarchyAction::Select(uuid) => state.select(uuid),
+                HierarchyAction::ToggleSelection(uuid) => state.toggle_selection(uuid),
+                HierarchyAction::RangeSelection(uuid, order) => state.range_selection(uuid, &order),
                 HierarchyAction::Create(parent, primitive) => {
                     if let Some(parent) = parent {
                         self.collapsed.remove(&parent);

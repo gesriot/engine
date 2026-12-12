@@ -263,6 +263,9 @@ pub(crate) enum EditorCommand {
         component: &'static str,
         value: Value,
     },
+    PlacementTransforms {
+        changes: Vec<crate::placement::TransformChange>,
+    },
     ModifyComponent {
         entity: Uuid,
         component: &'static str,
@@ -287,6 +290,9 @@ impl EditorCommand {
     ) -> Result<()> {
         use Direction::{Redo, Undo};
         match (self, direction) {
+            (Self::PlacementTransforms { changes }, direction) => {
+                crate::placement::apply_transforms(scene, changes, matches!(direction, Redo))
+            }
             (Self::Document { change }, direction) => {
                 change.apply(matches!(direction, Redo), scene, assets, registry)
             }

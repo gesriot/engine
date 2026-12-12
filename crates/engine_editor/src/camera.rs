@@ -52,6 +52,19 @@ impl EditorCamera {
         Mat4::look_to_rh(self.position, self.forward(), self.up())
     }
 
+    /// Keep viewing in the same direction and fit the whole sphere in the
+    /// more restrictive of the horizontal/vertical fields of view.
+    pub(crate) fn frame_sphere(mut self, center: Vec3, radius: f32, aspect: f32) -> Self {
+        if center.is_finite() && radius.is_finite() && aspect.is_finite() && aspect > 0.0 {
+            let half_vertical = VERTICAL_FOV_RADIANS * 0.5;
+            let half_horizontal = (half_vertical.tan() * aspect).atan();
+            let distance = (radius.max(0.1) * 1.1 / half_horizontal.min(half_vertical).sin())
+                .max(radius + NEAR_M);
+            self.position = center - self.forward() * distance;
+        }
+        self
+    }
+
     pub fn projection(aspect: f32) -> Mat4 {
         Mat4::perspective_rh(VERTICAL_FOV_RADIANS, aspect, NEAR_M, FAR_M)
     }

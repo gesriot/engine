@@ -167,6 +167,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
         ui.weak("Select an entity in Hierarchy.");
         return;
     };
+    let selected_count = state.selection_ids().count();
+    if selected_count > 1 {
+        ui.strong(format!("{selected_count} selected"));
+    }
     if let Err(error) = show_entity(ui, state, uuid) {
         tracing::error!(%error, "Inspector edit failed");
     }
