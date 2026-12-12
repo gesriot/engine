@@ -1026,6 +1026,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "engine_assets",
+ "engine_audio",
  "engine_core",
  "engine_gameplay",
  "engine_localization",

@@ -1,3 +1,4 @@
+mod audio;
 mod interaction;
 mod physics;
 mod render_mesh_columns;

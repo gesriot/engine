@@ -1094,7 +1094,8 @@ fn run() -> Result<()> {
     );
     game_ui::log_report(&ui_report);
     let (ui_theme, ui_fonts, _) = engine_localization::load_theme(project.root());
-    let state = EditorState::open_project(project, log_buffer)?;
+    let mut state = EditorState::open_project(project, log_buffer)?;
+    state.enable_audio();
     let gpu_loss = GpuLossSimulation::from_env();
     let parallel_culling_ready = match engine_render::initialize_culling_workers() {
         Ok(()) => true,

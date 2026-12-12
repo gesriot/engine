@@ -229,7 +229,7 @@ fn supported_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            ["ron", "luau", "glb", "gltf", "hdr"]
+            ["ron", "luau", "glb", "gltf", "hdr", "ogg", "wav"]
                 .iter()
                 .any(|supported| extension.eq_ignore_ascii_case(supported))
         })

@@ -160,7 +160,11 @@ impl Simulation {
         }
         self.presentation_mut().refresh_catalogs();
         self.tick_with_assets_and_input(raw_dt, TickAssets::Project(assets), input)?;
+        let revision = self.scene_revision();
         self.finish_project_tick(assets);
+        if self.scene_revision() != revision {
+            self.sync_audio();
+        }
         Ok(())
     }
 
@@ -221,6 +225,8 @@ impl Simulation {
                 let scene = read_scene(&start, assets.root())?;
                 let prepared = prepare(authored_snapshot(scene), &empty_state(), assets)?;
                 self.check_runtime_camera(&prepared)?;
+                self.stop_audio();
+                self.context_mut().audio.music = None;
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
                 self.project_mut()?.visited.clear();
@@ -263,6 +269,7 @@ impl Simulation {
             scenes,
             facts: self.facts().clone(),
             game_state: self.game_state_snapshot()?,
+            music: self.current_music().map(ToString::to_string),
         })
     }
 
@@ -346,6 +353,7 @@ impl Simulation {
             project.visited.remove(&target);
             project.visited.insert(previous, old);
         }
+        self.leave_audio_scene();
         self.install(prepared, target, facts, Some(arrival));
         Ok(())
     }
@@ -357,6 +365,19 @@ impl Simulation {
     ) -> Result<(), SimulationError> {
         self.project()?;
         let active = parse_scene_path(&snapshot.active_scene)?;
+        let music = snapshot
+            .music
+            .as_deref()
+            .map(|value| {
+                let path = value.parse::<AssetPath>()?;
+                if !path.is_audio_file() {
+                    return Err(SimulationError::InvalidSnapshot(format!(
+                        "not an audio track: {value}"
+                    )));
+                }
+                Ok(path)
+            })
+            .transpose()?;
         let mut visible = None;
         let mut visited = BTreeMap::new();
         // A bad inactive scene is still a bad slot. Validate every inhabitant
@@ -383,6 +404,9 @@ impl Simulation {
         })?;
         self.check_runtime_camera(&prepared)?;
         self.project_mut()?.visited = visited;
+        self.stop_audio();
+        self.context_mut().audio.music = music;
+        self.context_mut().audio.music_fade_seconds = 0.0;
         self.install(prepared, active, snapshot.facts, None);
         Ok(())
     }
@@ -406,6 +430,7 @@ impl Simulation {
         spawn: Option<Uuid>,
     ) {
         prepared.context.inherit_input_settings(self.context_mut());
+        prepared.context.audio = std::mem::take(&mut self.context_mut().audio);
         prepared.context.presentation = std::mem::take(&mut self.context_mut().presentation);
         prepared.context.presentation.clear_ui();
         prepared.context.presentation.cancel_rebind();

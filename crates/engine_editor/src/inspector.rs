@@ -1,9 +1,10 @@
 use anyhow::{Context, Result};
 use egui::{ComboBox, DragValue, Response, Ui};
+use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
-    CameraComponent, CharacterController, ColliderComponent, ColliderShape, EnvironmentComponent,
-    Interactable, Interactor, LightComponent, LightKind, MeshComponent, RigidBodyComponent,
-    RigidBodyKind, ScriptComponent, Tag, Transform, Uuid,
+    AudioSource, CameraComponent, CharacterController, ColliderComponent, ColliderShape,
+    EnvironmentComponent, Interactable, Interactor, LightComponent, LightKind, MeshComponent,
+    RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform, Uuid,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -18,7 +19,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 12],
+    entries: [InspectorEntry; 14],
 }
 
 impl Default for InspectorRegistry {
@@ -73,6 +74,17 @@ impl Default for InspectorRegistry {
                     name: "Interactor",
                     draw: draw_interactor,
                 },
+                InspectorEntry {
+                    name: "AudioSource",
+                    draw: draw_audio_source,
+                },
+                InspectorEntry {
+                    name: "AudioListener",
+                    draw: |ui, _, _| {
+                        ui.label("Overrides the active camera for spatial audio.");
+                        Ok(Edit::default())
+                    },
+                },
             ],
         }
     }
@@ -87,6 +99,7 @@ pub(crate) struct InspectorSession {
     script_path: Option<(Uuid, String, String)>,
     script_props: script_props::SchemaCache,
     interaction_keys: Option<InteractionKeys>,
+    audio_path: Option<(Uuid, String, String)>,
 }
 
 #[derive(Default)]
@@ -177,6 +190,7 @@ enum Update {
     Script(ScriptComponent),
     Interactable(Interactable),
     Interactor(Interactor),
+    Audio(AudioSource),
     Collider(ColliderComponent),
     ColliderPath(ColliderComponent, String),
     Camera(CameraComponent),
@@ -281,6 +295,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Script(script) => state.scene_mut().set_script(entity, script)?,
                     Update::Interactable(config) => state.scene_mut().set_interactable(entity, config)?,
                     Update::Interactor(config) => state.scene_mut().set_interactor(entity, config)?,
+                    Update::Audio(source) => state.scene_mut().set_audio_source(entity, source)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
                     Update::Collider(collider) => state.scene_mut().set_collider(entity, collider)?,
                     Update::Character(character) => state.scene_mut().set_character_controller(entity, character)?,
@@ -738,6 +753,89 @@ fn draw_environment(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<
         ));
     } else if intensity_changed {
         edit.update = Some(Update::EnvironmentIntensity(intensity));
+    }
+    Ok(edit)
+}
+
+fn draw_audio_source(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let before = (*state
+        .scene()
+        .component::<AudioSource>(state.resolve(uuid)?)
+        .context("registered AudioSource is present")?)
+    .clone();
+    let mut source = before.clone();
+    let mut edit = Edit::default();
+    let cached = &mut state.inspector_session.audio_path;
+    if !cached
+        .as_ref()
+        .is_some_and(|(id, committed, _)| *id == uuid && *committed == source.clip)
+    {
+        *cached = Some((uuid, source.clip.clone(), source.clip.clone()));
+    }
+    let (_, committed, path) = cached.as_mut().expect("the current audio path is cached");
+    let response = ui.text_edit_singleline(path);
+    edit.text(&response);
+    let valid_path = path.is_empty()
+        || path
+            .parse::<engine_assets::AssetPath>()
+            .is_ok_and(|asset| asset.is_audio_file());
+    if !valid_path {
+        ui.colored_label(ui.visuals().error_fg_color, "Use a WAV or Ogg asset path.");
+    } else if response.lost_focus() && *committed != *path {
+        source.clip.clone_from(path);
+        committed.clone_from(path);
+    }
+    ComboBox::from_id_salt("audio-bus")
+        .selected_text(source.bus.as_str())
+        .show_ui(ui, |ui| {
+            for bus in AudioBus::ALL {
+                ui.selectable_value(&mut source.bus, bus, bus.as_str());
+            }
+        });
+    drag_float(ui, "Volume", &mut source.volume, 0.01, &mut edit);
+    source.volume = if source.volume.is_finite() {
+        source.volume.clamp(0.0, 1.0)
+    } else {
+        before.volume
+    };
+    ui.checkbox(&mut source.looped, "Loop");
+    ui.checkbox(&mut source.autoplay, "Autoplay");
+    ui.checkbox(&mut source.spatial, "Spatial (3D)");
+    if source.spatial {
+        drag_float(
+            ui,
+            "Minimum distance (m)",
+            &mut source.min_distance,
+            0.1,
+            &mut edit,
+        );
+        drag_float(
+            ui,
+            "Maximum distance (m)",
+            &mut source.max_distance,
+            0.1,
+            &mut edit,
+        );
+        source.min_distance = if source.min_distance.is_finite() {
+            source.min_distance.clamp(0.001, 100_000.0)
+        } else {
+            before.min_distance
+        };
+        source.max_distance = if source.max_distance.is_finite() {
+            source.max_distance.max(source.min_distance + 0.01)
+        } else {
+            before.max_distance.max(source.min_distance + 0.01)
+        };
+        ComboBox::from_id_salt("audio-falloff")
+            .selected_text(source.attenuation.as_str())
+            .show_ui(ui, |ui| {
+                for law in [AudioAttenuation::Linear, AudioAttenuation::Inverse] {
+                    ui.selectable_value(&mut source.attenuation, law, law.as_str());
+                }
+            });
+    }
+    if source != before {
+        edit.update = Some(Update::Audio(source));
     }
     Ok(edit)
 }

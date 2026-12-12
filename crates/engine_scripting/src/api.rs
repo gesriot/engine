@@ -27,6 +27,7 @@ pub struct ScriptContext {
     pub(crate) ui_hook: bool,
     pub game: GameApi,
     pub presentation: crate::GamePresentation,
+    pub audio: crate::ScriptAudio,
     pub interaction: Option<crate::InteractionTarget>,
     prefab_root: Option<PathBuf>,
     commands: CommandBuffer,
@@ -46,6 +47,7 @@ impl ScriptContext {
             ui_hook: false,
             game: GameApi::default(),
             presentation: crate::GamePresentation::default(),
+            audio: crate::ScriptAudio::default(),
             interaction: None,
             prefab_root: None,
             commands: CommandBuffer::default(),
@@ -284,6 +286,9 @@ impl UserData for EntityHandle {
                     .is_some_and(|motion| motion.grounded))
             })
         });
+        methods.add_method("play_sound", |lua, handle, args| {
+            crate::audio_api::play_entity(lua, handle.0, args)
+        });
         methods.add_method("destroy", |lua, handle, ()| {
             with_context(lua, |ctx| ctx.mutate(*handle, Mutation::Destroy))
         });
@@ -403,6 +408,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     globals.set("Input", input)?;
     globals.set("Log", log)?;
     crate::interaction::install_interaction_api(lua)?;
+    crate::audio_api::install_audio_api(lua)?;
     Ok(())
 }
 

@@ -51,6 +51,8 @@ pub struct GameSnapshot {
     pub scenes: BTreeMap<String, SceneSnapshot>,
     pub facts: Facts,
     pub game_state: StateValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<String>,
 }
 
 impl GameSnapshot {

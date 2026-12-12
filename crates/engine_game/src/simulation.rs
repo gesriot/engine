@@ -1,3 +1,4 @@
+mod audio;
 mod interaction;
 mod project_play;
 
@@ -62,6 +63,7 @@ pub struct Simulation {
     accumulator: f64,
     timings: SimulationTimings,
     project: Option<project_play::ProjectPlay>,
+    audio_output: Option<audio::AudioOutput>,
 }
 
 enum TickAssets<'a> {
@@ -87,6 +89,7 @@ impl Simulation {
             accumulator: 0.0,
             timings: SimulationTimings::default(),
             project: None,
+            audio_output: None,
         }
     }
 
@@ -173,6 +176,9 @@ impl Simulation {
             self.context_mut().enable_prefabs(assets);
         }
         let result = self.tick_active(raw_dt.min(MAX_FRAME_DELTA), &mut assets);
+        if result.is_ok() {
+            self.sync_audio();
+        }
         self.context_mut().input.end_frame();
         result
     }
@@ -325,6 +331,7 @@ impl Simulation {
     }
 
     pub fn tick_paused(&mut self) {
+        self.freeze_audio();
         // No script or fixed step; preserve the accumulator and frozen poses.
         self.timings = SimulationTimings::default();
         let start = Instant::now();

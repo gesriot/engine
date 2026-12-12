@@ -5,9 +5,9 @@ use ron::Value;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    CameraComponent, CharacterController, ColliderComponent, ColliderShape, Entity,
-    EnvironmentComponent, Interactable, Interactor, LightComponent, MeshComponent,
-    RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Transform,
+    AudioListener, AudioSource, CameraComponent, CharacterController, ColliderComponent,
+    ColliderShape, Entity, EnvironmentComponent, Interactable, Interactor, LightComponent,
+    MeshComponent, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Transform,
 };
 
 pub struct SerializeContext<'a> {
@@ -226,6 +226,15 @@ impl ComponentEntry {
         }
     }
 
+    fn audio_source() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_audio_source(entity, value.clone().into_rust::<AudioSource>()?)
+            },
+            ..Self::plain::<AudioSource>("AudioSource")
+        }
+    }
+
     fn environment() -> Self {
         Self {
             type_name: "EnvironmentComponent",
@@ -248,7 +257,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 12],
+    entries: [ComponentEntry; 14],
 }
 
 impl Default for ComponentRegistry {
@@ -273,6 +282,8 @@ impl ComponentRegistry {
                 ComponentEntry::plain::<ScriptComponent>("ScriptComponent"),
                 ComponentEntry::interactable(),
                 ComponentEntry::interactor(),
+                ComponentEntry::audio_source(),
+                ComponentEntry::plain::<AudioListener>("AudioListener"),
             ],
         }
     }
@@ -573,6 +584,8 @@ mod tests {
                 "ScriptComponent",
                 "Interactable",
                 "Interactor",
+                "AudioSource",
+                "AudioListener",
             ],
         );
     }
@@ -621,6 +634,16 @@ mod tests {
         scene.set_script(src, script.clone())?;
         scene.set_interactable(src, Interactable::default())?;
         scene.set_interactor(src, Interactor::default())?;
+        let audio = AudioSource {
+            clip: "audio/loop.ogg".into(),
+            bus: engine_core::AudioBus::Music,
+            volume: 0.7,
+            looped: true,
+            attenuation: engine_core::AudioAttenuation::Inverse,
+            ..Default::default()
+        };
+        scene.set_audio_source(src, audio.clone())?;
+        scene.set_audio_listener(src, AudioListener)?;
         scene.propagate_transforms();
         for entry in registry.entries() {
             let value = entry
@@ -664,6 +687,8 @@ mod tests {
             scene.component::<ScriptComponent>(dst).as_deref(),
             Some(&script)
         );
+        assert_eq!(scene.component::<AudioSource>(dst).as_deref(), Some(&audio));
+        assert!(scene.component::<AudioListener>(dst).is_some());
         // Unit and struct light variants share the same RON representation contract.
         let directional = LightComponent::default();
         assert_eq!(

@@ -1,12 +1,13 @@
 //! Versioned per-player settings. A project manifest is never written here.
 
 use std::{
+    collections::BTreeMap,
     fs, io,
     io::Write as _,
     path::{Path, PathBuf},
 };
 
-use engine_core::{ActionMap, AxisBinding, ButtonBinding, MouseButton};
+use engine_core::{ActionMap, AudioBus, AxisBinding, ButtonBinding, MouseButton};
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -41,6 +42,8 @@ pub enum SettingsError {
     Language(String),
     #[error("UI scale {0} is outside {UI_SCALE_MIN}–{UI_SCALE_MAX}")]
     UiScale(f32),
+    #[error("volume for {bus:?} must be between 0 and 1, got {volume}")]
+    Volume { bus: AudioBus, volume: f32 },
     #[error("project has no button action {0:?}")]
     UnknownButton(String),
     #[error("project has no axis {0:?}")]
@@ -61,6 +64,8 @@ struct SettingsFile {
     ui_scale: Option<f32>,
     #[serde(default = "ManifestActions::empty")]
     actions: ManifestActions,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    audio_volumes: BTreeMap<AudioBus, f32>,
 }
 
 impl Default for SettingsFile {
@@ -70,6 +75,7 @@ impl Default for SettingsFile {
             language: None,
             ui_scale: None,
             actions: ManifestActions::empty(),
+            audio_volumes: BTreeMap::new(),
         }
     }
 }
@@ -162,6 +168,23 @@ impl PlayerSettings {
 
     pub fn ui_scale(&self) -> f32 {
         self.effective.ui_scale
+    }
+
+    pub fn volume(&self, bus: AudioBus) -> f32 {
+        self.file.audio_volumes.get(&bus).copied().unwrap_or(1.0)
+    }
+
+    pub fn set_volume(&mut self, bus: AudioBus, volume: f32) -> Result<(), SettingsError> {
+        if self.volume(bus) == volume {
+            return Ok(());
+        }
+        let mut file = self.file.clone();
+        if volume == 1.0 {
+            file.audio_volumes.remove(&bus);
+        } else {
+            file.audio_volumes.insert(bus, volume);
+        }
+        self.save(file)
     }
 
     pub fn bindings(&self, action: &str) -> Option<&[ButtonBinding]> {
@@ -295,6 +318,11 @@ fn compile(
     if !(UI_SCALE_MIN..=UI_SCALE_MAX).contains(&ui_scale) {
         return Err(SettingsError::UiScale(ui_scale));
     }
+    for (&bus, &volume) in &file.audio_volumes {
+        if !(0.0..=1.0).contains(&volume) {
+            return Err(SettingsError::Volume { bus, volume });
+        }
+    }
     let overrides = file.actions.clone().compile()?;
     let mut buttons = defaults.actions.buttons().clone();
     let mut axes = defaults.actions.axes().clone();
@@ -375,6 +403,26 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[test]
+    fn bus_gains_persist_reset_and_reject_invalid_values() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path().join("game"), "Sound settings", None)?;
+        let path = temp.path().join("settings.ron");
+        let mut settings = PlayerSettings::load_at(&project, path.clone());
+        assert_eq!(settings.volume(AudioBus::Music), 1.0);
+        settings.set_volume(AudioBus::Music, 0.25)?;
+        settings.set_volume(AudioBus::Ui, 0.0)?;
+        assert!(settings.set_volume(AudioBus::Music, f32::NAN).is_err());
+        assert_eq!(settings.volume(AudioBus::Music), 0.25);
+        let mut restored = PlayerSettings::load_at(&project, path);
+        assert_eq!(restored.volume(AudioBus::Music), 0.25);
+        assert_eq!(restored.volume(AudioBus::Ui), 0.0);
+        assert_eq!(restored.volume(AudioBus::Sfx), 1.0);
+        restored.reset()?;
+        assert_eq!(restored.volume(AudioBus::Ui), 1.0);
+        Ok(())
+    }
 
     #[test]
     fn missing_and_broken_files_use_defaults_without_overwriting() -> Result<()> {

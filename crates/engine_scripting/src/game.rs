@@ -222,6 +222,7 @@ mod tests {
         let store = SlotStore::new(directory.path().join("saves"), "test".into());
         let scene = "scenes/test.ron";
         let snapshot = GameSnapshot {
+            music: None,
             active_scene: scene.into(),
             scenes: [(
                 scene.into(),

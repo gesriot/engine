@@ -1,6 +1,7 @@
 //! Shared sandboxed Luau runtime and deferred scene API.
 
 mod api;
+mod audio_api;
 mod blueprint;
 mod budget;
 mod commands;
@@ -18,6 +19,7 @@ mod ui;
 mod vm;
 
 pub use api::{EntityHandle, ScriptContext};
+pub use audio_api::{PlaySound, ScriptAudio};
 pub use blueprint::{
     Blueprint, BlueprintError, CompareOp, Link, Node, NodeKind, NumericType, Pin, PinDirection,
     PinRef, PinType, StateVariable, Value, ValueType, compile,

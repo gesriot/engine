@@ -607,3 +607,54 @@ fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn silent_game_saves_and_restores_requested_music() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let script = f.assets.root().join("scripts/music-test.luau");
+    fs::create_dir_all(script.parent().context("script fixture parent")?)?;
+    fs::write(
+        script,
+        r#"
+        return {on_start = function(self)
+            Audio.music("audio/street.ogg", 0.2)
+            Audio.play("audio/click.wav", "ui")
+            Audio.set_volume("music", 0.4)
+            assert(Audio.volume("music") > 0.39 and Audio.volume("music") < 0.41)
+            Game.save("with_music")
+        end}
+        "#,
+    )?;
+    let mut scene = Scene::new();
+    let entity = tagged(&mut scene, "Music test")?;
+    scene.set_script(
+        entity,
+        engine_scene::ScriptComponent::new("scripts/music-test.luau"),
+    )?;
+    let uuid = scene.uuid(entity).context("script UUID")?;
+    let mut simulation = f.simulation(scene);
+    simulation.set_audio_mixer(engine_audio::AudioMixer::silent());
+    simulation.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    assert!(!simulation.is_script_faulted(uuid));
+    let slot = f.store.load("with_music")?;
+    assert_eq!(slot.music.as_deref(), Some("audio/street.ogg"));
+    assert_eq!(simulation.active_audio_voices(), 0);
+
+    simulation.context_mut().audio.music = Some("audio/other.ogg".parse()?);
+    simulation.apply_game_command(load("with_music"), &mut f.assets)?;
+    assert_eq!(
+        simulation.current_music(),
+        Some(&"audio/street.ogg".parse()?)
+    );
+    simulation.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    assert!(!simulation.is_script_faulted(uuid));
+
+    // This also exercises backward compatibility: a pre-audio slot has no
+    // music field and resumes without trying to reopen a clip.
+    let mut old = slot;
+    old.music = None;
+    f.store.save("old", None, &old)?;
+    simulation.apply_game_command(load("old"), &mut f.assets)?;
+    assert_eq!(simulation.current_music(), None);
+    Ok(())
+}

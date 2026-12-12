@@ -68,6 +68,7 @@ pub(crate) struct EditorState {
     project: Option<Project>,
     editor_scene: Scene,
     runtime: Option<PlaySession>,
+    audio_enabled: bool,
     scene_path: Option<AssetPath>,
     dirty: bool,
     scene_revision: u64,
@@ -112,6 +113,7 @@ impl EditorState {
             project: None,
             editor_scene: Scene::new(),
             runtime: None,
+            audio_enabled: false,
             scene_path: None,
             dirty: false,
             scene_revision: 0,
@@ -202,16 +204,23 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn enable_audio(&mut self) {
+        self.audio_enabled = true;
+    }
+
     pub(crate) fn play(&mut self) -> Result<()> {
         self.finish_edit()?;
         if let Some(session) = &mut self.runtime {
             session.paused = false;
         } else {
             let scene = self.editor_scene.clone_scene(&self.components)?;
-            let simulation = match &self.project {
+            let mut simulation = match &self.project {
                 Some(project) => Simulation::for_project(scene, project, self.scene_path.clone()),
                 None => Simulation::new(scene),
             };
+            if self.audio_enabled {
+                simulation.enable_audio(self.assets.root());
+            }
             self.runtime = Some(PlaySession {
                 simulation,
                 paused: false,
@@ -226,13 +235,15 @@ impl EditorState {
         self.finish_edit()?;
         if let Some(session) = &mut self.runtime {
             session.paused = true;
+            session.simulation.freeze_audio();
             session.simulation.presentation_mut().cancel_rebind();
         }
         Ok(())
     }
 
     pub(crate) fn stop(&mut self) {
-        if self.runtime.take().is_some() {
+        if let Some(mut session) = self.runtime.take() {
+            session.simulation.stop_audio();
             self.advance_scene_revision();
         }
         self.reset_inspector();

@@ -47,6 +47,16 @@ impl AssetPath {
         matches!(self.0, PathKind::Builtin(_))
     }
 
+    /// WAV/Ogg audio assets are ordinary files, never built-ins or sub-assets.
+    pub fn is_audio_file(&self) -> bool {
+        self.relative_file()
+            .and_then(|path| std::path::Path::new(path).extension())
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("wav") || extension.eq_ignore_ascii_case("ogg")
+            })
+    }
+
     pub(crate) fn relative(&self) -> Option<(&str, Option<&str>)> {
         match &self.0 {
             PathKind::Relative { path, label } => Some((path, label.as_deref())),

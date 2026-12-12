@@ -3,7 +3,8 @@ use std::{any::TypeId, cmp::Ordering};
 use hecs::Component;
 
 use crate::{
-    CameraComponent, Entity, EnvironmentComponent, LightComponent, RenderGlobalTransform, Uuid,
+    AudioListener, CameraComponent, Entity, EnvironmentComponent, LightComponent,
+    RenderGlobalTransform, Uuid,
 };
 
 use super::Scene;
@@ -14,12 +15,14 @@ pub(super) struct RenderSourceOrder {
     lights: Vec<Entity>,
     environments: Vec<Entity>,
     first_camera: Option<Entity>,
+    first_listener: Option<Entity>,
 }
 
 pub(super) fn is_render_source(type_id: TypeId) -> bool {
     type_id == TypeId::of::<LightComponent>()
         || type_id == TypeId::of::<EnvironmentComponent>()
         || type_id == TypeId::of::<CameraComponent>()
+        || type_id == TypeId::of::<AudioListener>()
 }
 
 impl Scene {
@@ -77,10 +80,21 @@ impl Scene {
         }
     }
 
+    pub fn first_audio_listener(&self) -> Option<RenderGlobalTransform> {
+        self.component::<RenderGlobalTransform>(self.render_source_order().first_listener?)
+            .map(|pose| *pose)
+    }
+
     fn render_source_order(&self) -> &RenderSourceOrder {
         self.render_sources.get_or_init(|| RenderSourceOrder {
             lights: self.ordered_sources::<LightComponent>(),
             environments: self.ordered_sources::<EnvironmentComponent>(),
+            first_listener: self
+                .world
+                .query::<(Entity, &AudioListener)>()
+                .iter()
+                .map(|(entity, _)| entity)
+                .min_by(|&a, &b| self.cmp_preorder(a, b)),
             first_camera: self
                 .world
                 .query::<(Entity, &CameraComponent)>()

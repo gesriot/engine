@@ -47,6 +47,10 @@ impl GamePresentation {
             .map_or(1.0, engine_project::PlayerSettings::ui_scale)
     }
 
+    pub fn player_settings(&self) -> Option<&engine_project::PlayerSettings> {
+        self.settings.as_ref()
+    }
+
     pub fn cancel_rebind(&mut self) {
         self.rebind = None;
     }

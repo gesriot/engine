@@ -4,7 +4,7 @@ A 3D game engine project in Rust. See the [development plan](Plan.md).
 
 ## Run the editor
 
-Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics session. On Linux, use X11 or Wayland with a working Vulkan or OpenGL driver.
+Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics session. On Linux, use X11 or Wayland with a working Vulkan or OpenGL driver. Building the audio backend requires ALSA development headers and pkg-config (for example, `libasound2-dev pkg-config` on Debian); running headless tests does not require an audio device.
 
 ```sh
 cargo run --locked -p engine_editor
@@ -90,13 +90,26 @@ cargo run --locked -p engine_game --example write_hdr_test
 
 Open `scenes/save_demo.ron` in the editor and enter Play, or run
 `cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
-Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens the pause menu: choose Continue, Save, Load, English or Russian, UI scale, rebind Jump or Interact, enter a character name, or quit. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+F1** to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
+Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens or closes the pause menu: choose Continue, Save, Load, English or Russian, UI scale and mixer volumes, rebind Jump or Interact, enter a character name, or quit. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+F1** to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
 
 **Saves contain full snapshots of visited scenes.** Editing an authoring
 scene later does not update that scene inside an existing save. Unvisited
-scenes still load from their current authored files. Use a fresh slot to see the V2-5 UI: old snapshots do not contain the menu/HUD entity.
+scenes still load from their current authored files. Use a fresh slot to see the latest demo; old full snapshots may lack the menu/HUD or sound sources. Slots remember the current music track, not its playback time or one-shot effects.
+
+### Game audio
+
+Add `AudioSource` in Inspector for a WAV or Ogg Vorbis clip under the asset root. An explicit `AudioListener` takes precedence over the active game camera. Play and the standalone runtime play sound; Edit does not. Editor Pause freezes all voices, while the in-game pause freezes 3D voices and leaves music and UI audio running.
+
+```lua
+Audio.play("audio/click.wav", "ui", 0.7)
+self.entity:play_sound("audio/door.wav") -- attached to the entity
+Audio.music("audio/theme.ogg", 1.0) -- loop and crossfade for one second
+Audio.set_volume("music", 0.6)
+```
+
+Pass `nil` to `Audio.music` to fade out, or call `Audio.current_music()` to read the selected clip. `Audio.volume(bus)` reads the saved gain for `master`, `music`, `sfx`, or `ui`. Without an audio device the game continues silently.
 
 ### Player settings
 
@@ -110,6 +123,7 @@ negative Y sensitivity (game and editor Play use the same settings):
     version: 1,
     language: Some("ru"),
     ui_scale: Some(1.25),
+    audio_volumes: { "music": 0.6, "sfx": 0.8 },
     actions: (
         buttons: { "jump": [Key("J")] },
         axes: { "look_y": MouseDelta(axis: Y, sensitivity: -0.002) },

@@ -302,6 +302,7 @@ mod tests {
             accumulator_seconds: 0.003_123_456_789_01,
         };
         Ok(GameSnapshot {
+            music: None,
             active_scene: SCENE_HOUSE.into(),
             scenes: BTreeMap::from([
                 (SCENE_STREET.to_string(), snapshot.clone()),

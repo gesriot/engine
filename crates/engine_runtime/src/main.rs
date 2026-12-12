@@ -760,6 +760,7 @@ fn load_world(project: &Project, options: &Options) -> Result<(AssetServer, Game
         simulation.require_runtime_camera();
         game_camera::camera_with_preference(simulation.scene(), 1.0, None)
             .with_context(|| format!("starting scene {}", scene_path.display()))?;
+        simulation.enable_audio(assets.root());
         GameWorld::Game(Box::new(simulation))
     };
     Ok((assets, world))

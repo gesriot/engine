@@ -1,5 +1,6 @@
 //! CPU scene model, hierarchy, component reflection, and versioned RON scenes.
 
+mod audio;
 mod character_controller;
 mod components;
 mod error;
@@ -12,6 +13,7 @@ mod scene;
 mod scene_file;
 mod script_props;
 
+pub use audio::{AudioListener, AudioSource};
 pub use character_controller::{CharacterController, CharacterMotion};
 pub use components::{
     CameraComponent, Children, EnvironmentComponent, GlobalTransform, LightComponent, LightKind,
