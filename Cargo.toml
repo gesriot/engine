@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/engine_core",
+    "crates/engine_audio",
     "crates/engine_assets",
     "crates/engine_scene",
     "crates/engine_render",
@@ -25,6 +26,7 @@ license = "MIT"
 
 [workspace.dependencies]
 engine_core = { path = "crates/engine_core" }
+engine_audio = { path = "crates/engine_audio" }
 engine_assets = { path = "crates/engine_assets" }
 engine_scene = { path = "crates/engine_scene" }
 engine_render = { path = "crates/engine_render" }
@@ -58,6 +60,8 @@ thiserror = "2"
 tempfile = "3"
 directories = "=6.0.0"
 dunce = "=1.0.5"
+kira = { version = "=0.12.6", default-features = false, features = ["ogg", "vorbis", "wav", "pcm"] }
+cpal = { version = "=0.18.2", default-features = false }
 unic-langid = "=0.9.6"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
