@@ -10,13 +10,14 @@ mod game_input;
 mod game_ui;
 #[cfg(test)]
 mod game_ui_blending;
+mod live_stats;
 mod profile;
 mod stress;
 
 use std::{
     env,
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -26,8 +27,8 @@ use engine_core::{InputState, Key, Time, logging};
 use engine_game::{Simulation, SimulationTimings};
 use engine_project::Project;
 use engine_render::{
-    GpuContext, GpuContextOptions, GpuTimestampProfiler, PbrFrame, PbrRenderer, ViewportSettings,
-    WindowSurface, initialize_culling_workers,
+    GpuContext, GpuContextOptions, GpuTimestampProfiler, GpuTimestampReport, PbrFrame, PbrRenderer,
+    ViewportSettings, WindowSurface, initialize_culling_workers,
 };
 use engine_scene::{ComponentRegistry, DeserializeContext, Scene, SceneFile, Uuid};
 use engine_scripting::GameUiMode;
@@ -42,6 +43,7 @@ use winit::{
 };
 
 use cli::Options;
+use live_stats::{LiveStats, WARMUP_FRAMES};
 use profile::{FrameSample, Profile};
 use stress::StressScene;
 
@@ -112,6 +114,11 @@ impl GameWorld {
     }
 }
 
+struct LiveMode {
+    warmup: usize,
+    collect_totals: bool,
+}
+
 struct GameWindow {
     surface: WindowSurface<Arc<Window>>,
     renderer: PbrRenderer,
@@ -131,6 +138,9 @@ struct GameWindow {
     stress_reported: bool,
     culling_workers_available: bool,
     gpu_timestamps: Option<GpuTimestampProfiler>,
+    live_stats: Option<LiveStats>,
+    live_totals: Option<mpsc::Receiver<GpuTimestampReport>>,
+    stats_surface: Option<[u32; 2]>,
 }
 
 impl GameWindow {
@@ -140,6 +150,7 @@ impl GameWindow {
         stress: bool,
         culling_workers_available: bool,
         gpu_sample_capacity: usize,
+        live_mode: Option<LiveMode>,
         asset_root: &std::path::Path,
     ) -> Result<Self> {
         let (title, size) = if stress {
@@ -168,7 +179,7 @@ impl GameWindow {
             |window| window.inner_size().into(),
             surface_format,
             GpuContextOptions {
-                timestamp_queries: gpu_sample_capacity > 0,
+                timestamp_queries: gpu_sample_capacity > 0 || live_mode.is_some(),
                 gamma_overlay: !stress,
             },
         ))
@@ -179,7 +190,7 @@ impl GameWindow {
                 .context("selecting a low-latency stress present mode")?;
         }
         let renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
-        let gpu_timestamps = if gpu_sample_capacity == 0 {
+        let gpu_timestamps = if gpu_sample_capacity == 0 || live_mode.is_some() {
             None
         } else {
             match GpuTimestampProfiler::new(&gpu.device, &gpu.queue, gpu_sample_capacity) {
@@ -190,6 +201,17 @@ impl GameWindow {
                 }
             }
         };
+        let mut live_totals = None;
+        let live_stats = live_mode
+            .map(|mode| {
+                let totals = mode.collect_totals.then(|| {
+                    let (tx, rx) = mpsc::channel();
+                    live_totals = Some(rx);
+                    tx
+                });
+                LiveStats::new(&gpu, "Runtime frame statistics", mode.warmup, totals)
+            })
+            .transpose()?;
         let focused = window.has_focus();
         let ui = (!stress).then(|| {
             game_ui::GameUi::new(
@@ -219,6 +241,9 @@ impl GameWindow {
             stress_reported: false,
             culling_workers_available,
             gpu_timestamps,
+            live_stats,
+            live_totals,
+            stats_surface: None,
         })
     }
 
@@ -264,6 +289,9 @@ impl GameWindow {
         self.time = None;
         self.previous_present = None;
         self.pending_acquire = Duration::ZERO;
+        if let Some(stats) = &mut self.live_stats {
+            stats.pause();
+        }
     }
 
     fn key_event(&mut self, code: KeyCode, state: ElementState, repeat: bool, menu_visible: bool) {
@@ -324,7 +352,7 @@ impl GameWindow {
             return Ok(None);
         }
         let begin = Instant::now();
-        let acquired = if profiling {
+        let acquired = if profiling || self.live_stats.is_some() {
             let (frame, wait) = self.surface.acquire_profiled(&self.gpu)?;
             // A frame interval can span failed attempts to acquire an image.
             // Count their wait towards the next successful presentation too.
@@ -336,6 +364,7 @@ impl GameWindow {
         let Some(surface_frame) = acquired else {
             return Ok(None);
         };
+        let cpu_start = self.live_stats.as_ref().map(|_| Instant::now());
         // Skip time the window spent suspended, hidden, or at zero size.
         let time = self.time.get_or_insert_with(|| Time::new(begin));
         time.update(begin);
@@ -377,13 +406,16 @@ impl GameWindow {
             settings.shadow_distance = stress.shadow_distance;
         }
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        let timestamps = if time_gpu_frame {
-            self.gpu_timestamps
-                .as_mut()
-                .and_then(|profiler| profiler.begin_frame(&self.gpu.device, &self.gpu.queue))
+        let mut profiler = if let Some(stats) = &mut self.live_stats {
+            stats.probe(&self.gpu)
+        } else if time_gpu_frame {
+            self.gpu_timestamps.as_mut()
         } else {
             None
         };
+        let timestamps = profiler
+            .as_deref_mut()
+            .and_then(|profiler| profiler.begin_frame(&self.gpu.device, &self.gpu.queue));
         let captured_gpu = timestamps.is_some();
         self.renderer.encode_with_timestamps(
             &self.gpu.device,
@@ -399,11 +431,15 @@ impl GameWindow {
             timestamps,
         )?;
         if captured_gpu
-            && let Some(profiler) = &mut self.gpu_timestamps
+            && let Some(profiler) = profiler
             && let Err(error) = profiler.end_frame()
         {
-            eprintln!("warning: GPU timestamp capture disabled: {error}");
-            self.gpu_timestamps = None;
+            tracing::warn!(%error, "GPU timestamp capture disabled");
+            if let Some(stats) = &mut self.live_stats {
+                stats.disable_probe();
+            } else {
+                self.gpu_timestamps = None;
+            }
         }
         if let (Some(ui), Some(game)) = (&mut self.ui, world.game_mut()) {
             let gamma_view = surface_frame.gamma_overlay_view();
@@ -424,8 +460,9 @@ impl GameWindow {
                 self.input.reset();
             }
         }
-        self.window.pre_present_notify();
         let commands = encoder.finish();
+        let cpu = cpu_start.map(|start| start.elapsed());
+        self.window.pre_present_notify();
         let presentation = if profiling {
             self.surface
                 .present_profiled(&self.gpu, surface_frame, commands)
@@ -458,13 +495,26 @@ impl GameWindow {
             );
             self.stress_reported = true;
         }
+        let acquire = std::mem::take(&mut self.pending_acquire);
+        if let (Some(stats), Some(cpu)) = (&mut self.live_stats, cpu) {
+            if self.stats_surface != Some([width, height]) {
+                let info = self.gpu.adapter.get_info();
+                tracing::info!(
+                    width, height, msaa = self.renderer.sample_count(), present = ?self.surface.present_mode(),
+                    adapter = %info.name, ?info.backend, driver = %info.driver, driver_info = %info.driver_info,
+                    "Runtime frame workload"
+                );
+                self.stats_surface = Some([width, height]);
+            }
+            stats.record(begin, presented, cpu, acquire);
+        }
         if !profiling {
             return Ok(None);
         }
         let previous = self.previous_present.replace(presented).unwrap_or(begin);
         Ok(Some(FrameSample {
             interval: presented.saturating_duration_since(previous),
-            acquire: std::mem::take(&mut self.pending_acquire),
+            acquire,
             presentation,
             simulation,
             rendering: self.renderer.cpu_timings(),
@@ -473,7 +523,19 @@ impl GameWindow {
         }))
     }
 
+    fn collect_live_gpu_samples(&self, profile: &mut Profile) {
+        if let Some(totals) = &self.live_totals {
+            for samples in totals.try_iter() {
+                profile.add_gpu_samples(samples);
+            }
+        }
+    }
+
     fn drain_gpu_samples(&mut self, profile: &mut Profile) {
+        if let Some(stats) = &mut self.live_stats {
+            stats.finish();
+        }
+        self.collect_live_gpu_samples(profile);
         if let Some(profiler) = self.gpu_timestamps.take() {
             match profiler.finish(&self.gpu.device, &self.gpu.queue) {
                 Ok(samples) => profile.add_gpu_samples(samples),
@@ -500,6 +562,7 @@ struct RuntimeApp {
     world: GameWorld,
     window: Option<GameWindow>,
     profile: Option<Profile>,
+    live_stats: bool,
     culling_workers_available: bool,
     error: Option<anyhow::Error>,
 }
@@ -525,6 +588,13 @@ impl ApplicationHandler for RuntimeApp {
                 self.profile
                     .as_ref()
                     .map_or(0, Profile::remaining_gpu_samples),
+                self.live_stats.then(|| LiveMode {
+                    warmup: self
+                        .profile
+                        .as_ref()
+                        .map_or(WARMUP_FRAMES, Profile::remaining_warmup),
+                    collect_totals: self.profile.is_some(),
+                }),
                 self.assets.root(),
             ) {
                 Ok(mut window) => {
@@ -648,6 +718,9 @@ impl ApplicationHandler for RuntimeApp {
                     time_gpu_frame,
                 ) {
                     Ok(Some(sample)) => {
+                        if let Some(profile) = &mut self.profile {
+                            window.collect_live_gpu_samples(profile);
+                        }
                         if self
                             .profile
                             .as_mut()
@@ -831,6 +904,7 @@ fn run() -> Result<()> {
         world,
         window: None,
         profile: options.frames.map(Profile::new).transpose()?,
+        live_stats: options.stats,
         culling_workers_available,
         error: None,
     };

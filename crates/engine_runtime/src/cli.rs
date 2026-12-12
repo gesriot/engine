@@ -2,11 +2,12 @@ use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N] [--check]\n\
+pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N] [--stats] [--check]\n\
     --project uses project.ron in DIR; otherwise the engine demo is used.\n\
     --assets is a legacy asset root override; an explicit scene path is then relative to the working directory.\n\
     --check validates the project manifest, localization and fonts without opening a window.\n\
     --stress displays 1–1000000 procedural mesh instances at a requested 1920×1080.\n\
+    --stats logs FPS and CPU/GPU frame time once a second after 60 presented frames.\n\
     With --frames, report timing statistics after N presented frames (first 60 are warmup).";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub(crate) struct Options {
     pub(crate) check: bool,
     pub(crate) project: Option<PathBuf>,
     pub(crate) assets: Option<PathBuf>,
+    pub(crate) stats: bool,
     pub(crate) frames: Option<NonZeroUsize>,
     pub(crate) stress: Option<NonZeroUsize>,
 }
@@ -28,6 +30,7 @@ impl Options {
         let mut frames = None;
         let mut stress = None;
         let mut check = false;
+        let mut stats = false;
         let mut flags = true;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -58,6 +61,11 @@ impl Options {
                 if arg == "--check" {
                     ensure!(!check, "--check may be specified only once");
                     check = true;
+                    continue;
+                }
+                if arg == "--stats" {
+                    ensure!(!stats, "--stats may be specified only once");
+                    stats = true;
                     continue;
                 }
                 if arg == "--stress" {
@@ -93,7 +101,12 @@ impl Options {
             "--project and the legacy --assets override cannot be combined"
         );
         ensure!(
-            !check || (stress.is_none() && scene.is_none() && frames.is_none() && assets.is_none()),
+            !check
+                || (stress.is_none()
+                    && scene.is_none()
+                    && frames.is_none()
+                    && assets.is_none()
+                    && !stats),
             "--check takes only an optional --project"
         );
         Ok(Some(Self {
@@ -102,6 +115,7 @@ impl Options {
             project,
             assets,
             frames,
+            stats,
             stress,
         }))
     }
@@ -132,6 +146,7 @@ mod tests {
         assert!(defaults.project.is_none());
         assert!(defaults.assets.is_none());
         assert!(defaults.frames.is_none());
+        assert!(!defaults.stats);
         assert!(defaults.stress.is_none());
 
         let launch = options(&["--frames", "120", "world.ron", "--assets", "demo data"])?
@@ -167,6 +182,8 @@ mod tests {
         for invalid in [
             vec!["--check", "--frames", "1"],
             vec!["--check", "--check"],
+            vec!["--check", "--stats"],
+            vec!["--stats", "--stats"],
             vec!["--frames", "0"],
             vec!["--frames", "-5"],
             vec!["--frames", "1.5"],
@@ -191,6 +208,14 @@ mod tests {
         ] {
             assert!(options(&invalid).is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn live_stats_can_run_with_optional_frame_limit() -> Result<()> {
+        let live = options(&["--stats", "--frames", "600"])?.context("live stats options")?;
+        assert!(live.stats);
+        assert_eq!(live.frames.map(NonZeroUsize::get), Some(600));
+        Ok(())
     }
 
     #[cfg(unix)]

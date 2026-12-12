@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use engine_game::SimulationTimings;
 use engine_render::{GpuTimestampReport, PresentationTimings, RenderStats, RenderTimings};
 
-const WARMUP_FRAMES: usize = 60;
+use crate::live_stats::WARMUP_FRAMES;
 const CPU_BUDGET_NS: u128 = 4_000_000;
 const SLOW_FRAME_COUNT: usize = 5;
 
@@ -44,6 +44,10 @@ impl Profile {
     /// The next successfully presented frame will belong to the warm set.
     pub(crate) fn time_next_gpu_frame(&self) -> bool {
         self.presented >= WARMUP_FRAMES && self.presented < self.target.get()
+    }
+
+    pub(crate) fn remaining_warmup(&self) -> usize {
+        WARMUP_FRAMES.saturating_sub(self.presented)
     }
 
     pub(crate) fn remaining_gpu_samples(&self) -> usize {

@@ -5,19 +5,15 @@ use std::{
     env,
     num::NonZeroUsize,
     process::ExitCode,
-    sync::{
-        Arc,
-        mpsc::{self, SyncSender, TrySendError},
-    },
-    thread::{self, JoinHandle},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
 use engine_assets::AssetServer;
 use engine_render::{
-    GpuContext, GpuContextOptions, GpuTimestampProfiler, PbrFrame, PbrRenderer, ViewportCamera,
-    ViewportSettings, WindowSurface, initialize_culling_workers,
+    GpuContext, GpuContextOptions, PbrFrame, PbrRenderer, ViewportCamera, ViewportSettings,
+    WindowSurface, initialize_culling_workers,
 };
 use engine_scene::{Animator, LightComponent, MeshComponent, Scene, Transform};
 use glam::{Mat4, Quat, Vec3};
@@ -30,9 +26,11 @@ use winit::{
     window::{Window, WindowAttributes, WindowId},
 };
 
+#[path = "../src/live_stats.rs"]
+mod live_stats;
+use live_stats::{LiveStats, WARMUP_FRAMES};
+
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1920, 1080);
-const SAMPLE_CAPACITY: usize = 4096;
-const WARM_FRAMES: usize = 60;
 const MAX_COUNT: usize = 2000;
 const CLIP: &str = "walk";
 
@@ -158,76 +156,13 @@ impl Crowd {
     }
 }
 
-struct SampleBatch {
-    frames: usize,
-    elapsed: Duration,
-    cpu: Duration,
-    acquire: Duration,
-    gpu: Option<GpuTimestampProfiler>,
-}
-
-impl SampleBatch {
-    fn report(self, gpu: Option<(&wgpu::Device, &wgpu::Queue)>) {
-        let elapsed_s = self.elapsed.as_secs_f64();
-        let fps = self.frames as f64 / elapsed_s;
-        let cpu_ms = self.cpu.as_secs_f64() * 1000.0 / self.frames as f64;
-        let acquire_ms = self.acquire.as_secs_f64() * 1000.0 / self.frames as f64;
-        let mut gpu_ms = None;
-        let mut gpu_samples = 0;
-        if let (Some(profiler), Some((device, queue))) = (self.gpu, gpu) {
-            match profiler.finish(device, queue) {
-                Ok(report) if !report.samples.is_empty() => {
-                    gpu_samples = report.samples.len();
-                    let ms: f64 = report
-                        .samples
-                        .iter()
-                        .map(|sample| sample.frame.as_secs_f64() * 1000.0)
-                        .sum();
-                    gpu_ms = Some(ms / gpu_samples as f64);
-                }
-                Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "Crowd GPU timestamp readback failed"),
-            }
-        }
-        if let Some(gpu_ms) = gpu_ms {
-            tracing::info!(
-                fps,
-                cpu_ms,
-                gpu_ms,
-                acquire_ms,
-                elapsed_s,
-                frames = self.frames,
-                gpu_samples,
-                "Skinned crowd"
-            );
-        } else {
-            tracing::info!(
-                fps,
-                cpu_ms,
-                gpu_ms = "unavailable",
-                acquire_ms,
-                elapsed_s,
-                frames = self.frames,
-                "Skinned crowd"
-            );
-        }
-    }
-}
-
 struct BenchmarkWindow {
     window: Arc<Window>,
     gpu: GpuContext,
     surface: WindowSurface<Arc<Window>>,
     renderer: PbrRenderer,
-    sender: Option<SyncSender<SampleBatch>>,
-    worker: Option<JoinHandle<()>>,
-    timestamps: Option<GpuTimestampProfiler>,
-    warm_frames: usize,
+    live_stats: LiveStats,
     previous_tick: Option<Instant>,
-    epoch: Option<Instant>,
-    frames: usize,
-    cpu: Duration,
-    acquire: Duration,
     culling_parallel: bool,
     occluded: bool,
     reported_scene: bool,
@@ -265,15 +200,7 @@ impl BenchmarkWindow {
         let present = surface.prefer_low_latency(&gpu)?;
         let renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
         let info = gpu.adapter.get_info();
-        let (tx, rx) = mpsc::sync_channel::<SampleBatch>(1);
-        let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
-        let worker = thread::Builder::new()
-            .name("crowd-timestamps".into())
-            .spawn(move || {
-                for batch in rx {
-                    batch.report(Some((&device, &queue)));
-                }
-            })?;
+        let live_stats = LiveStats::new(&gpu, "Skinned crowd", WARMUP_FRAMES, None)?;
         let size = window.inner_size();
         tracing::info!(count, width = size.width, height = size.height, ?present,
             adapter = %info.name, ?info.backend, driver = %info.driver, driver_info = %info.driver_info,
@@ -283,15 +210,8 @@ impl BenchmarkWindow {
             gpu,
             surface,
             renderer,
-            sender: Some(tx),
-            worker: Some(worker),
-            timestamps: None,
-            warm_frames: WARM_FRAMES,
+            live_stats,
             previous_tick: None,
-            epoch: None,
-            frames: 0,
-            cpu: Duration::ZERO,
-            acquire: Duration::ZERO,
             culling_parallel,
             occluded: false,
             reported_scene: false,
@@ -311,21 +231,15 @@ impl BenchmarkWindow {
             .previous_tick
             .replace(now)
             .map_or(Duration::ZERO, |previous| now.duration_since(previous));
-        let measuring = self.warm_frames == 0;
-        if measuring && self.epoch.is_none() {
-            self.epoch = Some(now);
-            self.timestamps =
-                GpuTimestampProfiler::new(&self.gpu.device, &self.gpu.queue, SAMPLE_CAPACITY)?;
-        }
         crowd.scene.update_animation_poses(
             &crowd.assets,
             dt.min(engine_core::MAX_FRAME_DELTA).as_secs_f32(),
             true,
         );
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        let timestamps = self
-            .timestamps
-            .as_mut()
+        let mut probe = self.live_stats.probe(&self.gpu);
+        let timestamps = probe
+            .as_deref_mut()
             .and_then(|probe| probe.begin_frame(&self.gpu.device, &self.gpu.queue));
         let captured = timestamps.is_some();
         let camera = crowd.camera(frame.size());
@@ -348,13 +262,19 @@ impl BenchmarkWindow {
             },
             timestamps,
         )?;
-        if captured && let Some(probe) = &mut self.timestamps {
-            probe.end_frame()?;
+        if captured
+            && let Some(probe) = probe
+            && let Err(error) = probe.end_frame()
+        {
+            tracing::warn!(%error, "GPU timestamp capture disabled");
+            self.live_stats.disable_probe();
         }
         let commands = encoder.finish();
         let cpu = acquired.elapsed();
         self.window.pre_present_notify();
         self.surface.present(&self.gpu, frame, commands)?;
+        self.live_stats
+            .record(now, Instant::now(), cpu, acquired.duration_since(now));
 
         if !self.reported_scene {
             let stats = self.renderer.stats();
@@ -368,60 +288,7 @@ impl BenchmarkWindow {
             self.reported_scene = true;
         }
 
-        if measuring {
-            self.frames += 1;
-            self.cpu += cpu;
-            self.acquire += acquired.duration_since(now);
-            let elapsed = self.epoch.map_or(Duration::ZERO, |start| start.elapsed());
-            if elapsed >= Duration::from_secs(1) {
-                self.publish(elapsed, false);
-            }
-        } else {
-            self.warm_frames -= 1;
-        }
         Ok(true)
-    }
-
-    fn publish(&mut self, elapsed: Duration, final_batch: bool) {
-        if self.frames == 0 {
-            return;
-        }
-        let batch = SampleBatch {
-            frames: std::mem::take(&mut self.frames),
-            elapsed,
-            cpu: std::mem::take(&mut self.cpu),
-            acquire: std::mem::take(&mut self.acquire),
-            gpu: self.timestamps.take(),
-        };
-        self.epoch = None;
-        if let Some(sender) = &self.sender {
-            if final_batch {
-                if let Err(error) = sender.send(batch) {
-                    error.0.report(None);
-                }
-            } else if let Err(TrySendError::Full(batch) | TrySendError::Disconnected(batch)) =
-                sender.try_send(batch)
-            {
-                // A slow GPU cannot stall the frame loop or grow the queue.
-                batch.report(None);
-            }
-        } else {
-            batch.report(None);
-        }
-    }
-}
-
-impl Drop for BenchmarkWindow {
-    fn drop(&mut self) {
-        if let Some(start) = self.epoch {
-            self.publish(start.elapsed(), true);
-        }
-        self.sender.take();
-        if let Some(worker) = self.worker.take()
-            && worker.join().is_err()
-        {
-            tracing::warn!("Crowd timestamp worker stopped unexpectedly");
-        }
     }
 }
 
@@ -475,6 +342,7 @@ impl App {
                 window.occluded = occluded;
                 if occluded {
                     window.previous_tick = None;
+                    window.live_stats.pause();
                 }
             }
             WindowEvent::RedrawRequested if window.redraw(&mut self.crowd)? => {
