@@ -134,6 +134,29 @@ fn frame(
         0.1,
         100.0,
     );
+    frame_from(
+        gpu,
+        renderer,
+        viewport,
+        scene,
+        assets,
+        settings,
+        ViewportCamera {
+            view_projection: projection * view,
+            position,
+        },
+    )
+}
+
+fn frame_from(
+    gpu: &GpuContext,
+    renderer: &mut PbrRenderer,
+    viewport: &ViewportTarget,
+    scene: &Scene,
+    assets: &AssetServer,
+    settings: ViewportSettings,
+    camera: ViewportCamera,
+) -> Result<RgbaImage> {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     renderer.encode(
         &gpu.device,
@@ -143,10 +166,7 @@ fn frame(
             target: viewport.into(),
             scene,
             assets,
-            camera: ViewportCamera {
-                view_projection: projection * view,
-                position,
-            },
+            camera,
             settings,
         },
     )?;
@@ -216,6 +236,117 @@ fn patch(frame: &RgbaImage, x: u32, y: u32) -> f32 {
         }
     }
     sum / 25.0
+}
+
+#[test]
+#[ignore = "requires a working native graphics adapter, but not a display server"]
+fn editor_grid_is_continuous_on_ground_but_occluded_by_a_cube() -> Result<()> {
+    let name = "editor_grid_is_continuous_on_ground_but_occluded_by_a_cube";
+    let gpu = test_gpu(name)?;
+    let assets = AssetServer::new()?;
+    let mut renderer = PbrRenderer::new(&gpu.adapter, &gpu.device);
+    let [width, height] = [235, 181];
+    let viewport = target(&gpu, [width, height]);
+    let position = Vec3::new(5.0, 4.0, 7.0);
+    let camera = ViewportCamera {
+        view_projection: Mat4::perspective_rh(
+            52.0_f32.to_radians(),
+            width as f32 / height as f32,
+            0.1,
+            100.0,
+        ) * Mat4::look_at_rh(position, Vec3::ZERO, Vec3::Y),
+        position,
+    };
+    let mut empty = Scene::new();
+    disable_environment(&mut empty, &assets)?;
+    let mut ground = Scene::new();
+    disable_environment(&mut ground, &assets)?;
+    let plane = fixture_mesh(&mut ground, &assets, "builtin://plane", false)?;
+    let floor_transform = Transform {
+        scale: Vec3::new(20.0, 1.0, 20.0),
+        ..Default::default()
+    };
+    ground.set_transform(plane, floor_transform)?;
+    ground.propagate_transforms();
+
+    let mut with_cube = Scene::new();
+    disable_environment(&mut with_cube, &assets)?;
+    let plane = fixture_mesh(&mut with_cube, &assets, "builtin://plane", false)?;
+    with_cube.set_transform(plane, floor_transform)?;
+    let cube = fixture_mesh(&mut with_cube, &assets, "builtin://cube", true)?;
+    with_cube.set_transform(
+        cube,
+        Transform {
+            position: Vec3::new(0.0, 0.55, 0.0),
+            ..Default::default()
+        },
+    )?;
+    with_cube.propagate_transforms();
+
+    for msaa in [false, true] {
+        let mut draw = |scene, grid| {
+            frame_from(
+                &gpu,
+                &mut renderer,
+                &viewport,
+                scene,
+                &assets,
+                ViewportSettings {
+                    msaa,
+                    grid,
+                    ..settings()
+                },
+                camera,
+            )
+        };
+        // The unlit grid has the same black background with or without the
+        // unilluminated floor. Any dimmed line pixels indicate failed depth tests.
+        let unobstructed = draw(&empty, true)?;
+        let coplanar = draw(&ground, true)?;
+        let cube_unobstructed = draw(&with_cube, false)?;
+        let cube_over_grid = draw(&with_cube, true)?;
+        save_png(
+            &format!("{name}_{}x", if msaa { 4 } else { 1 }),
+            &cube_over_grid,
+        )?;
+        let grid_pixels = unobstructed
+            .pixels()
+            .filter(|pixel| brightness(pixel) > 10.0)
+            .count();
+        let interrupted_pixels = unobstructed
+            .pixels()
+            .zip(coplanar.pixels())
+            .filter(|(grid, plane)| brightness(grid) - brightness(plane) > 1.0)
+            .count();
+        let cube_surface = cube_unobstructed
+            .pixels()
+            .max_by_key(|pixel| u16::from(pixel[0]) + u16::from(pixel[2]))
+            .context("nonempty grid test image")?;
+        assert_purple(cube_surface);
+        let mut occluded_pixels = 0;
+        for (x, y, cube_pixel) in cube_unobstructed.enumerate_pixels() {
+            // Full magenta coverage means all MSAA samples belong to the cube;
+            // silhouette pixels can legitimately contain background grid samples.
+            if cube_pixel == cube_surface && brightness(unobstructed.get_pixel(x, y)) > 10.0 {
+                occluded_pixels += 1;
+                assert_eq!(
+                    cube_over_grid.get_pixel(x, y),
+                    cube_pixel,
+                    "grid covers cube at ({x}, {y})"
+                );
+            }
+        }
+        eprintln!(
+            "{name} (MSAA {msaa}): {grid_pixels} grid pixels, {interrupted_pixels} interrupted, {occluded_pixels} hidden by cube"
+        );
+        assert!(grid_pixels > 1000, "reference must contain a visible grid");
+        assert_eq!(interrupted_pixels, 0, "coplanar ground breaks the grid");
+        assert!(
+            occluded_pixels > 40,
+            "cube must cover a visible part of the grid"
+        );
+    }
+    Ok(())
 }
 
 #[test]

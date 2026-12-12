@@ -225,8 +225,7 @@ impl Project {
 }
 
 pub(crate) fn system_dirs(id: &str) -> Result<ProjectDirs, ProjectError> {
-    ProjectDirs::from("com", "Gesriot", id)
-        .ok_or_else(|| ProjectError::UserDirectory(id.to_owned()))
+    ProjectDirs::from("", "", id).ok_or_else(|| ProjectError::UserDirectory(id.to_owned()))
 }
 
 pub(crate) fn validate_name(name: &str) -> Result<(), ProjectError> {

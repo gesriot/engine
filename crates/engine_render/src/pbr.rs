@@ -11,7 +11,6 @@ use engine_assets::{AssetServer, EnvironmentMapData, Handle};
 use engine_core::{Aabb, Frustum};
 use engine_scene::{Entity, EnvironmentComponent, LightKind, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
-use wgpu::util::DeviceExt;
 
 use crate::{
     GpuTimestampFrame, GpuTimestampPass, ViewportTarget, WindowFrame,
@@ -391,6 +390,7 @@ struct ScenePipelines {
     blend: [wgpu::RenderPipeline; 4],
     sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
+    wire: wgpu::RenderPipeline,
 }
 
 struct Shaders {
@@ -497,31 +497,24 @@ impl Layouts {
 
 impl ScenePipelines {
     fn new(device: &wgpu::Device, layouts: &Layouts, shaders: &Shaders, samples: u32) -> Self {
-        let make = |fragment,
+        let make = |(vertex, fragment),
                     layout: &wgpu::PipelineLayout,
                     shader: &wgpu::ShaderModule,
                     geometry: &[Option<wgpu::VertexBufferLayout<'_>>],
                     primitive,
-                    depth_write,
-                    depth_compare,
+                    depth_stencil,
                     blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vertex),
                     compilation_options: Default::default(),
                     buffers: geometry,
                 },
                 primitive,
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(depth_compare),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
+                depth_stencil: Some(depth_stencil),
                 multisample: wgpu::MultisampleState {
                     count: samples,
                     ..Default::default()
@@ -540,11 +533,18 @@ impl ScenePipelines {
                 cache: None,
             })
         };
+        let depth = |write, compare| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: Default::default(),
+            bias: Default::default(),
+        };
         let mesh_pipelines = |fragment, blend: Option<wgpu::BlendState>| {
             [(false, false), (false, true), (true, false), (true, true)].map(
                 |(mirrored, double_sided)| {
                     make(
-                        fragment,
+                        ("vs_main", fragment),
                         &layouts.scene_pipeline,
                         &shaders.pbr,
                         &[Some(MeshVertex::layout())],
@@ -557,40 +557,59 @@ impl ScenePipelines {
                             cull_mode: (!double_sided).then_some(wgpu::Face::Back),
                             ..Default::default()
                         },
-                        blend.is_none(),
-                        wgpu::CompareFunction::Less,
+                        depth(blend.is_none(), wgpu::CompareFunction::Less),
                         blend,
                     )
                 },
             )
         };
         let sky = make(
-            "fs_main",
+            ("vs_main", "fs_main"),
             &layouts.sky_pipeline,
             &shaders.sky,
             &[],
             wgpu::PrimitiveState::default(),
-            false,
-            wgpu::CompareFunction::LessEqual,
+            depth(false, wgpu::CompareFunction::LessEqual),
             None,
         );
-        const GRID_ATTRS: [wgpu::VertexAttribute; 2] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let overlay_depth = depth(false, wgpu::CompareFunction::LessEqual);
         let grid = make(
-            "fs_main",
+            ("vs_grid", "fs_grid"),
+            &layouts.grid_pipeline,
+            &shaders.grid,
+            &[],
+            wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            wgpu::DepthStencilState {
+                // Polygon depth is interpolated at the sample, like the ground;
+                // line-list depth can instead come from a nearby point on the
+                // line. A few Depth32Float units now suffice for coplanar ties.
+                bias: wgpu::DepthBiasState {
+                    constant: -4,
+                    ..Default::default()
+                },
+                ..overlay_depth.clone()
+            },
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+        const WIRE_ATTRS: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let wire = make(
+            ("vs_main", "fs_main"),
             &layouts.grid_pipeline,
             &shaders.grid,
             &[Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<WireVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &GRID_ATTRS,
+                attributes: &WIRE_ATTRS,
             })],
             wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
-            false,
-            wgpu::CompareFunction::LessEqual,
+            overlay_depth,
             None,
         );
         Self {
@@ -600,6 +619,7 @@ impl ScenePipelines {
             blend: mesh_pipelines("fs_blend", Some(wgpu::BlendState::ALPHA_BLENDING)),
             sky,
             grid,
+            wire,
         }
     }
 }
@@ -729,29 +749,6 @@ fn frame_group(
     })
 }
 
-fn grid_vertices() -> Vec<WireVertex> {
-    const EXTENT: i32 = 10;
-    let e = EXTENT as f32;
-    let gray = [0.125, 0.15, 0.205];
-    let x_axis = [0.82, 0.035, 0.045];
-    let z_axis = [0.035, 0.21, 0.9];
-    let mut grid = Vec::with_capacity(((2 * EXTENT + 1) * 4) as usize);
-    for i in -EXTENT..=EXTENT {
-        let n = i as f32;
-        let x_color = if i == 0 { x_axis } else { gray };
-        let z_color = if i == 0 { z_axis } else { gray };
-        for (position, color) in [
-            ([-e, 0.0, n], x_color),
-            ([e, 0.0, n], x_color),
-            ([n, 0.0, -e], z_color),
-            ([n, 0.0, e], z_color),
-        ] {
-            grid.push(WireVertex { position, color });
-        }
-    }
-    grid
-}
-
 /// Reuse CPU storage and allocate a GPU buffer only when the overlay is first
 /// shown or its high-water vertex count grows.
 #[derive(Default)]
@@ -832,8 +829,6 @@ pub struct PbrRenderer {
     point_buffer: StorageBuffer,
     frame_group: wgpu::BindGroup,
     shadow: ShadowMap,
-    grid: wgpu::Buffer,
-    grid_vertices: u32,
     collider_wire: ColliderWireOverlay,
     cache: GpuAssetCache,
     candidates: CandidateBuffer,
@@ -915,12 +910,6 @@ impl PbrRenderer {
             &camera_id_buffer.gpu,
             &shadow,
         );
-        let vertices = grid_vertices();
-        let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("editor grid vertices"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
         Self {
             layouts,
             shaders,
@@ -940,8 +929,6 @@ impl PbrRenderer {
             point_buffer,
             frame_group,
             shadow,
-            grid,
-            grid_vertices: vertices.len() as u32,
             collider_wire: ColliderWireOverlay::default(),
             cache: GpuAssetCache::new(device),
             candidates: CandidateBuffer::default(),
@@ -1321,8 +1308,7 @@ impl PbrRenderer {
             if frame.settings.grid {
                 pass.set_pipeline(&self.pipelines.grid);
                 pass.set_bind_group(0, &self.frame_group, &[]);
-                pass.set_vertex_buffer(0, self.grid.slice(..));
-                pass.draw(0..self.grid_vertices, 0..1);
+                pass.draw(0..4, 0..1);
             }
             let blend_calls = self.draw_meshes(
                 &mut pass,
@@ -1343,9 +1329,9 @@ impl PbrRenderer {
                     .buffer
                     .as_ref()
                     .expect("prepared wireframe has a vertex buffer");
-                // Draw after transparency with the grid's unlit line pipeline.
+                // Draw after transparency with the unbiased unlit line pipeline.
                 // This is editor state, not a geometry draw in the scene stats.
-                pass.set_pipeline(&self.pipelines.grid);
+                pass.set_pipeline(&self.pipelines.wire);
                 pass.set_bind_group(0, &self.frame_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..count, 0..1);

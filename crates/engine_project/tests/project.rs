@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use directories::BaseDirs;
 use engine_assets::AssetServer;
 use engine_project::{Project, ProjectError};
 use engine_scene::{ComponentRegistry, DeserializeContext, LightKind, SceneFile};
@@ -53,6 +54,13 @@ fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> 
     assert_eq!(project.data_dir(), reopened.data_dir());
     assert!(!project.data_dir().starts_with(&root));
     assert!(project.data_dir().is_absolute());
+    let base = BaseDirs::new().context("system user directories are unavailable")?;
+    let data = base.data_dir().join(project.id());
+    let config = base.config_dir().join(project.id());
+    #[cfg(windows)]
+    let (data, config) = (data.join("data"), config.join("config"));
+    assert_eq!(project.data_dir(), data);
+    assert_eq!(project.config_dir(), config);
     assert_eq!(project.saves_dir(), project.data_dir().join("saves"));
     assert_eq!(
         project.settings_path(),

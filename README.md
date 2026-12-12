@@ -29,7 +29,15 @@ See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
 ### Open or create a project
 
-The project folder contains `project.ron`, its asset root and `locales/`. The editor and runtime both log the resolved project root and its OS-specific user data directory at startup.
+The project folder contains `project.ron`, its asset root and `locales/`. The editor and runtime both log the resolved project root and its OS-specific user data directory at startup. The path uses only the project ID, without a publisher or engine prefix:
+
+| Platform | Data directory | Settings directory |
+| --- | --- | --- |
+| Windows | `%APPDATA%/<id>/data` | `%APPDATA%/<id>/config` |
+| macOS | `~/Library/Application Support/<id>` | Same as data directory |
+| Linux | `$XDG_DATA_HOME/<id>` (default `~/.local/share/<id>`) | `$XDG_CONFIG_HOME/<id>` (default `~/.config/<id>`) |
+
+Save slots go in the data directory's `saves/` subdirectory; settings use a separate `settings.ron` file.
 
 ```sh
 cargo run --locked -p engine_editor -- --new-project "My Village" --name "My Village"
@@ -39,7 +47,7 @@ cargo run --locked -p engine_runtime -- --project "My Village"
 
 Creation does not overwrite any files. An existing folder with unrelated files such as a `.git` folder and README is allowed. For names that cannot give an ASCII project ID, supply one explicitly, for example `--name "Лесная деревня" --id forest-village`.
 
-Luau modules resolve from the project asset root: `local items = require("data/items")` loads `assets/data/items.luau` when the asset root is `assets/`. All scripts in one VM share the cached result; edits to a module reload its dependents in Play. Mutable state held in a module will not be included in saves. Keep per-entity state in `self.state`; the shared persistence APIs are planned for V2-2.
+Luau modules resolve from the project asset root: `local items = require("data/items")` loads `assets/data/items.luau` when the asset root is `assets/`. All scripts in one VM share the cached result; edits to a module reload its dependents in Play. Mutable state held in a module will not be included in saves. Keep per-entity state in `self.state`; the shared persistence APIs are planned for V2-2. To try module reload, open `scenes/modules_demo.ron`, start Play and change `speed` in `assets/data/spin.luau`. Both cubes change speed without resetting their current angle.
 
 ### Standalone demo
 
