@@ -1,0 +1,317 @@
+use std::{fs, path::Path};
+
+use anyhow::Result;
+use engine_assets::AssetServer;
+use engine_project::{Project, ProjectError};
+use engine_scene::{ComponentRegistry, DeserializeContext, LightKind, SceneFile};
+
+const TARGETS: [&str; 5] = [
+    "project.ron",
+    "assets/scenes/main.ron",
+    "locales/en/main.ftl",
+    "locales/ru/main.ftl",
+    ".gitignore",
+];
+
+#[test]
+fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("Проект с пробелами");
+    let project = Project::create(&root, " My RPG: Chapter 2 ", None)?;
+    assert_eq!(project.id(), "my-rpg-chapter-2");
+    assert_eq!(project.name(), "My RPG: Chapter 2");
+    assert_eq!(project.root(), root.canonicalize()?);
+    assert_eq!(project.assets_root(), root.join("assets").canonicalize()?);
+    assert_eq!(
+        project.startup_scene_path(),
+        root.join("assets/scenes/main.ron").canonicalize()?
+    );
+    assert_eq!(project.startup_scene().to_string(), "scenes/main.ron");
+    assert_eq!(project.default_language().to_string(), "en");
+    assert_eq!(
+        project
+            .languages()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["en", "ru"]
+    );
+    for path in TARGETS {
+        assert!(root.join(path).is_file(), "missing {path}");
+    }
+    assert_eq!(
+        fs::read_to_string(root.join(".gitignore"))?,
+        "*.recovered.ron\n"
+    );
+    for language in ["en", "ru"] {
+        let text = fs::read_to_string(root.join("locales").join(language).join("main.ftl"))?;
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.starts_with("project-welcome = "));
+    }
+    let reopened = Project::open(&root)?;
+    assert_eq!(project.startup_scene_path(), reopened.startup_scene_path());
+    assert_eq!(project.data_dir(), reopened.data_dir());
+    assert!(!project.data_dir().starts_with(&root));
+    assert!(project.data_dir().is_absolute());
+    assert_eq!(project.saves_dir(), project.data_dir().join("saves"));
+    assert_eq!(
+        project.settings_path(),
+        project.config_dir().join("settings.ron")
+    );
+    eprintln!("system project data dir: {}", project.data_dir().display());
+
+    let mut assets = AssetServer::with_root(project.assets_root())?;
+    let scene = SceneFile::read(project.startup_scene_path())?.into_scene(
+        &mut DeserializeContext::new(&mut assets),
+        &ComponentRegistry::new(),
+    )?;
+    assert_eq!(scene.roots().len(), 3);
+    assert!(scene.first_render_camera().is_some());
+    let mut sun = 0;
+    scene.visit_render_lights(|_, light| {
+        assert_eq!(light.kind, LightKind::Directional);
+        sun += 1;
+    });
+    assert_eq!(sun, 1);
+    let ground_handle = assets.mesh_handle(&"builtin://plane".parse()?)?;
+    let mut ground = 0;
+    scene.visit_render_meshes(|_, mesh| {
+        assert_eq!(mesh.mesh, ground_handle);
+        ground += 1;
+    });
+    assert_eq!(ground, 1);
+    Ok(())
+}
+
+#[test]
+fn scaffolding_does_not_touch_existing_git_and_readme() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join(".git"))?;
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/demo\n")?;
+    fs::write(root.join("README.md"), "# Already exists\n")?;
+    let project = Project::create(root, "Русская игра", Some("russian-game"))?;
+    assert_eq!(project.id(), "russian-game");
+    assert_eq!(
+        fs::read_to_string(root.join(".git/HEAD"))?,
+        "ref: refs/heads/demo\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("README.md"))?,
+        "# Already exists\n"
+    );
+    assert!(matches!(
+        Project::create(root, "Another game", None),
+        Err(ProjectError::ExistingProjectFile(_))
+    ));
+    assert_eq!(Project::open(root)?.name(), "Русская игра");
+    Ok(())
+}
+
+#[test]
+fn existing_any_scaffold_file_is_an_error_before_writing_anything() -> Result<()> {
+    for conflict in TARGETS {
+        let dir = tempfile::tempdir()?;
+        let existing = dir.path().join(conflict);
+        if let Some(parent) = existing.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&existing, "do not overwrite")?;
+        assert!(matches!(
+            Project::create(dir.path(), "Demo", None),
+            Err(ProjectError::ExistingProjectFile(path)) if path.ends_with(conflict)
+        ));
+        assert_eq!(fs::read_to_string(&existing)?, "do not overwrite");
+        for absent in TARGETS.into_iter().filter(|&path| path != conflict) {
+            assert!(!dir.path().join(absent).exists(), "created {absent}");
+        }
+        for directory in [
+            "assets",
+            "assets/scenes",
+            "locales",
+            "locales/en",
+            "locales/ru",
+        ] {
+            let directory = dir.path().join(directory);
+            if !existing.starts_with(&directory) {
+                assert!(!directory.exists(), "created {}", directory.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_or_underivable_id_is_an_error_without_creating_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("new");
+    assert!(matches!(
+        Project::create(&root, "Только кириллица", None),
+        Err(ProjectError::MissingId)
+    ));
+    for id in [
+        "", "../other", "Bad", "abc--def", "-foo", "foo-", "con", "com3",
+    ] {
+        assert!(
+            matches!(
+                Project::create(&root, "Some name", Some(id)),
+                Err(ProjectError::Id(_))
+            ),
+            "{id:?}"
+        );
+    }
+    assert!(!root.exists());
+    Ok(())
+}
+
+#[test]
+fn checks_version_schema_languages_and_paths_when_opening() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    Project::create(dir.path(), "New project", None)?;
+    let manifest = dir.path().join("project.ron");
+    let valid = fs::read_to_string(&manifest)?;
+    fs::write(&manifest, "broken")?;
+    assert!(matches!(
+        Project::open(dir.path()),
+        Err(ProjectError::InvalidManifest { path, .. }) if path.ends_with("project.ron")
+    ));
+    fs::write(&manifest, valid.replace("version: 1", "version: 2"))?;
+    assert!(matches!(
+        Project::open(dir.path()),
+        Err(ProjectError::Version { version: 2, .. })
+    ));
+    for (tags, default_tag, expected_error) in [
+        (r#"["../ru"]"#, "en", "tag"),
+        (r#"["RU", "ru"]"#, "ru", "duplicate"),
+        (r#"["en"]"#, "fr", "default_language"),
+    ] {
+        let altered = format!(
+            r#"(version: 1, id: "new-project", name: "New project",
+                start_scene: "assets/scenes/main.ron", languages: {tags},
+                default_language: "{default_tag}")"#
+        );
+        fs::write(&manifest, altered)?;
+        let error = Project::open(dir.path()).expect_err("invalid language settings");
+        assert!(error.to_string().contains(expected_error), "{error}");
+    }
+    for path in [
+        "../assets/scenes/main.ron",
+        "C:/assets/scenes/main.ron",
+        "assets/scenes/main.ron#label",
+        "assets/.. /other.ron",
+    ] {
+        fs::write(&manifest, valid.replace("assets/scenes/main.ron", path))?;
+        assert!(
+            matches!(Project::open(dir.path()), Err(ProjectError::InvalidPath(_))),
+            "{path}"
+        );
+    }
+    fs::write(&manifest, valid.replace("asset_root: \"assets\",\n", ""))?;
+    let project = Project::open(dir.path())?;
+    assert_eq!(
+        project.assets_root(),
+        dir.path().join("assets").canonicalize()?
+    );
+    assert!(
+        project
+            .resolve_scene(Path::new("assets/scenes/main.ron"))
+            .is_ok()
+    );
+    fs::write(dir.path().join("outside.ron"), "outside the asset root")?;
+    assert!(matches!(
+        project.resolve_scene("outside.ron"),
+        Err(ProjectError::OutsideRoot { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn supports_nondefault_asset_root_and_language_variants() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    Project::create(dir.path(), "Types", None)?;
+    let manifest = dir.path().join("project.ron");
+    fs::rename(dir.path().join("assets"), dir.path().join("Контент игры"))?;
+    fs::write(
+        &manifest,
+        r#"(version: 1, id: "types", name: "Types",
+            start_scene: "Контент игры/scenes/main.ron",
+            asset_root: "Контент игры/",
+            languages: ["en-GB", "ru"], default_language: "en-GB")"#,
+    )?;
+    let loaded = Project::open(dir.path())?;
+    assert_eq!(loaded.startup_scene().to_string(), "scenes/main.ron");
+    assert_eq!(loaded.default_language().to_string(), "en-GB");
+    assert_eq!(
+        loaded.resolve_scene("Контент игры\\scenes\\main.ron")?,
+        loaded.startup_scene_path()
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_escapes_and_scaffold_conflicts_leave_existing_data_alone() -> Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let external_scene = outside.path().join("external.ron");
+    fs::write(&external_scene, "outside")?;
+    let project = Project::create(dir.path(), "Safe game", None)?;
+    let escaped = project.assets_root().join("escape.ron");
+    symlink(&external_scene, &escaped)?;
+    assert!(matches!(
+        project.resolve_scene("assets/escape.ron"),
+        Err(ProjectError::OutsideRoot { .. })
+    ));
+    let outside_project = Project::create(outside.path().join("game"), "Other project", None)?;
+    let linked_manifest = dir.path().join("with-manifest-link");
+    fs::create_dir(&linked_manifest)?;
+    symlink(
+        outside_project.root().join("project.ron"),
+        linked_manifest.join("project.ron"),
+    )?;
+    assert!(matches!(
+        Project::open(&linked_manifest),
+        Err(ProjectError::OutsideRoot { .. })
+    ));
+    let root = dir.path().join("with-link");
+    fs::create_dir(&root)?;
+    symlink(outside.path(), root.join("assets"))?;
+    assert!(matches!(
+        Project::create(&root, "Do not write outside", None),
+        Err(ProjectError::ExpectedDirectory(_))
+    ));
+    assert!(!root.join("locales").exists());
+    assert!(!root.join("project.ron").exists());
+    assert_eq!(outside.path().read_dir()?.count(), 2);
+
+    let root = dir.path().join("with-dangling-file-link");
+    fs::create_dir(&root)?;
+    symlink(outside.path().join("missing"), root.join(".gitignore"))?;
+    assert!(matches!(
+        Project::create(&root, "Do not replace dangling link", None),
+        Err(ProjectError::ExistingProjectFile(_))
+    ));
+    assert!(!root.join("assets").exists());
+    assert!(
+        root.join(".gitignore")
+            .symlink_metadata()?
+            .file_type()
+            .is_symlink()
+    );
+    Ok(())
+}
+
+#[test]
+fn default_demo_is_a_valid_repository_project() -> Result<()> {
+    let demo = Project::open_demo()?;
+    assert_eq!(demo.name(), "Engine Demo");
+    assert_eq!(demo.id(), "engine-demo");
+    assert_eq!(demo.startup_scene().to_string(), "scenes/main.ron");
+    assert!(
+        demo.resolve_scene("assets/scenes/physics_demo.ron")?
+            .is_file()
+    );
+    Ok(())
+}

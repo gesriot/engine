@@ -1,0 +1,56 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-000000000001",
+            parent: None,
+            components: {
+                "Tag": "Camera",
+                "CameraComponent": {
+                    "vertical_fov": 1.0471976,
+                    "near": 0.1,
+                    "far": 1000.0,
+                    "ev100": 9.7,
+                },
+                "Transform": {
+                    "position": [0.0, 2.2, 6.0],
+                    "rotation": [-0.17364818, 0.0, 0.0, 0.98480775],
+                    "scale": [1.0, 1.0, 1.0],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000002",
+            parent: None,
+            components: {
+                "Tag": "Sun",
+                "LightComponent": {
+                    "kind": {"kind": "Directional"},
+                    "color": [1.0, 1.0, 1.0],
+                    "intensity": 10000.0,
+                },
+                "Transform": {
+                    "position": [0.0, 3.0, 0.0],
+                    "rotation": [-0.42261827, 0.0, 0.0, 0.9063078],
+                    "scale": [1.0, 1.0, 1.0],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000000003",
+            parent: None,
+            components: {
+                "Tag": "Ground",
+                "MeshComponent": {
+                    "mesh": "builtin://plane",
+                    "material": "builtin://default_material",
+                },
+                "Transform": {
+                    "position": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [16.0, 1.0, 16.0],
+                },
+            },
+        ),
+    ],
+)

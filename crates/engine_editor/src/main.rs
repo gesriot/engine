@@ -10,6 +10,7 @@ mod game_input;
 mod gizmo;
 mod hierarchy;
 mod inspector;
+mod launch;
 mod state;
 mod stats;
 mod toolbar;
@@ -32,6 +33,7 @@ use engine_render::{
     ViewportCamera, ViewportTarget, WindowSurface,
 };
 use glam::{Mat4, Vec2, Vec3};
+use launch::Launch;
 use state::{EditorMode, EditorState};
 use winit::{
     application::ApplicationHandler,
@@ -119,12 +121,12 @@ fn parse_gpu_loss_delay(seconds: &str) -> Option<Duration> {
 }
 
 impl EditorWindow {
-    fn open(event_loop: &ActiveEventLoop) -> Result<Self, WindowFailure> {
+    fn open(event_loop: &ActiveEventLoop, title: String) -> Result<Self, WindowFailure> {
         let window = Arc::new(
             event_loop
                 .create_window(
                     WindowAttributes::default()
-                        .with_title("Engine Editor")
+                        .with_title(title.as_str())
                         .with_inner_size(LogicalSize::new(1100.0, 720.0)),
                 )
                 .context("creating the editor window")
@@ -176,7 +178,7 @@ impl EditorWindow {
             egui_renderer,
             gpu,
             window,
-            title: "Engine Editor".into(),
+            title,
             egui_ctx,
             egui_winit,
             viewport_texture,
@@ -625,7 +627,7 @@ impl EditorApp {
 impl ApplicationHandler for EditorApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
-            match EditorWindow::open(event_loop) {
+            match EditorWindow::open(event_loop, self.state.title()) {
                 Ok(mut window) => {
                     if !self.parallel_culling_ready {
                         window.dock.start_with_serial_culling();
@@ -770,7 +772,17 @@ impl ApplicationHandler for EditorApp {
 }
 
 fn run() -> Result<()> {
+    let launch = Launch::parse(env::args_os().skip(1))?;
     let log_buffer = logging::install(512).context("installing tracing")?;
+    let Some(project) = launch.open()? else {
+        return Ok(());
+    };
+    tracing::info!(
+        project_root = %project.root().display(),
+        user_data_dir = %project.data_dir().display(),
+        "Opening project"
+    );
+    let state = EditorState::open_project(&project, log_buffer)?;
     let gpu_loss = GpuLossSimulation::from_env();
     let parallel_culling_ready = match engine_render::initialize_culling_workers() {
         Ok(()) => true,
@@ -781,7 +793,7 @@ fn run() -> Result<()> {
     };
     let event_loop = EventLoop::new().context("creating the window event loop")?;
     let mut app = EditorApp {
-        state: EditorState::new(log_buffer)?,
+        state,
         window: None,
         error: None,
         parallel_culling_ready,

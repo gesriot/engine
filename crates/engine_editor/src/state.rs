@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key, logging::LogBuffer};
 use engine_game::{Simulation, SimulationTimings};
+use engine_project::Project;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
     SerializeContext, Tag, Transform, Uuid,
@@ -61,6 +62,7 @@ struct PlaySession {
 }
 
 pub(crate) struct EditorState {
+    project_name: String,
     editor_scene: Scene,
     runtime: Option<PlaySession>,
     scene_path: Option<AssetPath>,
@@ -80,10 +82,26 @@ pub(crate) struct EditorState {
 }
 
 impl EditorState {
+    pub(crate) fn open_project(project: &Project, logs: LogBuffer) -> Result<Self> {
+        let path = project.startup_scene_path();
+        let scene = SceneFile::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut state = Self::with_root(project.name(), project.assets_root(), logs)?;
+        state
+            .load_scene(project.startup_scene().clone(), scene)
+            .with_context(|| format!("loading {}", path.display()))?;
+        Ok(state)
+    }
+
+    #[cfg(test)]
     pub(crate) fn new(logs: LogBuffer) -> Result<Self> {
-        let asset_browser = AssetBrowser::default();
-        let assets = AssetServer::with_root(asset_browser.root())?;
+        Self::with_root("Engine Editor", Path::new("assets"), logs)
+    }
+
+    fn with_root(name: &str, root: &Path, logs: LogBuffer) -> Result<Self> {
+        let asset_browser = AssetBrowser::new(root.to_path_buf());
+        let assets = AssetServer::with_root(root)?;
         Ok(Self {
+            project_name: name.to_owned(),
             editor_scene: Scene::new(),
             runtime: None,
             scene_path: None,
@@ -192,8 +210,8 @@ impl EditorState {
     pub(crate) fn title(&self) -> String {
         let prefix = if self.dirty { "*" } else { "" };
         match &self.scene_path {
-            Some(path) => format!("{prefix}{path} | Engine Editor"),
-            None => format!("{prefix}Untitled | Engine Editor"),
+            Some(path) => format!("{prefix}{path} | {}", self.project_name),
+            None => format!("{prefix}Untitled | {}", self.project_name),
         }
     }
 
@@ -678,6 +696,36 @@ mod tests {
             rotation: Quat::from_rotation_x(0.31),
             scale: Vec3::new(0.75, 1.25, 0.5),
         }
+    }
+
+    #[test]
+    fn project_startup_opens_the_saved_scene_and_preserves_the_root_in_play() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("Новый проект");
+        let project = Project::create(&root, "Harbor", None)?;
+        let relocated_assets = root.join("Игровые ресурсы");
+        std::fs::rename(project.assets_root(), &relocated_assets)?;
+        std::fs::write(
+            root.join("project.ron"),
+            r#"(version: 1, id: "harbor", name: "Harbor",
+                start_scene: "Игровые ресурсы/scenes/main.ron",
+                asset_root: "Игровые ресурсы",
+                languages: ["ru", "en"], default_language: "en")"#,
+        )?;
+        let project = Project::open(&root)?;
+        let file = SceneFile::read(project.startup_scene_path())?;
+        let mut state = EditorState::open_project(&project, LogBuffer::new(8))?;
+        assert_eq!(state.scene_path(), Some(project.startup_scene()));
+        assert_eq!(state.scene().entity_count(), file.entities.len());
+        assert!(!state.is_dirty());
+        assert_eq!(state.asset_browser.root(), project.assets_root());
+        assert_eq!(state.assets.root(), project.assets_root());
+        assert_eq!(state.title(), "scenes/main.ron | Harbor");
+        state.play()?;
+        assert_eq!(state.assets.root(), project.assets_root());
+        state.stop();
+        assert_eq!(state.scene_path(), Some(project.startup_scene()));
+        Ok(())
     }
 
     #[test]

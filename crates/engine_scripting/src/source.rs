@@ -26,6 +26,20 @@ pub(crate) fn parse_script_path(raw: &str) -> Result<AssetPath, ScriptingError> 
     Ok(path)
 }
 
+pub(crate) fn parse_module_path(raw: &str) -> Result<AssetPath, ScriptingError> {
+    // Validate before appending the extension: e.g. `dir/..` must not
+    // become the distinct, valid path `dir/...luau`.
+    let path = raw.parse::<AssetPath>()?;
+    let canonical = path.to_string();
+    if path.is_builtin() || canonical.contains('#') {
+        return Err(ScriptingError::NotScriptPath);
+    }
+    if is_luau(Path::new(&canonical)) {
+        return Ok(path);
+    }
+    parse_script_path(&format!("{canonical}.luau"))
+}
+
 pub(crate) struct SourceRevision {
     pub(crate) fingerprint: u64,
     pub(crate) bytes: io::Result<Vec<u8>>,

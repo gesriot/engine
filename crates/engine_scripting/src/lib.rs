@@ -3,6 +3,7 @@
 mod api;
 mod blueprint;
 mod commands;
+mod loader;
 mod source;
 mod vm;
 

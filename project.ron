@@ -1,0 +1,9 @@
+(
+    version: 1,
+    id: "engine-demo",
+    name: "Engine Demo",
+    start_scene: "assets/scenes/main.ron",
+    asset_root: "assets",
+    languages: ["en", "ru"],
+    default_language: "en",
+)

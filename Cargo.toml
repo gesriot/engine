@@ -7,6 +7,7 @@ members = [
     "crates/engine_physics",
     "crates/engine_scripting",
     "crates/engine_game",
+    "crates/engine_project",
     "crates/engine_editor",
     "crates/engine_runtime",
 ]
@@ -25,6 +26,7 @@ engine_scene = { path = "crates/engine_scene" }
 engine_render = { path = "crates/engine_render" }
 engine_physics = { path = "crates/engine_physics" }
 engine_game = { path = "crates/engine_game" }
+engine_project = { path = "crates/engine_project" }
 engine_scripting = { path = "crates/engine_scripting" }
 
 anyhow = "1.0"
@@ -46,6 +48,8 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 thiserror = "2"
 tempfile = "3"
+directories = "=6.0.0"
+unic-langid = "=0.9.6"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 hecs = "0.11"
 ron = "0.12"

@@ -9,11 +9,12 @@ use std::{
 use engine_assets::{AssetError, AssetPath};
 use engine_physics::CollisionEvent;
 use engine_scene::{Entity, Uuid};
-use mlua::{ChunkMode, Function, Lua, Table, Value, VmState};
+use mlua::{Function, Lua, Table, Value, VmState};
 
 use crate::{
     api::{EntityHandle, ScriptContext, install_api},
-    source::{Sources, parse_script_path},
+    loader::ModuleLoader,
+    source::parse_script_path,
 };
 
 const HOOK_BUDGET: Duration = Duration::from_millis(100);
@@ -93,7 +94,7 @@ impl Hooks {
 #[derive(Default)]
 struct Module {
     last_seen: Option<u64>,
-    fingerprint: Option<u64>,
+    source_revision: Option<u64>,
     version: u64,
     hooks: Option<Result<Hooks, ScriptingError>>,
 }
@@ -103,22 +104,29 @@ impl Module {
         &mut self,
         lua: &Lua,
         deadline: &Cell<Option<Instant>>,
-        sources: &Sources,
+        loader: &Rc<ModuleLoader>,
         path: &AssetPath,
     ) {
-        let source = sources.read(path);
-        if self.fingerprint == Some(source.fingerprint) {
+        let revision = loader.revision(path);
+        if self.source_revision == Some(revision) {
             return;
         }
-        self.fingerprint = Some(source.fingerprint);
+        self.source_revision = Some(revision);
         self.version = self.version.wrapping_add(1);
+        deadline.set(Some(Instant::now() + HOOK_BUDGET));
+        // Nested require calls inherit this deadline, rather than getting
+        // another 100 ms per file.
+        let result = loader.load(lua, path);
+        deadline.set(None);
         self.hooks = Some(
-            source
-                .bytes
-                .map_err(ScriptingError::from)
-                .and_then(|bytes| {
-                    evaluate_module(lua, deadline, path, &bytes).map_err(ScriptingError::from)
-                }),
+            result
+                .and_then(|value| match value {
+                    Value::Table(table) => Hooks::from_table(table),
+                    _ => Err(mlua::Error::runtime(
+                        "an attached script must return a table",
+                    )),
+                })
+                .map_err(ScriptingError::from),
         );
     }
 }
@@ -176,7 +184,7 @@ struct Collision {
 pub struct ScriptRuntime {
     lua: Lua,
     deadline: Rc<Cell<Option<Instant>>>,
-    sources: Sources,
+    loader: Rc<ModuleLoader>,
     requested_reload: HashSet<AssetPath>,
     modules: HashMap<AssetPath, Module>,
     instances: HashMap<Uuid, Instance>,
@@ -191,8 +199,8 @@ impl ScriptRuntime {
         let lua = Lua::new();
         install_api(&lua)?;
         lua.set_app_data::<Option<ScriptContext>>(None);
-        // This runtime has no script-accessible filesystem, loaders, or debug
-        // capabilities. All module IO is performed by Sources.
+        // Remove Luau's generic loaders. Each script environment receives its
+        // own require bound to ModuleLoader, which reads through Sources.
         for name in [
             "require",
             "load",
@@ -224,7 +232,7 @@ impl ScriptRuntime {
         Ok(Self {
             lua,
             deadline,
-            sources: Sources::new(assets_root).map_err(ScriptingError::SourceRoot)?,
+            loader: Rc::new(ModuleLoader::new(assets_root).map_err(ScriptingError::SourceRoot)?),
             requested_reload: HashSet::new(),
             modules: HashMap::new(),
             instances: HashMap::new(),
@@ -235,8 +243,8 @@ impl ScriptRuntime {
         })
     }
 
-    /// Request a content check during the next Begin. An unchanged source is
-    /// intentionally not re-evaluated, including when an instance is faulted.
+    /// Request a content check during the next Begin, including dependencies.
+    /// Unchanged sources are not re-evaluated, even for a faulted instance.
     pub fn request_reload(&mut self, path: &AssetPath) {
         self.requested_reload.insert(path.clone());
     }
@@ -252,9 +260,7 @@ impl ScriptRuntime {
     /// per-hook scene clones are used. The caller flushes the returned context
     /// before starting the next phase.
     pub fn run_phase(&mut self, mut context: ScriptContext, phase: ScriptPhase) -> ScriptContext {
-        if matches!(phase, ScriptPhase::Begin) {
-            self.reconcile(&context);
-        }
+        let scripts_changed = matches!(phase, ScriptPhase::Begin) && self.reconcile(&context);
         if matches!(phase, ScriptPhase::LateUpdate(_)) {
             context.begin_late_update();
         }
@@ -268,7 +274,7 @@ impl ScriptRuntime {
             "phases have exclusive, non-overlapping context ownership"
         );
         match phase {
-            ScriptPhase::Begin => self.start_and_reload(),
+            ScriptPhase::Begin => self.start_and_reload(scripts_changed),
             ScriptPhase::Update(dt) => self.update_all(Hook::Update(dt)),
             ScriptPhase::Fixed(dt) => self.update_all(Hook::Fixed(dt)),
             ScriptPhase::Collisions => self.dispatch_collisions(),
@@ -281,7 +287,8 @@ impl ScriptRuntime {
             .expect("the script phase inserted its context before dispatch")
     }
 
-    fn reconcile(&mut self, context: &ScriptContext) {
+    fn reconcile(&mut self, context: &ScriptContext) -> bool {
+        let mut scripts_changed = false;
         self.active.clear();
         context
             .scene
@@ -291,23 +298,29 @@ impl ScriptRuntime {
                         let instance = entry.get_mut();
                         if instance.raw_path != script.path {
                             *instance = Instance::new(&self.lua, uuid, &script.path);
+                            scripts_changed = true;
                         }
                         instance.seen = true;
                     }
                     Entry::Vacant(entry) => {
                         entry.insert(Instance::new(&self.lua, uuid, &script.path));
+                        scripts_changed = true;
                     }
                 }
                 self.active.push(uuid);
             });
         self.instances
             .retain(|_, instance| std::mem::take(&mut instance.seen));
+        scripts_changed
     }
 
-    fn start_and_reload(&mut self) {
-        let files_changed = self.sources.poll_changes();
+    fn start_and_reload(&mut self, scripts_changed: bool) {
+        let files_changed =
+            self.loader.poll_changes() || scripts_changed || !self.requested_reload.is_empty();
+        if files_changed {
+            self.loader.invalidate_changed();
+        }
         let epoch = self.begin_epoch;
-        let previous = epoch.wrapping_sub(1);
         self.begin_epoch = epoch.wrapping_add(1);
         // Modules are evaluated in first-instance hierarchy order, and only
         // once when several active entities share the same source.
@@ -325,10 +338,9 @@ impl ScriptRuntime {
             if module.last_seen == Some(epoch) {
                 continue;
             }
-            let reactivated = module.last_seen != Some(previous);
             module.last_seen = Some(epoch);
-            if reactivated || self.requested_reload.contains(path) || files_changed {
-                module.refresh(&self.lua, &self.deadline, &self.sources, path);
+            if module.hooks.is_none() || files_changed {
+                module.refresh(&self.lua, &self.deadline, &self.loader, path);
             }
         }
         self.requested_reload.clear();
@@ -433,31 +445,6 @@ impl ScriptRuntime {
     }
 }
 
-fn evaluate_module(
-    lua: &Lua,
-    deadline: &Cell<Option<Instant>>,
-    path: &AssetPath,
-    bytes: &[u8],
-) -> mlua::Result<Hooks> {
-    // Each cached module gets its own globals, with read-only sandboxed
-    // libraries and engine functions inherited from the VM.
-    let environment = lua.create_table()?;
-    let metatable = lua.create_table()?;
-    metatable.raw_set("__index", lua.globals())?;
-    metatable.raw_set("__metatable", false)?;
-    environment.set_metatable(Some(metatable))?;
-    environment.raw_set("_G", environment.clone())?;
-    deadline.set(Some(Instant::now() + HOOK_BUDGET));
-    let result = lua
-        .load(bytes)
-        .set_mode(ChunkMode::Text)
-        .set_name(format!("@{path}"))
-        .set_environment(environment)
-        .eval::<Table>();
-    deadline.set(None);
-    Hooks::from_table(result?)
-}
-
 fn make_self(lua: &Lua, uuid: Uuid) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set("entity", lua.create_userdata(EntityHandle(uuid))?)?;
@@ -555,7 +542,8 @@ mod tests {
         fs::create_dir(&scripts)?;
         let file = scripts.join("shared.luau");
         let source = r#"
-            assert(require == nil and loadstring == nil and os == nil and io == nil and debug == nil)
+            assert(type(require) == "function")
+            assert(loadstring == nil and os == nil and io == nil and debug == nil and package == nil)
             local changed = pcall(function() Scene.spawn_empty = nil end)
             assert(not changed, "engine globals are read-only")
             local counter = 0
@@ -625,10 +613,14 @@ mod tests {
     #[test]
     fn module_evaluation_obeys_budget_and_does_not_poison_the_vm() -> anyhow::Result<()> {
         let temporary = tempfile::tempdir()?;
+        fs::write(temporary.path().join("hang.luau"), b"while true do end")?;
+        fs::write(temporary.path().join("fine.luau"), b"return {}")?;
         let runtime = ScriptRuntime::new(temporary.path())?;
-        let path = "scripts/hang.luau".parse()?;
+        let path = "hang.luau".parse()?;
         let start = Instant::now();
-        let failure = evaluate_module(&runtime.lua, &runtime.deadline, &path, b"while true do end");
+        let mut module = Module::default();
+        module.refresh(&runtime.lua, &runtime.deadline, &runtime.loader, &path);
+        let failure = module.hooks.expect("refresh records the outcome");
         assert!(
             failure
                 .err()
@@ -637,7 +629,14 @@ mod tests {
         );
         assert!(start.elapsed() < Duration::from_secs(3));
         assert!(runtime.deadline.get().is_none());
-        evaluate_module(&runtime.lua, &runtime.deadline, &path, b"return {}")?;
+        let mut fine = Module::default();
+        fine.refresh(
+            &runtime.lua,
+            &runtime.deadline,
+            &runtime.loader,
+            &"fine.luau".parse()?,
+        );
+        fine.hooks.expect("refresh records the outcome")?;
         Ok(())
     }
 
@@ -691,6 +690,315 @@ mod tests {
             .expect("reload retains the original instance table")
             .raw_get("state")?;
         assert_eq!(state.raw_get::<i32>("count")?, 2);
+        Ok(())
+    }
+    fn attach_script(scene: &mut Scene, path: &str) -> anyhow::Result<Uuid> {
+        let entity = scene.spawn()?;
+        scene.set_script(entity, ScriptComponent { path: path.into() })?;
+        Ok(scene
+            .uuid(entity)
+            .expect("a live scripted entity has a UUID"))
+    }
+
+    fn state(runtime: &ScriptRuntime, uuid: Uuid) -> mlua::Result<Table> {
+        runtime.instances[&uuid]
+            .self_table
+            .as_ref()
+            .expect("a valid script path gets an instance table")
+            .raw_get("state")
+    }
+
+    fn fault(runtime: &ScriptRuntime, path: &str) -> anyhow::Result<String> {
+        let path = parse_script_path(path)?;
+        let error = runtime.modules[&path]
+            .hooks
+            .as_ref()
+            .expect("active scripts are evaluated")
+            .as_ref()
+            .err()
+            .expect("the requested test script failed at initialization");
+        Ok(error.to_string())
+    }
+
+    fn write(root: &Path, path: &str, bytes: &str) -> std::io::Result<()> {
+        let path = root.join(path);
+        fs::create_dir_all(
+            path.parent()
+                .expect("a file below the fixture root has a parent"),
+        )?;
+        fs::write(path, bytes)
+    }
+
+    #[test]
+    fn require_shares_one_module_execution_across_distinct_scripts() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(
+            root,
+            "data/items.luau",
+            r#"
+            local next_item = 0
+            return { take = function()
+                next_item += 1
+                return next_item
+            end }
+        "#,
+        )?;
+        for (path, require) in [
+            ("scripts/a.luau", r#"require("data/items")"#),
+            ("scripts/b.luau", r#"require("data/items.luau")"#),
+        ] {
+            write(
+                root,
+                path,
+                &format!(
+                    r#"
+                local shared = {require}
+                return {{ on_start = function(self)
+                    self.state.item = shared.take()
+                end }}
+            "#
+                ),
+            )?;
+        }
+        let mut scene = Scene::new();
+        let a = attach_script(&mut scene, "scripts/a.luau")?;
+        let b = attach_script(&mut scene, "scripts/b.luau")?;
+        let mut runtime = ScriptRuntime::new(root)?;
+        let _context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(a) && !runtime.is_faulted(b));
+        assert_eq!(state(&runtime, a)?.get::<u32>("item")?, 1);
+        assert_eq!(state(&runtime, b)?.get::<u32>("item")?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn require_cycle_faults_with_the_complete_path_chain() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(
+            root,
+            "scripts/actor.luau",
+            r#"require("data/a"); return {}"#,
+        )?;
+        write(root, "data/a.luau", r#"return require("data/b")"#)?;
+        write(root, "data/b.luau", r#"return require("data/a")"#)?;
+        let mut scene = Scene::new();
+        let actor = attach_script(&mut scene, "scripts/actor.luau")?;
+        let mut runtime = ScriptRuntime::new(root)?;
+        let _context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(runtime.is_faulted(actor));
+        let error = fault(&runtime, "scripts/actor.luau")?;
+        assert!(
+            error.contains("data/a.luau -> data/b.luau -> data/a.luau"),
+            "{error}"
+        );
+        assert!(error.contains("scripts/actor.luau"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn missing_and_broken_module_name_the_importing_script_and_fault_it() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(
+            root,
+            "scripts/missing.luau",
+            r#"require("data/missing"); return {}"#,
+        )?;
+        write(
+            root,
+            "scripts/broken.luau",
+            r#"require("data/broken"); return {}"#,
+        )?;
+        write(root, "data/broken.luau", r#"error("invalid inventory")"#)?;
+        let mut scene = Scene::new();
+        let missing = attach_script(&mut scene, "scripts/missing.luau")?;
+        let broken = attach_script(&mut scene, "scripts/broken.luau")?;
+        let mut runtime = ScriptRuntime::new(root)?;
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(runtime.is_faulted(missing) && runtime.is_faulted(broken));
+        let error = fault(&runtime, "scripts/missing.luau")?;
+        assert!(
+            error.contains("scripts/missing.luau") && error.contains("data/missing.luau"),
+            "{error}"
+        );
+        let error = fault(&runtime, "scripts/broken.luau")?;
+        assert!(
+            error.contains("scripts/broken.luau")
+                && error.contains("data/broken.luau")
+                && error.contains("invalid inventory"),
+            "{error}"
+        );
+
+        write(root, "data/missing.luau", "return 13")?;
+        let path = "data/missing.luau".parse()?;
+        runtime.request_reload(&path);
+        let _context = runtime.run_phase(context, ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(missing) && runtime.is_faulted(broken));
+        Ok(())
+    }
+
+    #[test]
+    fn require_rejects_lexical_paths_outside_the_project() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(
+            root,
+            "scripts/traversal.luau",
+            r#"require("../other/data"); return {}"#,
+        )?;
+        write(
+            root,
+            "scripts/absolute.luau",
+            r#"require("/private/data"); return {}"#,
+        )?;
+        write(
+            root,
+            "scripts/windows.luau",
+            r#"require("C:/Users/data"); return {}"#,
+        )?;
+        let mut scene = Scene::new();
+        let paths = [
+            "scripts/traversal.luau",
+            "scripts/absolute.luau",
+            "scripts/windows.luau",
+        ];
+        let ids = paths.map(|path| attach_script(&mut scene, path));
+        let mut runtime = ScriptRuntime::new(root)?;
+        let _context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        for (path, uuid) in paths.into_iter().zip(ids) {
+            assert!(runtime.is_faulted(uuid?));
+            assert!(fault(&runtime, path)?.contains("invalid require"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reload_tracks_require_inside_deferred_exported_functions() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(
+            root,
+            "data/lookup.luau",
+            r#"return function() return require("data/values") end"#,
+        )?;
+        write(
+            root,
+            "scripts/actor.luau",
+            r#"
+                local lookup = require("data/lookup")
+                return {
+                    on_start = function(self) self.state.starts = 1 end,
+                    on_update = function(self) self.state.value = lookup() end,
+                    on_reload = function(self)
+                        self.state.reloaded = lookup()
+                    end,
+                }
+            "#,
+        )?;
+        let mut scene = Scene::new();
+        let actor = attach_script(&mut scene, "scripts/actor.luau")?;
+        let mut runtime = ScriptRuntime::new(root)?;
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(actor));
+        let context = runtime.run_phase(context, ScriptPhase::Update(0.1));
+        assert!(runtime.is_faulted(actor));
+        write(root, "data/values.luau", "return 42")?;
+        runtime.request_reload(&"data/values.luau".parse()?);
+        let _context = runtime.run_phase(context, ScriptPhase::Begin);
+        assert!(!runtime.is_faulted(actor));
+        let table = state(&runtime, actor)?;
+        assert_eq!(table.get::<u32>("starts")?, 1);
+        assert_eq!(table.get::<u32>("reloaded")?, 42);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn require_cannot_follow_a_symlink_out_of_the_asset_root() -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path().join("assets");
+        write(temporary.path(), "outside.luau", "return {}")?;
+        write(
+            &root,
+            "scripts/actor.luau",
+            r#"require("escape"); return {}"#,
+        )?;
+        std::os::unix::fs::symlink("../outside.luau", root.join("escape.luau"))?;
+        let mut scene = Scene::new();
+        let actor = attach_script(&mut scene, "scripts/actor.luau")?;
+        let mut runtime = ScriptRuntime::new(&root)?;
+        let _context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        assert!(runtime.is_faulted(actor));
+        let error = fault(&runtime, "scripts/actor.luau")?;
+        assert!(
+            error.contains("escape.luau") && error.contains("outside the assets root"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn editing_a_shared_transitive_module_reloads_dependents_and_keeps_instance_state()
+    -> anyhow::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path();
+        write(root, "data/items.luau", "return 3")?;
+        write(
+            root,
+            "scripts/lib/items.luau",
+            r#"return require("data/items")"#,
+        )?;
+        let source = r#"
+            local high = require("scripts/lib/items")
+            return {
+                on_start = function(self)
+                    self.state.total = high
+                    self.state.starts = 1
+                    self.state.reloads = 0
+                end,
+                on_reload = function(self)
+                    self.state.total += high
+                    self.state.reloads += 1
+                end,
+            }
+        "#;
+        for path in ["scripts/a.luau", "scripts/b.luau"] {
+            write(root, path, source)?;
+        }
+        let mut scene = Scene::new();
+        let a = attach_script(&mut scene, "scripts/a.luau")?;
+        let b = attach_script(&mut scene, "scripts/b.luau")?;
+        let mut runtime = ScriptRuntime::new(root)?;
+        let mut context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        let initial = [state(&runtime, a)?, state(&runtime, b)?];
+        for table in &initial {
+            assert_eq!(table.get::<u32>("total")?, 3);
+        }
+        write(root, "data/items.luau", "return 10")?;
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            context = runtime.run_phase(context, ScriptPhase::Begin);
+            if initial[0].get::<u32>("reloads")? == 1 {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "module change did not reach the file watcher"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        runtime.request_reload(&"data/items.luau".parse()?);
+        let _context = runtime.run_phase(context, ScriptPhase::Begin);
+        for (uuid, old) in [a, b].into_iter().zip(initial) {
+            assert!(!runtime.is_faulted(uuid));
+            let table = state(&runtime, uuid)?;
+            assert_eq!(table.to_pointer(), old.to_pointer());
+            assert_eq!(table.get::<u32>("total")?, 13);
+            assert_eq!(table.get::<u32>("starts")?, 1);
+            assert_eq!(table.get::<u32>("reloads")?, 1);
+        }
         Ok(())
     }
 }

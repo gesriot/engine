@@ -10,7 +10,7 @@ Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics sess
 cargo run --locked -p engine_editor
 ```
 
-The dock opens on an empty scene with a reference grid. Drag the dock dividers to resize the panels, then create a primitive in Hierarchy to see it in Viewport.
+The editor opens the engine demo project. To start an empty scene with the reference grid, click **New**. Drag the dock dividers to resize the panels, then create a primitive in Hierarchy to see it in Viewport.
 
 - Hold the right mouse button over **Viewport** to enter flight mode. Move the mouse to look around, use **W/A/S/D** to move relative to the view and **Q/E** to move down/up. Release the button to leave flight mode.
 - Hover over **Viewport** and scroll with the mouse wheel or trackpad to move along the viewing direction without entering flight mode.
@@ -21,15 +21,29 @@ The dock opens on an empty scene with a reference grid. Drag the dock dividers t
 
 - Right-click **Hierarchy** to create an entity or primitive. To import glTF, select a `.glb` or `.gltf` in **Asset Browser** and click **Import into Scene** or drag it into **Hierarchy**. See the [FerriteCAD conversion guide](docs/ferritecad.md). Select a row to edit its components in **Inspector**, and drag it onto another row or the empty area to reparent it.
 - Undo with Ctrl+Z (Cmd+Z on macOS). Redo with Ctrl+Y or Ctrl+Shift+Z (Cmd equivalents on macOS).
-- **Save As** takes a path under `assets/`, such as `scenes/untitled.ron`. To reopen it, select the file in **Asset Browser** and click **Load**.
+- **Save As** takes a path under the project’s asset root (usually `assets/`), such as `scenes/untitled.ron`. To reopen it, select the file in **Asset Browser** and click **Load**.
 - Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.
-- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, load `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **Collider wireframe** in the toolbar to inspect the collision shapes. Click **Viewport** to focus the demo, then use WASD and Space. Files under `assets/scripts/` hot reload in Play; edit the acceleration in `player.luau` to try it.
+- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, load `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **Collider wireframe** in the toolbar to inspect the collision shapes. Click **Viewport** to focus the demo, then use WASD and Space. Luau files under the project asset root hot reload in Play; edit the acceleration in `player.luau` to try it.
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
+### Open or create a project
+
+The project folder contains `project.ron`, its asset root and `locales/`. The editor and runtime both log the resolved project root and its OS-specific user data directory at startup.
+
+```sh
+cargo run --locked -p engine_editor -- --new-project "My Village" --name "My Village"
+cargo run --locked -p engine_editor -- --project "My Village"
+cargo run --locked -p engine_runtime -- --project "My Village"
+```
+
+Creation does not overwrite any files. An existing folder with unrelated files such as a `.git` folder and README is allowed. For names that cannot give an ASCII project ID, supply one explicitly, for example `--name "Лесная деревня" --id forest-village`.
+
+Luau modules resolve from the project asset root: `local items = require("data/items")` loads `assets/data/items.luau` when the asset root is `assets/`. All scripts in one VM share the cached result; edits to a module reload its dependents in Play. Mutable state held in a module will not be included in saves. Keep per-entity state in `self.state`; the shared persistence APIs are planned for V2-2.
+
 ### Standalone demo
 
-From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Move with WASD and jump with Space. Pass a scene path to replace `assets/scenes/main.ron`, and use `--assets <dir>` for a different asset root. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
+From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Move with WASD and jump with Space. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
 
 To regenerate the demo assets from source, run `cargo run --locked -p engine_assets --example write_demo_level`, then `cargo run --locked -p engine_game --example write_main_demo`.
 

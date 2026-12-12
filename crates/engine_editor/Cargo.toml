@@ -10,6 +10,7 @@ engine_core.workspace = true
 engine_assets.workspace = true
 engine_scene.workspace = true
 engine_game.workspace = true
+engine_project.workspace = true
 engine_scripting.workspace = true
 ron.workspace = true
 engine_render.workspace = true

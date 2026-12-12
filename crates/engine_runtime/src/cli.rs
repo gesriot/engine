@@ -2,15 +2,17 @@ use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--assets DIR] [--frames N]\n\
-    Defaults: assets/scenes/main.ron, --assets assets.\n\
+pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N]\n\
+    --project uses project.ron in DIR; otherwise the engine demo is used.\n\
+    --assets is a legacy asset root override; an explicit scene path is then relative to the working directory.\n\
     --stress displays 1–1000000 procedural mesh instances at a requested 1920×1080.\n\
     With --frames, report timing statistics after N presented frames (first 60 are warmup).";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Options {
-    pub(crate) scene: PathBuf,
-    pub(crate) assets: PathBuf,
+    pub(crate) scene: Option<PathBuf>,
+    pub(crate) project: Option<PathBuf>,
+    pub(crate) assets: Option<PathBuf>,
     pub(crate) frames: Option<NonZeroUsize>,
     pub(crate) stress: Option<NonZeroUsize>,
 }
@@ -19,6 +21,7 @@ impl Options {
     /// `None` requests usage. Native paths need not be UTF-8.
     pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<Self>> {
         let mut scene = None;
+        let mut project = None;
         let mut assets = None;
         let mut frames = None;
         let mut stress = None;
@@ -33,14 +36,20 @@ impl Options {
                     flags = false;
                     continue;
                 }
-                if arg == "--assets" {
-                    ensure!(assets.is_none(), "--assets may be specified only once");
-                    let path = args.next().context("--assets requires a directory")?;
-                    ensure!(
-                        !path.is_empty() && !path.to_string_lossy().starts_with("--"),
-                        "--assets requires a directory"
-                    );
-                    assets = Some(path.into());
+                if arg == "--project" || arg == "--assets" {
+                    let (flag, slot) = if arg == "--project" {
+                        ("--project", &mut project)
+                    } else {
+                        ("--assets", &mut assets)
+                    };
+                    ensure!(slot.is_none(), "{flag} may be specified only once");
+                    let path = args
+                        .next()
+                        .filter(|path| {
+                            !path.is_empty() && !path.to_string_lossy().starts_with("--")
+                        })
+                        .with_context(|| format!("{flag} requires a directory"))?;
+                    *slot = Some(path.into());
                     continue;
                 }
                 if arg == "--stress" {
@@ -71,9 +80,14 @@ impl Options {
             stress.is_none() || scene.is_none(),
             "--stress cannot be combined with a .ron scene path"
         );
+        ensure!(
+            project.is_none() || assets.is_none(),
+            "--project and the legacy --assets override cannot be combined"
+        );
         Ok(Some(Self {
-            scene: scene.unwrap_or_else(|| PathBuf::from("assets/scenes/main.ron")),
-            assets: assets.unwrap_or_else(|| PathBuf::from("assets")),
+            scene,
+            project,
+            assets,
             frames,
             stress,
         }))
@@ -101,18 +115,26 @@ mod tests {
     #[test]
     fn defaults_and_explicit_paths_and_frames() -> Result<()> {
         let defaults = options(&[])?.context("no help flag")?;
-        assert_eq!(defaults.scene, Path::new("assets/scenes/main.ron"));
-        assert_eq!(defaults.assets, Path::new("assets"));
+        assert!(defaults.scene.is_none());
+        assert!(defaults.project.is_none());
+        assert!(defaults.assets.is_none());
         assert!(defaults.frames.is_none());
         assert!(defaults.stress.is_none());
 
         let launch = options(&["--frames", "120", "world.ron", "--assets", "demo data"])?
             .context("no help flag")?;
-        assert_eq!(launch.scene, Path::new("world.ron"));
-        assert_eq!(launch.assets, Path::new("demo data"));
+        assert_eq!(launch.scene.as_deref(), Some(Path::new("world.ron")));
+        assert_eq!(launch.assets.as_deref(), Some(Path::new("demo data")));
         assert_eq!(launch.frames.map(NonZeroUsize::get), Some(120));
         let positional = options(&["--", "-world.ron"])?.context("scene after flag delimiter")?;
-        assert_eq!(positional.scene, Path::new("-world.ron"));
+        assert_eq!(positional.scene.as_deref(), Some(Path::new("-world.ron")));
+        let project = options(&["--project", "Мой проект", "assets/scenes/room.ron"])?
+            .context("project options, not help")?;
+        assert_eq!(project.project.as_deref(), Some(Path::new("Мой проект")));
+        assert_eq!(
+            project.scene.as_deref(),
+            Some(Path::new("assets/scenes/room.ron"))
+        );
         assert!(options(&["--help"])?.is_none());
         Ok(())
     }
@@ -123,7 +145,7 @@ mod tests {
             .context("stress options, not help")?;
         assert_eq!(stress.stress.map(NonZeroUsize::get), Some(50_000));
         assert_eq!(stress.frames.map(NonZeroUsize::get), Some(12));
-        assert_eq!(stress.assets, Path::new("data"));
+        assert_eq!(stress.assets.as_deref(), Some(Path::new("data")));
         Ok(())
     }
 
@@ -135,6 +157,11 @@ mod tests {
             vec!["--frames", "1.5"],
             vec!["--frames"],
             vec!["--assets"],
+            vec!["--project"],
+            vec!["--project", ""],
+            vec!["--project", "--assets", "data"],
+            vec!["--project", "one", "--project", "two"],
+            vec!["--project", "demo", "--assets", "data"],
             vec!["--assets", "--frames", "20"],
             vec!["--frames", "1", "--frames", "2"],
             vec!["--assets", "a", "--assets", "b"],
@@ -158,7 +185,13 @@ mod tests {
 
         let name = OsString::from_vec(b"scene-\xff.ron".to_vec());
         let launch = Options::parse([name.clone()])?.context("no help flag")?;
-        assert_eq!(launch.scene.into_os_string(), name);
+        assert_eq!(
+            launch
+                .scene
+                .context("explicit scene path")?
+                .into_os_string(),
+            name
+        );
         Ok(())
     }
 }

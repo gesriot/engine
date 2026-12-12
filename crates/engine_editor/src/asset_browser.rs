@@ -37,11 +37,8 @@ pub(crate) struct AssetBrowser {
     selected: Option<AssetPath>,
 }
 
-impl Default for AssetBrowser {
-    fn default() -> Self {
-        let root = std::env::current_dir()
-            .map(|cwd| cwd.join("assets"))
-            .unwrap_or_else(|_| PathBuf::from("assets"));
+impl AssetBrowser {
+    pub(crate) fn new(root: PathBuf) -> Self {
         let mut browser = Self {
             root,
             directory: PathBuf::new(),
@@ -51,9 +48,7 @@ impl Default for AssetBrowser {
         browser.refresh();
         browser
     }
-}
 
-impl AssetBrowser {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }

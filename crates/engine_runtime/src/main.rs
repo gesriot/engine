@@ -19,6 +19,7 @@ use anyhow::{Context, Result};
 use engine_assets::AssetServer;
 use engine_core::{InputState, Key, Time, logging};
 use engine_game::{Simulation, SimulationTimings};
+use engine_project::Project;
 use engine_render::{
     GpuContext, GpuContextOptions, GpuTimestampProfiler, PbrFrame, PbrRenderer, ViewportSettings,
     WindowSurface, initialize_culling_workers,
@@ -511,6 +512,41 @@ impl ApplicationHandler for RuntimeApp {
     }
 }
 
+fn load_world(project: &Project, options: &Options) -> Result<(AssetServer, GameWorld)> {
+    let assets_root = options
+        .assets
+        .as_deref()
+        .unwrap_or_else(|| project.assets_root());
+    let mut assets = AssetServer::with_root(assets_root)
+        .with_context(|| format!("initializing assets at {}", assets_root.display()))?;
+    let world = if let Some(count) = options.stress {
+        let stress = StressScene::new(count, &mut assets)
+            .with_context(|| format!("constructing stress scene with {count} instances"))?;
+        game_camera::active_camera(&stress.scene, stress::WIDTH as f32 / stress::HEIGHT as f32)
+            .context("validating the stress camera")?;
+        GameWorld::Stress(Box::new(stress))
+    } else {
+        let scene_path = match &options.scene {
+            // Preserve the old cwd-based positional scene with --assets.
+            Some(path) if options.assets.is_some() => path.clone(),
+            Some(path) => project.resolve_scene(path)?,
+            None => project.startup_scene_path().to_owned(),
+        };
+        let scene = SceneFile::read(&scene_path)
+            .with_context(|| format!("reading scene {}", scene_path.display()))?
+            .into_scene(
+                &mut DeserializeContext::new(&mut assets),
+                &ComponentRegistry::new(),
+            )
+            .with_context(|| format!("loading scene {}", scene_path.display()))?;
+        let simulation = Simulation::new(scene);
+        game_camera::active_camera(simulation.scene(), 1.0)
+            .with_context(|| format!("starting scene {}", scene_path.display()))?;
+        GameWorld::Game(Box::new(simulation))
+    };
+    Ok((assets, world))
+}
+
 fn run() -> Result<()> {
     let Some(options) = Options::parse(env::args_os().skip(1)).context(cli::USAGE)? else {
         println!("{}", cli::USAGE);
@@ -527,27 +563,17 @@ fn run() -> Result<()> {
             false
         }
     };
-    let mut assets = AssetServer::with_root(options.assets.as_path())
-        .with_context(|| format!("initializing assets at {}", options.assets.display()))?;
-    let world = if let Some(count) = options.stress {
-        let stress = StressScene::new(count, &mut assets)
-            .with_context(|| format!("constructing stress scene with {count} instances"))?;
-        game_camera::active_camera(&stress.scene, stress::WIDTH as f32 / stress::HEIGHT as f32)
-            .context("validating the stress camera")?;
-        GameWorld::Stress(Box::new(stress))
-    } else {
-        let scene = SceneFile::read(&options.scene)
-            .with_context(|| format!("reading scene {}", options.scene.display()))?
-            .into_scene(
-                &mut DeserializeContext::new(&mut assets),
-                &ComponentRegistry::new(),
-            )
-            .with_context(|| format!("loading scene {}", options.scene.display()))?;
-        let simulation = Simulation::new(scene);
-        game_camera::active_camera(simulation.scene(), 1.0)
-            .with_context(|| format!("starting scene {}", options.scene.display()))?;
-        GameWorld::Game(Box::new(simulation))
-    };
+    let project = match &options.project {
+        Some(root) => Project::open(root),
+        None => Project::open_demo(),
+    }
+    .context("opening the runtime project")?;
+    tracing::info!(
+        project_root = %project.root().display(),
+        user_data_dir = %project.data_dir().display(),
+        "Opening project"
+    );
+    let (assets, world) = load_world(&project, &options)?;
     let mut app = RuntimeApp {
         assets,
         world,
@@ -579,6 +605,93 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use wgpu::TextureFormat::{Bgra8Unorm, Rgba8UnormSrgb};
+
+    #[test]
+    fn relocated_unicode_project_loads_its_scene_and_module_headlessly() -> Result<()> {
+        use std::fs;
+
+        use engine_scene::{ScriptComponent, SerializeContext};
+        use glam::Vec3;
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("Лесная деревня");
+        let project = Project::create(&root, "Лесная деревня", Some("forest-village"))?;
+        let assets_root = project.assets_root();
+        fs::create_dir_all(assets_root.join("scripts"))?;
+        fs::create_dir_all(assets_root.join("data"))?;
+        fs::write(
+            assets_root.join("scripts/actor.luau"),
+            r#"
+            local movement = require("data/movement")
+            return {
+              on_update = function(self)
+                self.entity:translate(movement.step, 0, 0)
+              end,
+            }
+            "#,
+        )?;
+        fs::write(assets_root.join("data/movement.luau"), "return {step = 2}")?;
+
+        let mut assets = AssetServer::with_root(assets_root)?;
+        let registry = ComponentRegistry::new();
+        let mut scene = SceneFile::read(project.startup_scene_path())?
+            .into_scene(&mut DeserializeContext::new(&mut assets), &registry)?;
+        let actor = scene.spawn()?;
+        let actor_id = scene
+            .uuid(actor)
+            .context("fixture actor must have a UUID")?;
+        scene.set_script(
+            actor,
+            ScriptComponent {
+                path: "scripts/actor.luau".into(),
+            },
+        )?;
+        SceneFile::from_scene(&scene, &SerializeContext { assets: &assets }, &registry)?
+            .write_atomic(project.startup_scene_path())?;
+
+        let options = Options::parse(["--project".into(), root.into_os_string()])?
+            .context("project launch requested")?;
+        let project = Project::open(options.project.as_ref().context("project flag")?)?;
+        let (assets, world) = load_world(&project, &options)?;
+        assert_eq!(assets.root(), project.assets_root());
+        let GameWorld::Game(mut simulation) = world else {
+            anyhow::bail!("project should load a scene, not the stress generator");
+        };
+        for _ in 0..3 {
+            simulation.tick(Duration::from_millis(16), &assets)?;
+        }
+        assert!(!simulation.is_script_faulted(actor_id));
+        let scene = simulation.scene();
+        let entity = scene
+            .entity_by_uuid(actor_id)
+            .context("reloaded fixture actor")?;
+        assert_eq!(
+            scene.world_position_now(entity),
+            Some(Vec3::new(6.0, 0.0, 0.0))
+        );
+        println!("User data directory: {}", project.data_dir().display());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_assets_flag_keeps_explicit_scene_paths() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path().join("project"), "Demo", None)?;
+        let override_assets = temp.path().join("legacy-root");
+        std::fs::create_dir(&override_assets)?;
+        let scene = temp.path().join("old scene location.ron");
+        std::fs::copy(project.startup_scene_path(), &scene)?;
+        let options = Options::parse([
+            scene.into_os_string(),
+            "--assets".into(),
+            override_assets.clone().into_os_string(),
+        ])?
+        .context("legacy launch requested")?;
+        let (assets, world) = load_world(&project, &options)?;
+        assert_eq!(assets.root(), override_assets);
+        assert!(matches!(world, GameWorld::Game(_)));
+        Ok(())
+    }
 
     #[test]
     fn game_surface_prefers_srgb_and_requires_a_supported_format() -> Result<()> {

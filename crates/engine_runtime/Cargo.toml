@@ -10,9 +10,14 @@ anyhow.workspace = true
 engine_assets.workspace = true
 engine_core.workspace = true
 engine_game.workspace = true
+engine_project.workspace = true
 engine_render.workspace = true
 engine_scene.workspace = true
 glam.workspace = true
 pollster.workspace = true
+tracing.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
