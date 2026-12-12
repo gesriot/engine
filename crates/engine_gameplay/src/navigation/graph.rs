@@ -209,7 +209,19 @@ impl Route {
         let position = position.xz();
         let limit = radius * radius;
         while let Some(&point) = self.points.get(self.next) {
-            if point.xz().distance_squared(position) > limit {
+            // A straight-through waypoint is a guide, not a narrow target
+            // both walkers must touch. Allow room to pass on a straight
+            // segment. Corners and the final destination retain the authored
+            // radius so agents do not cut across an obstacle or arrive early.
+            let passing = self.next.checked_sub(1).and_then(|previous| {
+                let into = (point - self.points[previous]).xz().try_normalize()?;
+                let out = (*self.points.get(self.next + 1)? - point)
+                    .xz()
+                    .try_normalize()?;
+                (into.dot(out) > 0.99).then_some(0.65_f32.powi(2))
+            });
+            if point.xz().distance_squared(position) > passing.map_or(limit, |wide| limit.max(wide))
+            {
                 return Some(point);
             }
             self.next += 1;

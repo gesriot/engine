@@ -61,6 +61,7 @@ pub enum ScriptPhase {
     Begin,
     /// Notify active scripts of a successful transition before their first update.
     SceneEnter(Uuid),
+    Arrivals,
     Interact(crate::InteractionTarget),
     Update(f32),
     Fixed(f32),
@@ -85,6 +86,7 @@ enum Hook<'a> {
     Exit(Uuid),
     Reload,
     DialogueEvent(&'a DialogueEvent),
+    Arrive(&'a crate::resident::Arrival),
 }
 
 struct Hooks {
@@ -99,6 +101,7 @@ struct Hooks {
     exit: Option<Function>,
     reload: Option<Function>,
     dialogue_event: Option<Function>,
+    arrive: Option<Function>,
 }
 
 impl Hooks {
@@ -115,6 +118,7 @@ impl Hooks {
             exit: table.raw_get("on_collision_exit")?,
             reload: table.raw_get("on_reload")?,
             dialogue_event: table.raw_get("on_dialogue_event")?,
+            arrive: table.raw_get("on_arrive")?,
         })
     }
 
@@ -131,6 +135,7 @@ impl Hooks {
             Hook::Exit(_) => self.exit.as_ref(),
             Hook::Reload => self.reload.as_ref(),
             Hook::DialogueEvent(_) => self.dialogue_event.as_ref(),
+            Hook::Arrive(_) => self.arrive.as_ref(),
         }
     }
 }
@@ -482,6 +487,7 @@ impl ScriptRuntime {
             ScriptPhase::LateUpdate(dt) => self.update_all(Hook::LateUpdate(dt)),
             ScriptPhase::Ui => self.update_all(Hook::Ui),
             ScriptPhase::Dialogue => self.dispatch_dialogue(),
+            ScriptPhase::Arrivals => self.dispatch_arrivals(),
         }
         let mut context = self
             .lua
@@ -644,6 +650,27 @@ impl ScriptRuntime {
                 hook,
             );
         }
+    }
+
+    fn dispatch_arrivals(&mut self) {
+        use crate::api::with_context;
+        let mut arrivals = with_context(&self.lua, |ctx| Ok(ctx.residents.take_arrivals()))
+            .expect("arrival dispatch owns the phase context");
+        for event in arrivals.drain(..) {
+            dispatch(
+                &self.lua,
+                &self.budget,
+                &self.modules,
+                &mut self.instances,
+                event.uuid,
+                Hook::Arrive(&event),
+            );
+        }
+        with_context(&self.lua, |ctx| {
+            ctx.residents.return_arrivals(arrivals);
+            Ok(())
+        })
+        .expect("arrival dispatch owns the phase context");
     }
 
     fn dispatch_dialogue(&mut self) {
@@ -830,6 +857,13 @@ fn invoke(
             budget
                 .run_hook(|| function.call::<()>((table.public.clone(), event.name.as_str(), info)))
         })(),
+        Hook::Arrive(event) => budget.run_hook(|| {
+            function.call::<()>((
+                table.public.clone(),
+                event.point.as_str(),
+                event.activity.as_deref(),
+            ))
+        }),
         Hook::Enter(other)
         | Hook::Exit(other)
         | Hook::SceneEnter(other)

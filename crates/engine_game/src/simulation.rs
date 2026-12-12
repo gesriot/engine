@@ -1,6 +1,8 @@
 mod audio;
 mod interaction;
 mod project_play;
+#[cfg(test)]
+mod resident_tests;
 
 use std::{
     path::PathBuf,
@@ -196,6 +198,14 @@ impl Simulation {
                         context.dialogue.leave_scene();
                     }
                 }
+                if self.context_mut().game.clock.take_advanced() {
+                    self.select_resident_schedules(true);
+                    self.dispatch_arrivals(&mut assets)?;
+                    let alpha = self.alpha();
+                    let scene = self.scene_mut();
+                    scene.propagate_transforms();
+                    scene.update_render_transforms(alpha);
+                }
                 Ok(())
             });
         if result.is_ok() {
@@ -225,6 +235,10 @@ impl Simulation {
         // Resolve newly authored players before on_start can request a clip.
         self.scene_mut()
             .update_animation_poses(assets.read(), 0.0, true);
+        let context = self.context_mut();
+        context
+            .residents
+            .refresh(&context.scene, assets.read().root());
         self.run_phase(ScriptPhase::Begin, assets)?;
         if self.presentation().paused || self.presentation().quit {
             return self.tick_ui(assets);
@@ -239,6 +253,8 @@ impl Simulation {
         if self.presentation().paused || self.presentation().quit {
             return self.tick_ui(assets);
         }
+        self.select_resident_schedules(false);
+        self.dispatch_arrivals(assets)?;
         if !self.physics().has_synchronized() {
             // Casts (including the first late camera update) need authored
             // colliders even when this frame is shorter than one fixed step.
@@ -276,14 +292,20 @@ impl Simulation {
             self.timings.physics += start.elapsed();
             self.context_mut().game.clock.tick(FIXED_SECONDS);
             self.run_phase(ScriptPhase::Fixed(FIXED_DT), assets)?;
+            self.select_resident_schedules(false);
             let start = Instant::now();
             let context = self.context_mut();
             context.physics.sync_in(&mut context.scene, assets.read())?;
             context.apply_physics_commands();
+            let speaker = context.dialogue.active().map(|active| active.speaker);
+            context
+                .residents
+                .steer(&mut context.scene, &mut context.physics, speaker, FIXED_DT);
             context.physics.step();
             context.physics.sync_out(&mut context.scene);
             self.timings.physics += start.elapsed();
             self.accumulator = (self.accumulator - FIXED_SECONDS).max(0.0);
+            self.dispatch_arrivals(assets)?;
             if !self.physics().events().is_empty() {
                 self.run_phase(ScriptPhase::Collisions, assets)?;
             }
@@ -311,6 +333,30 @@ impl Simulation {
         }
         self.refresh_interaction();
         self.tick_ui(assets)
+    }
+
+    fn select_resident_schedules(&mut self, already_advanced: bool) {
+        let context = self.context_mut();
+        let time = context.game.clock.time();
+        let advanced = context.game.clock.take_advanced() || already_advanced;
+        context.residents.select_schedules(
+            &mut context.scene,
+            &mut context.physics,
+            time.hour,
+            time.minute,
+            advanced,
+        );
+    }
+
+    fn dispatch_arrivals(&mut self, assets: &mut TickAssets<'_>) -> Result<(), SimulationError> {
+        if self.context().residents.pending_arrivals() {
+            self.run_phase(ScriptPhase::Arrivals, assets)?;
+        }
+        Ok(())
+    }
+
+    pub fn resident(&self, uuid: Uuid) -> Option<engine_scripting::ResidentView<'_>> {
+        self.context().residents.view(uuid)
     }
 
     fn tick_ui(&mut self, assets: &mut TickAssets<'_>) -> Result<(), SimulationError> {

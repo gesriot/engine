@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 
 use crate::{GameSnapshot, GameplayError};
 
-const SAVE_VERSION: u32 = 2;
+const SAVE_VERSION: u32 = 3;
 const SLOT_PREFIX: &str = "slot-";
 const SLOT_EXTENSION: &str = ".ron";
 
@@ -215,8 +215,14 @@ impl SlotStore {
                 file.world.dialogue = crate::DialogueSave::default();
                 file.world.journal = crate::Journal::default();
             }
-            SAVE_VERSION => {}
+            2 | SAVE_VERSION => {}
             other => return Err(GameplayError::UnsupportedVersion(other)),
+        }
+        if file.version < SAVE_VERSION {
+            file.world.clock = None;
+            for snapshot in file.world.scenes.values_mut() {
+                snapshot.residents.clear();
+            }
         }
         if file.project_id != self.project_id {
             return Err(GameplayError::WrongProject {
@@ -303,6 +309,7 @@ mod tests {
                 },
             )]),
             characters: BTreeMap::new(),
+            residents: BTreeMap::new(),
             camera: Some(entity),
             accumulator_seconds: 0.003_123_456_789_01,
         };
@@ -310,6 +317,7 @@ mod tests {
             music: None,
             dialogue: Default::default(),
             journal: Default::default(),
+            clock: None,
             active_scene: SCENE_HOUSE.into(),
             scenes: BTreeMap::from([
                 (SCENE_STREET.to_string(), snapshot.clone()),
@@ -357,14 +365,56 @@ mod tests {
         store.save("old", None, &snapshot)?;
         let path = store.slot_path("old")?;
         let text = fs::read_to_string(&path)?;
-        assert!(text.contains("version: 2,"));
+        assert!(text.contains("version: 3,"));
         assert!(!text.contains("dialogue:"));
         assert!(!text.contains("journal:"));
-        fs::write(&path, text.replacen("version: 2,", "version: 1,", 1))?;
+        fs::write(&path, text.replacen("version: 3,", "version: 1,", 1))?;
         let migrated = store.load("old")?;
         assert!(migrated.dialogue.is_empty());
         assert_eq!(migrated.journal, crate::Journal::default());
         assert_eq!(migrated, snapshot);
+        Ok(())
+    }
+
+    #[test]
+    fn v3_stores_clock_and_resident_intent_and_v2_migrates() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().to_owned(), "test".into());
+        let mut snapshot = fixture()?;
+        snapshot.clock = Some(crate::ClockSnapshot {
+            day: 4,
+            seconds: 100.25,
+            scale: 72.0,
+        });
+        let house = snapshot
+            .scenes
+            .get_mut(SCENE_HOUSE)
+            .expect("fixture has a house");
+        let resident = house
+            .scene
+            .entities
+            .first()
+            .expect("fixture has an entity")
+            .uuid;
+        house.residents.insert(
+            resident,
+            crate::ResidentSave {
+                point: Some("fountain".into()),
+                scheduled: false,
+                entry: None,
+                arrived: false,
+            },
+        );
+        store.save("v3", None, &snapshot)?;
+        assert_eq!(store.load("v3")?, snapshot);
+        let path = store.slot_path("v3")?;
+        let text = fs::read_to_string(&path)?;
+        fs::write(&path, text.replacen("version: 3,", "version: 2,", 1))?;
+        let migrated = store.load("v3")?;
+        assert!(migrated.clock.is_none());
+        assert!(migrated.scenes[SCENE_HOUSE].residents.is_empty());
+        assert_eq!(migrated.facts, snapshot.facts);
+        assert_eq!(migrated.game_state, snapshot.game_state);
         Ok(())
     }
 
@@ -400,14 +450,14 @@ mod tests {
         let original = fs::read_to_string(store.slot_path("valid")?)?;
         fs::write(
             store.slot_path("version")?,
-            original.replacen("version: 2,", "version: 3,", 1),
+            original.replacen("version: 3,", "version: 4,", 1),
         )?;
         fs::write(store.slot_path("broken")?, b"invalid save")?;
         let foreign = SlotStore::new(root, "foreign".into());
         foreign.save("foreign", None, &snapshot)?;
         assert!(matches!(
             store.load("version"),
-            Err(GameplayError::UnsupportedVersion(3))
+            Err(GameplayError::UnsupportedVersion(4))
         ));
         assert!(matches!(
             store.load("broken"),

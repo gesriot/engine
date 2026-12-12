@@ -149,7 +149,7 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
         .scenes
         .insert("scenes/broken-inactive.ron".into(), invalid);
     assert!(f.store.save("invalid-inactive", None, &bad_scene).is_err());
-    let old_version = fs::read_to_string(&path)?.replacen("version: 2", "version: 999", 1);
+    let old_version = fs::read_to_string(&path)?.replacen("version: 3", "version: 999", 1);
     fs::write(&path, old_version)?;
     assert!(
         simulation

@@ -236,6 +236,7 @@ mod tests {
             music: None,
             dialogue: Default::default(),
             journal: Journal::default(),
+            clock: None,
             active_scene: scene.into(),
             scenes: [(
                 scene.into(),
@@ -247,6 +248,7 @@ mod tests {
                     scripts: Default::default(),
                     velocities: Default::default(),
                     characters: Default::default(),
+                    residents: Default::default(),
                     camera: None,
                     accumulator_seconds: 0.0,
                 },

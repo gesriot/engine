@@ -30,6 +30,7 @@ pub struct ScriptContext {
     pub presentation: crate::GamePresentation,
     pub audio: crate::ScriptAudio,
     pub interaction: Option<crate::InteractionTarget>,
+    pub residents: crate::ResidentSystem,
     prefab_root: Option<PathBuf>,
     commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
@@ -51,6 +52,7 @@ impl ScriptContext {
             presentation: crate::GamePresentation::default(),
             audio: crate::ScriptAudio::default(),
             interaction: None,
+            residents: crate::ResidentSystem::default(),
             prefab_root: None,
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
@@ -289,6 +291,7 @@ impl UserData for EntityHandle {
             })
         });
         crate::animation_api::install(methods);
+        crate::resident::install(methods);
         methods.add_method("play_sound", |lua, handle, args| {
             crate::audio_api::play_entity(lua, handle.0, args)
         });

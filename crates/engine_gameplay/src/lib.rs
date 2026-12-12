@@ -25,7 +25,9 @@ pub use navigation::{
     NavigationError, Route, Schedule, ScheduleEntry, WaypointGraph, WaypointProblem,
 };
 pub use slots::{SaveInfo, SlotStore, validate_slot};
-pub use snapshot::{BodyVelocity, GameSnapshot, SceneSnapshot, ScriptState, StateValue};
+pub use snapshot::{
+    BodyVelocity, GameSnapshot, ResidentSave, SceneSnapshot, ScriptState, StateValue,
+};
 
 pub use dialogue_graph::{
     BranchCase, Choice, CompiledCase, CompiledChoice, CompiledContinuation, CompiledDialogue,

@@ -16,6 +16,7 @@ mod loader;
 mod localization_api;
 mod presentation;
 mod props;
+mod resident;
 mod settings_api;
 mod source;
 mod state_value;
@@ -36,4 +37,5 @@ pub use props::{
     ScriptPropSchema, materialize_flattened_prefab_defaults, materialize_prefab_entity_defaults,
     read_script_props,
 };
+pub use resident::{ResidentSystem, ResidentView};
 pub use vm::{ScriptPhase, ScriptRuntime, ScriptingError};

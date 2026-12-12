@@ -48,6 +48,44 @@ pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
     }
 
     ui.separator();
+    let time = simulation.clock().time();
+    ui.monospace(format!(
+        "Day {} · {:02}:{:02} · {}×",
+        time.day,
+        time.hour,
+        time.minute,
+        simulation.clock().scale()
+    ));
+    ui.label("Residents");
+    let mut count = 0;
+    simulation.scene().visit_residents(|_, uuid, _| {
+        count += 1;
+        let name = speaker_label(simulation, uuid);
+        if let Some(resident) = simulation.resident(uuid) {
+            let mode = if resident.scheduled {
+                "Schedule"
+            } else {
+                "Manual"
+            };
+            let movement = if resident.moving {
+                "walking"
+            } else {
+                "stopped"
+            };
+            ui.label(format!("{name}: {mode}, {movement}"));
+            ui.monospace(format!(
+                "{} · {}",
+                resident.point.unwrap_or("No waypoint"),
+                resident.activity.unwrap_or("No activity")
+            ));
+        } else {
+            ui.label(format!("{name}: not active"));
+        }
+    });
+    if count == 0 {
+        ui.weak("No residents.");
+    }
+    ui.separator();
     ui.label("Facts");
     let mut facts = simulation.facts().iter().peekable();
     if facts.peek().is_none() {

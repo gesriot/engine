@@ -270,7 +270,7 @@ impl Simulation {
             GameCommand::NewGame => {
                 let start = self.project()?.start.clone();
                 let scene = read_scene(&start, assets.root())?;
-                let prepared = prepare(authored_snapshot(scene), &empty_state(), assets)?;
+                let prepared = prepare(authored_snapshot(scene), &empty_state(), assets, false)?;
                 self.check_runtime_camera(&prepared)?;
                 self.stop_audio();
                 self.context_mut().audio.music = None;
@@ -322,6 +322,7 @@ impl Simulation {
             music: self.current_music().map(ToString::to_string),
             dialogue: self.context().dialogue.snapshot(),
             journal: self.journal().clone(),
+            clock: Some(self.clock().snapshot()),
         })
     }
 
@@ -364,6 +365,7 @@ impl Simulation {
             scripts,
             velocities,
             characters,
+            residents: self.context().residents.snapshot(scene),
             camera: self
                 .preferred_camera()
                 .or_else(|| scene.first_render_camera_uuid()),
@@ -388,7 +390,7 @@ impl Simulation {
             authored_snapshot(read_scene(&target, assets.root())?)
         };
         let game_state = self.game_state_snapshot()?;
-        let prepared = prepare(next, &game_state, assets)?;
+        let prepared = prepare(next, &game_state, assets, true)?;
         self.check_runtime_camera(&prepared)?;
         let arrival = prepared
             .context
@@ -415,7 +417,13 @@ impl Simulation {
         snapshot: GameSnapshot,
         assets: &mut AssetServer,
     ) -> Result<(), SimulationError> {
-        self.project()?;
+        let initial_clock = self.project()?.initial_clock;
+        let clock = snapshot
+            .clock
+            .map(engine_gameplay::Clock::from_snapshot)
+            .transpose()
+            .map_err(|error| SimulationError::InvalidSnapshot(error.to_string()))?
+            .unwrap_or(initial_clock);
         let active = parse_scene_path(&snapshot.active_scene)?;
         let music = snapshot
             .music
@@ -436,7 +444,7 @@ impl Simulation {
         // before swapping the live context, but run no inactive scripts/ticks.
         for (path, scene) in snapshot.scenes {
             let address = parse_scene_path(&path)?;
-            let prepared = prepare(scene.clone(), &snapshot.game_state, assets)?;
+            let prepared = prepare(scene.clone(), &snapshot.game_state, assets, true)?;
             if address == active {
                 if visible.replace(prepared).is_some() {
                     return Err(SimulationError::InvalidSnapshot(format!(
@@ -463,6 +471,7 @@ impl Simulation {
         let context = self.context_mut();
         context.scene.update_animation_poses(assets, 0.0, true);
         context.scene.apply_bone_attachments();
+        context.game.clock = clock;
         context.game.journal = snapshot.journal;
         context.dialogue.set_assets(assets.root());
         context
@@ -524,6 +533,7 @@ fn authored_snapshot(scene: SceneFile) -> SceneSnapshot {
         scripts: BTreeMap::new(),
         velocities: BTreeMap::new(),
         characters: BTreeMap::new(),
+        residents: BTreeMap::new(),
         camera: None,
         accumulator_seconds: 0.0,
     }
@@ -533,6 +543,7 @@ fn prepare(
     snapshot: SceneSnapshot,
     game_state: &StateValue,
     assets: &mut AssetServer,
+    restore_residents: bool,
 ) -> Result<PreparedScene, SimulationError> {
     if !snapshot.accumulator_seconds.is_finite()
         || !(0.0..FIXED_SECONDS).contains(&snapshot.accumulator_seconds)
@@ -592,6 +603,21 @@ fn prepare(
                 "invalid saved motion for character {uuid}"
             )));
         }
+    }
+    if restore_residents {
+        for &uuid in snapshot.residents.keys() {
+            if context
+                .scene
+                .entity_by_uuid(uuid)
+                .and_then(|entity| context.scene.component::<engine_scene::Resident>(entity))
+                .is_none()
+            {
+                return Err(SimulationError::InvalidSnapshot(format!(
+                    "no resident on {uuid}"
+                )));
+            }
+        }
+        context.residents.restore(snapshot.residents);
     }
     let mut scripts = ScriptRuntime::new(assets.root())?;
     scripts.restore_game_state(game_state)?;

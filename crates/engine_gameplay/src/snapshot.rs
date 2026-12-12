@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use engine_scene::{CharacterMotion, SceneFile, Uuid};
 use serde::{Deserialize, Serialize};
 
-use crate::{DialogueSave, Facts, GameplayError, Journal};
+use crate::{Clock, ClockSnapshot, DialogueSave, Facts, GameplayError, Journal};
 
 /// The portable representation of Lua state, independent of a VM, scene
 /// handles, or Lua table-key stringification. Entity IDs are stable UUIDs.
@@ -32,6 +32,28 @@ pub struct BodyVelocity {
     pub angular: [f32; 3],
 }
 
+/// Portable resident intent. Paths, collision avoidance and retry timers
+/// are derived in the receiving scene, never carried in a save slot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentSave {
+    pub scheduled: bool,
+    pub point: Option<String>,
+    pub entry: Option<usize>,
+    pub arrived: bool,
+}
+
+impl Default for ResidentSave {
+    fn default() -> Self {
+        Self {
+            scheduled: true,
+            point: None,
+            entry: None,
+            arrived: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SceneSnapshot {
@@ -40,6 +62,8 @@ pub struct SceneSnapshot {
     pub velocities: BTreeMap<Uuid, BodyVelocity>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub characters: BTreeMap<Uuid, CharacterMotion>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub residents: BTreeMap<Uuid, ResidentSave>,
     pub camera: Option<Uuid>,
     pub accumulator_seconds: f64,
 }
@@ -57,6 +81,8 @@ pub struct GameSnapshot {
     pub dialogue: DialogueSave,
     #[serde(default, skip_serializing_if = "Journal::is_empty")]
     pub journal: Journal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockSnapshot>,
 }
 
 impl GameSnapshot {
@@ -67,6 +93,10 @@ impl GameSnapshot {
 
         self.dialogue.validate()?;
         self.journal.validate()?;
+        if let Some(clock) = self.clock {
+            Clock::from_snapshot(clock)
+                .map_err(|error| GameplayError::InvalidClock(error.to_string()))?;
+        }
 
         for (scene, snapshot) in &self.scenes {
             snapshot
