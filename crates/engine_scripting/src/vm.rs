@@ -13,6 +13,7 @@ use mlua::{Function, Lua, Table, Value};
 use crate::{
     api::{EntityHandle, ScriptContext, install_api},
     budget::ExecutionBudget,
+    dialogue::{DialogueEvent, PendingCheck},
     game::install_game_api,
     loader::ModuleLoader,
     props::{ScriptPropSchema, ScriptSelf, make_writers, parse_schema, sidecar_path},
@@ -67,10 +68,12 @@ pub enum ScriptPhase {
     /// Run after this frame's render poses have been interpolated.
     LateUpdate(f32),
     Ui,
+    /// Resolve one buffered dialogue command, then deliver its Lua events.
+    Dialogue,
 }
 
 #[derive(Clone, Copy)]
-enum Hook {
+enum Hook<'a> {
     Start,
     SceneEnter(Uuid),
     Interact(Uuid),
@@ -81,6 +84,7 @@ enum Hook {
     Enter(Uuid),
     Exit(Uuid),
     Reload,
+    DialogueEvent(&'a DialogueEvent),
 }
 
 struct Hooks {
@@ -94,6 +98,7 @@ struct Hooks {
     enter: Option<Function>,
     exit: Option<Function>,
     reload: Option<Function>,
+    dialogue_event: Option<Function>,
 }
 
 impl Hooks {
@@ -109,10 +114,11 @@ impl Hooks {
             enter: table.raw_get("on_collision_enter")?,
             exit: table.raw_get("on_collision_exit")?,
             reload: table.raw_get("on_reload")?,
+            dialogue_event: table.raw_get("on_dialogue_event")?,
         })
     }
 
-    fn function(&self, hook: Hook) -> Option<&Function> {
+    fn function(&self, hook: Hook<'_>) -> Option<&Function> {
         match hook {
             Hook::Start => self.start.as_ref(),
             Hook::SceneEnter(_) => self.scene_enter.as_ref(),
@@ -124,6 +130,7 @@ impl Hooks {
             Hook::Enter(_) => self.enter.as_ref(),
             Hook::Exit(_) => self.exit.as_ref(),
             Hook::Reload => self.reload.as_ref(),
+            Hook::DialogueEvent(_) => self.dialogue_event.as_ref(),
         }
     }
 }
@@ -257,6 +264,7 @@ impl ScriptRuntime {
         let lua = Lua::new();
         install_api(&lua)?;
         let game_state = install_game_api(&lua)?;
+        crate::dialogue::install(&lua)?;
         crate::localization_api::install(&lua)?;
         crate::settings_api::install(&lua)?;
         let (reject_props, write_self) = make_writers(&lua)?;
@@ -472,6 +480,7 @@ impl ScriptRuntime {
             ScriptPhase::Collisions => self.dispatch_collisions(),
             ScriptPhase::LateUpdate(dt) => self.update_all(Hook::LateUpdate(dt)),
             ScriptPhase::Ui => self.update_all(Hook::Ui),
+            ScriptPhase::Dialogue => self.dispatch_dialogue(),
         }
         let mut context = self
             .lua
@@ -623,7 +632,7 @@ impl ScriptRuntime {
         }
     }
 
-    fn update_all(&mut self, hook: Hook) {
+    fn update_all(&mut self, hook: Hook<'_>) {
         for &uuid in &self.active {
             dispatch(
                 &self.lua,
@@ -633,6 +642,87 @@ impl ScriptRuntime {
                 uuid,
                 hook,
             );
+        }
+    }
+
+    fn dispatch_dialogue(&mut self) {
+        use crate::api::with_context;
+
+        let travel = with_context(&self.lua, |ctx| {
+            Ok(ctx.dialogue.prepare(&mut ctx.game, &ctx.scene))
+        })
+        .expect("dialogue dispatch owns the phase context");
+        if let Some(mut travel) = travel {
+            loop {
+                let check = with_context(&self.lua, |ctx| {
+                    Ok(ctx.dialogue.advance(&mut ctx.game, &ctx.scene, &mut travel))
+                })
+                .expect("dialogue dispatch owns the phase context");
+                let Some(check) = check else { break };
+                let passed = self.dialogue_check(&check);
+                travel.checked(check, passed);
+            }
+        }
+        let mut events = with_context(&self.lua, |ctx| {
+            Ok(std::mem::take(&mut ctx.dialogue.events))
+        })
+        .expect("dialogue phase owns the event queue");
+        for event in events.drain(..) {
+            dispatch(
+                &self.lua,
+                &self.budget,
+                &self.modules,
+                &mut self.instances,
+                event.speaker,
+                Hook::DialogueEvent(&event),
+            );
+        }
+        with_context(&self.lua, |ctx| {
+            ctx.dialogue.events = events;
+            Ok(())
+        })
+        .expect("dialogue phase owns the event queue");
+    }
+
+    fn dialogue_check(&self, pending: &PendingCheck) -> bool {
+        use crate::api::{read_context, with_context};
+
+        let rules = read_context(&self.lua, |ctx| Ok(ctx.dialogue.rules.clone()))
+            .expect("a dialogue rule is invoked in its own phase");
+        let Some(rules) = rules else { return false };
+        let result = self.loader.load(&self.lua, &rules).and_then(|module| {
+            let Value::Table(module) = module else {
+                return Err(mlua::Error::runtime(
+                    "dialogue rules module must return a table",
+                ));
+            };
+            let check: Function = module.raw_get("check")?;
+            let speaker = self.lua.create_userdata(EntityHandle(pending.speaker))?;
+            let value = self.budget.run_hook(|| {
+                check.call::<Value>((pending.name.as_str(), pending.difficulty, speaker))
+            })?;
+            match value {
+                Value::Boolean(value) => Ok(value),
+                _ => Err(mlua::Error::runtime(
+                    "dialogue_rules.check must return a boolean",
+                )),
+            }
+        });
+        match result {
+            Ok(passed) => passed,
+            Err(error) => {
+                let first = with_context(&self.lua, |ctx| {
+                    Ok(ctx
+                        .dialogue
+                        .rule_errors
+                        .insert((rules.clone(), pending.name.clone())))
+                })
+                .expect("a failed check still owns its phase context");
+                if first {
+                    tracing::error!(module = %rules, check = %pending.name, %error, "Dialogue rules check failed");
+                }
+                false
+            }
         }
     }
 
@@ -678,7 +768,7 @@ fn dispatch(
     modules: &HashMap<AssetPath, Module>,
     instances: &mut HashMap<Uuid, Instance>,
     uuid: Uuid,
-    hook: Hook,
+    hook: Hook<'_>,
 ) {
     let Some(instance) = instances.get_mut(&uuid) else {
         return;
@@ -703,7 +793,7 @@ fn invoke(
     instance: &mut Instance,
     uuid: Uuid,
     hooks: &Hooks,
-    hook: Hook,
+    hook: Hook<'_>,
 ) {
     let (Some(function), Some(table)) = (hooks.function(hook), instance.self_table.as_ref()) else {
         return;
@@ -731,6 +821,14 @@ fn invoke(
         Hook::Update(dt) | Hook::Fixed(dt) | Hook::LateUpdate(dt) => {
             budget.run_hook(|| function.call::<()>((table.public.clone(), dt)))
         }
+        Hook::DialogueEvent(event) => (|| {
+            let info = lua.create_table_with_capacity(0, 3)?;
+            info.raw_set("path", event.path.as_str())?;
+            info.raw_set("node", event.node.as_str())?;
+            info.raw_set("speaker", lua.create_userdata(EntityHandle(event.speaker))?)?;
+            budget
+                .run_hook(|| function.call::<()>((table.public.clone(), event.name.as_str(), info)))
+        })(),
         Hook::Enter(other)
         | Hook::Exit(other)
         | Hook::SceneEnter(other)

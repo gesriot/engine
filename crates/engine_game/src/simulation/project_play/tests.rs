@@ -119,7 +119,7 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
         .scenes
         .insert("scenes/broken-inactive.ron".into(), invalid);
     assert!(f.store.save("invalid-inactive", None, &bad_scene).is_err());
-    let old_version = fs::read_to_string(&path)?.replacen("version: 1", "version: 999", 1);
+    let old_version = fs::read_to_string(&path)?.replacen("version: 2", "version: 999", 1);
     fs::write(&path, old_version)?;
     assert!(
         simulation
@@ -658,3 +658,6 @@ fn silent_game_saves_and_restores_requested_music() -> Result<()> {
     assert_eq!(simulation.current_music(), None);
     Ok(())
 }
+
+#[path = "dialogue_tests.rs"]
+mod dialogue;

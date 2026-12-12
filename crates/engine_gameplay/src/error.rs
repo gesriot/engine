@@ -22,6 +22,11 @@ pub enum GameplayError {
     UnsupportedVersion(u32),
     #[error("save belongs to project {actual:?}, not {expected:?}")]
     WrongProject { expected: String, actual: String },
+    #[error("invalid dialogue snapshot for speaker {speaker}: {problem}")]
+    InvalidDialogueSnapshot {
+        speaker: Uuid,
+        problem: &'static str,
+    },
     #[error("save has no snapshot for its active scene {0:?}")]
     MissingActiveScene(String),
     #[error("unsupported scene snapshot version in {scene:?}")]

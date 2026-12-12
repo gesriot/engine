@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 
 use crate::{GameSnapshot, GameplayError};
 
-const SAVE_VERSION: u32 = 1;
+const SAVE_VERSION: u32 = 2;
 const SLOT_PREFIX: &str = "slot-";
 const SLOT_EXTENSION: &str = ".ron";
 
@@ -205,13 +205,15 @@ impl SlotStore {
     fn read_file(&self, path: &Path) -> Result<SlotFile<GameSnapshot>, GameplayError> {
         Self::check_slot_file(path)?;
         let encoded = fs::read_to_string(path).map_err(|source| GameplayError::io(path, source))?;
-        let file: SlotFile<GameSnapshot> =
+        let mut file: SlotFile<GameSnapshot> =
             ron::from_str(&encoded).map_err(|source| GameplayError::Decode {
                 path: path.to_owned(),
                 source: Box::new(source),
             })?;
-        if file.version != SAVE_VERSION {
-            return Err(GameplayError::UnsupportedVersion(file.version));
+        match file.version {
+            1 => file.world.dialogue = crate::DialogueSave::default(),
+            SAVE_VERSION => {}
+            other => return Err(GameplayError::UnsupportedVersion(other)),
         }
         if file.project_id != self.project_id {
             return Err(GameplayError::WrongProject {
@@ -303,6 +305,7 @@ mod tests {
         };
         Ok(GameSnapshot {
             music: None,
+            dialogue: Default::default(),
             active_scene: SCENE_HOUSE.into(),
             scenes: BTreeMap::from([
                 (SCENE_STREET.to_string(), snapshot.clone()),
@@ -343,6 +346,42 @@ mod tests {
     }
 
     #[test]
+    fn v1_slots_migrate_with_empty_dialogue() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().to_owned(), "test".into());
+        let snapshot = fixture()?;
+        store.save("old", None, &snapshot)?;
+        let path = store.slot_path("old")?;
+        let text = fs::read_to_string(&path)?;
+        assert!(text.contains("version: 2,"));
+        assert!(!text.contains("dialogue:"));
+        fs::write(&path, text.replacen("version: 2,", "version: 1,", 1))?;
+        let migrated = store.load("old")?;
+        assert!(migrated.dialogue.is_empty());
+        assert_eq!(migrated, snapshot);
+        Ok(())
+    }
+
+    #[test]
+    fn a_64_kib_notebook_survives_the_slot_round_trip_byte_for_byte() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().to_owned(), "test".into());
+        let mut snapshot = fixture()?;
+        let line = "Прочитать записку у мельницы.\n";
+        let size = 64 * 1024;
+        let mut notes = line.repeat(size / line.len());
+        notes.push_str(&" ".repeat(size - notes.len()));
+        assert_eq!(notes.len(), size);
+        snapshot.game_state = StateValue::Table(vec![(
+            StateValue::String("notes".into()),
+            StateValue::String(notes),
+        )]);
+        store.save("notes", None, &snapshot)?;
+        assert_eq!(store.load("notes")?.game_state, snapshot.game_state);
+        Ok(())
+    }
+
+    #[test]
     fn corrupt_incompatible_and_foreign_slots_do_not_hide_healthy_ones() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().to_path_buf();
@@ -352,14 +391,14 @@ mod tests {
         let original = fs::read_to_string(store.slot_path("valid")?)?;
         fs::write(
             store.slot_path("version")?,
-            original.replacen("version: 1,", "version: 2,", 1),
+            original.replacen("version: 2,", "version: 3,", 1),
         )?;
         fs::write(store.slot_path("broken")?, b"invalid save")?;
         let foreign = SlotStore::new(root, "foreign".into());
         foreign.save("foreign", None, &snapshot)?;
         assert!(matches!(
             store.load("version"),
-            Err(GameplayError::UnsupportedVersion(2))
+            Err(GameplayError::UnsupportedVersion(3))
         ));
         assert!(matches!(
             store.load("broken"),

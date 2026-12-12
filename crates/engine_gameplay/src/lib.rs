@@ -2,6 +2,7 @@
 
 mod dialogue_expr;
 mod dialogue_graph;
+mod dialogue_state;
 mod error;
 mod facts;
 mod facts_catalog;
@@ -11,6 +12,7 @@ mod snapshot;
 pub use dialogue_expr::{
     Effect, EffectAction, EvalContext, Expr, ExpressionError, ExpressionTypes, Reference,
 };
+pub use dialogue_state::{DialogueActive, DialogueCheck, DialogueMemory, DialogueSave};
 pub use error::GameplayError;
 pub use facts::{Fact, Facts};
 pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError};

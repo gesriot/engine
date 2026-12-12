@@ -53,13 +53,11 @@ pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
         ui.weak("No facts set.");
     }
     for (key, fact) in facts {
-        let value = match fact {
-            Fact::Bool(value) => value.to_string(),
-            Fact::Number(value) => value.to_string(),
-            Fact::String(value) => format!("{value:?}"),
-        };
-        ui.monospace(format!("{key}: {value}"));
+        ui.monospace(format!("{key}: {}", fact_value(fact)));
     }
+
+    ui.separator();
+    show_dialogue(ui, simulation);
 
     ui.separator();
     ui.label("Game.state");
@@ -75,6 +73,65 @@ pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
                 format!("Could not inspect Game.state: {error:#}"),
             );
         }
+    }
+}
+
+fn show_dialogue(ui: &mut Ui, simulation: &Simulation) {
+    ui.label("Active dialogue");
+    if let Some(dialogue) = simulation.dialogue() {
+        ui.monospace(format!("{} [{}]", dialogue.path, dialogue.node));
+        ui.label(format!(
+            "Speaker: {}",
+            speaker_label(simulation, dialogue.speaker)
+        ));
+        if let Some(check) = &dialogue.check {
+            let outcome = if check.success { "success" } else { "failure" };
+            ui.label(format!("{} {}: {outcome}", check.name, check.difficulty));
+        }
+    } else {
+        ui.weak("No conversation.");
+    }
+
+    ui.label("Speaker memory");
+    let memories = simulation.dialogue_memories();
+    if memories.is_empty() {
+        ui.weak("No speaker memory.");
+        return;
+    }
+    for (uuid, memory) in memories {
+        egui::CollapsingHeader::new(speaker_label(simulation, *uuid))
+            .id_salt(uuid)
+            .show(ui, |ui| {
+                for (key, value) in &memory.values {
+                    ui.monospace(format!("{key}: {}", fact_value(value)));
+                }
+                for (graph, nodes) in &memory.visits {
+                    for (node, count) in nodes {
+                        ui.monospace(format!("{graph} [{node}]: {count} visits"));
+                    }
+                }
+                for (graph, nodes) in &memory.closed {
+                    for node in nodes {
+                        ui.monospace(format!("{graph} [{node}]: closed"));
+                    }
+                }
+            });
+    }
+}
+
+fn speaker_label(simulation: &Simulation, uuid: engine_scene::Uuid) -> String {
+    let scene = simulation.scene();
+    scene
+        .entity_by_uuid(uuid)
+        .and_then(|entity| scene.component::<engine_scene::Tag>(entity))
+        .map_or_else(|| uuid.to_string(), |tag| format!("{} ({uuid})", tag.0))
+}
+
+fn fact_value(fact: &Fact) -> String {
+    match fact {
+        Fact::Bool(value) => value.to_string(),
+        Fact::Number(value) => value.to_string(),
+        Fact::String(value) => format!("{value:?}"),
     }
 }
 

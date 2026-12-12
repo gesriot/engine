@@ -10,7 +10,10 @@ use std::{
 
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key};
-use engine_gameplay::{BodyVelocity, Facts, GameSnapshot, SceneSnapshot, SlotStore, StateValue};
+use engine_gameplay::{
+    BodyVelocity, DialogueActive, DialogueMemory, Facts, FactsCatalog, GameSnapshot, SceneSnapshot,
+    SlotStore, StateValue,
+};
 use engine_project::Project;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Scene, SceneFile, SerializeContext, Uuid,
@@ -78,6 +81,15 @@ impl Simulation {
         let mut simulation = Self::new(scene);
         simulation.context_mut().actions = settings.actions().clone();
         simulation.context_mut().game.store = Some(slots);
+        let catalog = FactsCatalog::read_project(project.root()).unwrap_or_else(|error| {
+            tracing::error!(%error, detail = ?error, "Cannot read project facts catalog");
+            FactsCatalog::default()
+        });
+        let context = simulation.context_mut();
+        context.game.catalog = catalog;
+        context
+            .dialogue
+            .configure(project.assets_root(), project.dialogue_rules());
         let (localization, _) = engine_localization::Localization::load(
             project.root(),
             project.languages(),
@@ -129,6 +141,14 @@ impl Simulation {
 
     pub fn facts(&self) -> &Facts {
         &self.context().game.facts
+    }
+
+    pub fn dialogue(&self) -> Option<&DialogueActive> {
+        self.context().dialogue.active()
+    }
+
+    pub fn dialogue_memories(&self) -> &BTreeMap<Uuid, DialogueMemory> {
+        self.context().dialogue.memories()
     }
 
     pub fn game_state_snapshot(&self) -> Result<StateValue, SimulationError> {
@@ -227,6 +247,7 @@ impl Simulation {
                 self.check_runtime_camera(&prepared)?;
                 self.stop_audio();
                 self.context_mut().audio.music = None;
+                self.context_mut().dialogue.new_game();
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
                 self.project_mut()?.visited.clear();
@@ -270,6 +291,7 @@ impl Simulation {
             facts: self.facts().clone(),
             game_state: self.game_state_snapshot()?,
             music: self.current_music().map(ToString::to_string),
+            dialogue: self.context().dialogue.snapshot(),
         })
     }
 
@@ -408,6 +430,11 @@ impl Simulation {
         self.context_mut().audio.music = music;
         self.context_mut().audio.music_fade_seconds = 0.0;
         self.install(prepared, active, snapshot.facts, None);
+        let context = self.context_mut();
+        context.dialogue.set_assets(assets.root());
+        context
+            .dialogue
+            .restore(snapshot.dialogue, &context.game.catalog, &context.scene);
         Ok(())
     }
 
@@ -435,6 +462,9 @@ impl Simulation {
         prepared.context.presentation.clear_ui();
         prepared.context.presentation.cancel_rebind();
         prepared.context.game.store = self.context_mut().game.store.take();
+        prepared.context.game.catalog = std::mem::take(&mut self.context_mut().game.catalog);
+        prepared.context.dialogue = std::mem::take(&mut self.context_mut().dialogue);
+        prepared.context.dialogue.leave_scene();
         prepared.context.game.facts = facts;
         self.context = Some(prepared.context);
         self.scripts = prepared.scripts;

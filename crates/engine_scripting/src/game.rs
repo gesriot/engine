@@ -1,5 +1,5 @@
 use engine_assets::AssetPath;
-use engine_gameplay::{Fact, Facts, SlotStore, validate_slot};
+use engine_gameplay::{Fact, Facts, FactsCatalog, SlotStore, validate_slot};
 use mlua::{Lua, Table, Value};
 
 use crate::api::{read_context, with_context};
@@ -17,6 +17,7 @@ pub enum GameCommand {
 #[derive(Default)]
 pub struct GameApi {
     pub facts: Facts,
+    pub catalog: FactsCatalog,
     pub commands: Vec<GameCommand>,
     pub store: Option<SlotStore>,
 }
@@ -29,7 +30,11 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
             let key = string_argument(key, "fact key")?;
             let key = key.to_str()?;
             read_context(lua, |ctx| {
-                let fact = ctx.game.facts.get(&key).map_err(mlua::Error::external)?;
+                let fact = ctx
+                    .game
+                    .catalog
+                    .get_fact(&ctx.game.facts, &key)
+                    .map_err(mlua::Error::external)?;
                 Ok(match fact {
                     None => Value::Nil,
                     Some(Fact::Bool(value)) => Value::Boolean(*value),
@@ -57,8 +62,8 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
             };
             with_context(lua, |ctx| {
                 ctx.game
-                    .facts
-                    .set(&key, value)
+                    .catalog
+                    .set_fact(&mut ctx.game.facts, &key, value)
                     .map_err(mlua::Error::external)
             })
         })?,
@@ -75,8 +80,8 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
             };
             with_context(lua, |ctx| {
                 ctx.game
-                    .facts
-                    .add(&key, delta)
+                    .catalog
+                    .add_fact(&mut ctx.game.facts, &key, delta)
                     .map_err(mlua::Error::external)
             })
         })?,
@@ -223,6 +228,7 @@ mod tests {
         let scene = "scenes/test.ron";
         let snapshot = GameSnapshot {
             music: None,
+            dialogue: Default::default(),
             active_scene: scene.into(),
             scenes: [(
                 scene.into(),

@@ -5,6 +5,7 @@ mod audio_api;
 mod blueprint;
 mod budget;
 mod commands;
+mod dialogue;
 mod game;
 mod input_actions;
 mod interaction;
@@ -24,6 +25,7 @@ pub use blueprint::{
     Blueprint, BlueprintError, CompareOp, Link, Node, NodeKind, NumericType, Pin, PinDirection,
     PinRef, PinType, StateVariable, Value, ValueType, compile,
 };
+pub use dialogue::DialogueRuntime;
 pub use game::{GameApi, GameCommand};
 pub use interaction::InteractionTarget;
 pub use presentation::{GamePresentation, GameUiMode};

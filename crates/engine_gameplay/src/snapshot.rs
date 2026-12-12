@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use engine_scene::{CharacterMotion, SceneFile, Uuid};
 use serde::{Deserialize, Serialize};
 
-use crate::{Facts, GameplayError};
+use crate::{DialogueSave, Facts, GameplayError};
 
 /// The portable representation of Lua state, independent of a VM, scene
 /// handles, or Lua table-key stringification. Entity IDs are stable UUIDs.
@@ -53,6 +53,8 @@ pub struct GameSnapshot {
     pub game_state: StateValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<String>,
+    #[serde(default, skip_serializing_if = "DialogueSave::is_empty")]
+    pub dialogue: DialogueSave,
 }
 
 impl GameSnapshot {
@@ -60,6 +62,8 @@ impl GameSnapshot {
         if !self.scenes.contains_key(&self.active_scene) {
             return Err(GameplayError::MissingActiveScene(self.active_scene.clone()));
         }
+
+        self.dialogue.validate()?;
 
         for (scene, snapshot) in &self.scenes {
             snapshot

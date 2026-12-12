@@ -175,7 +175,25 @@ impl Simulation {
         if let TickAssets::Project(assets) = &assets {
             self.context_mut().enable_prefabs(assets);
         }
-        let result = self.tick_active(raw_dt.min(MAX_FRAME_DELTA), &mut assets);
+        {
+            let dialogue = &mut self.context_mut().dialogue;
+            dialogue.set_assets(assets.read().root());
+            dialogue.begin_frame();
+        }
+        let result = self
+            .tick_active(raw_dt.min(MAX_FRAME_DELTA), &mut assets)
+            .and_then(|()| {
+                if self.context().dialogue.needs_boundary() {
+                    self.run_phase(ScriptPhase::Dialogue, &mut assets)?;
+                    let context = self.context_mut();
+                    if context.dialogue.active().is_some_and(|active| {
+                        context.scene.entity_by_uuid(active.speaker).is_none()
+                    }) {
+                        context.dialogue.leave_scene();
+                    }
+                }
+                Ok(())
+            });
         if result.is_ok() {
             self.sync_audio();
         }
