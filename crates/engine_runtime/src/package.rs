@@ -1,7 +1,8 @@
 use std::{
     env,
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
+    io::ErrorKind,
     path::Path,
 };
 
@@ -37,9 +38,49 @@ pub(crate) fn open_log(project: &Project) -> Result<File> {
 fn create_log(data: &Path) -> Result<File> {
     fs::create_dir_all(data).with_context(|| format!("creating {}", data.display()))?;
     let path = data.join("runtime.log");
-    OpenOptions::new()
-        .create(true)
-        .append(true)
+    let previous = data.join("runtime.prev.log");
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.is_file(),
+                "{} is not a regular file",
+                path.display()
+            );
+            fs::rename(&path, &previous).with_context(|| {
+                format!("rotating {} to {}", path.display(), previous.display())
+            })?;
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("checking {}", path.display())),
+    }
+    File::options()
+        .write(true)
+        .create_new(true)
         .open(&path)
-        .with_context(|| format!("opening {}", path.display()))
+        .with_context(|| format!("creating {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn keeps_only_current_and_previous_startup_logs() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path().join("player data");
+        let current = data.join("runtime.log");
+        let previous = data.join("runtime.prev.log");
+
+        create_log(&data)?.write_all(b"first run")?;
+        assert!(!previous.exists());
+        create_log(&data)?.write_all(b"second run")?;
+        assert_eq!(fs::read(&previous)?, b"first run");
+        create_log(&data)?.write_all(b"third run")?;
+        assert_eq!(fs::read(&current)?, b"third run");
+        assert_eq!(fs::read(&previous)?, b"second run");
+        assert_eq!(fs::read_dir(data)?.count(), 2);
+        Ok(())
+    }
 }

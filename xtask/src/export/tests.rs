@@ -247,8 +247,16 @@ fn build_metadata_uses_utc_date_and_declares_minimum_macos() -> Result<()> {
         utc_date(UNIX_EPOCH + Duration::from_secs(951_782_400))?,
         "2000-02-29"
     );
-    let plist = app_info("village");
+    let plist = app_info("village", "Ольховый ручей & <Alderbrook>");
     assert!(plist.contains("<key>LSMinimumSystemVersion</key>\n  <string>14.2</string>"));
     assert!(plist.contains("<key>CFBundleExecutable</key>\n  <string>village</string>"));
+    assert!(
+        plist.contains("<key>CFBundleIdentifier</key>\n  <string>engine.export.village</string>")
+    );
+    for key in ["CFBundleName", "CFBundleDisplayName"] {
+        assert!(plist.contains(&format!(
+            "<key>{key}</key>\n  <string>Ольховый ручей &amp; &lt;Alderbrook&gt;</string>"
+        )));
+    }
     Ok(())
 }

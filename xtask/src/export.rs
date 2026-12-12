@@ -218,7 +218,10 @@ fn package(
         t if t.contains("-apple-darwin") => {
             let contents = root.join(format!("{}.app", project.id())).join("Contents");
             fs::create_dir_all(contents.join("MacOS"))?;
-            fs::write(contents.join("Info.plist"), app_info(project.id()))?;
+            fs::write(
+                contents.join("Info.plist"),
+                app_info(project.id(), project.name()),
+            )?;
             (
                 contents.join("MacOS").join(project.id()),
                 contents.join("Resources"),
@@ -529,8 +532,12 @@ fn utc_date(now: SystemTime) -> Result<String> {
     Ok(format!("{year:04}-{month:02}-{:02}", days + 1))
 }
 
-fn app_info(id: &str) -> String {
-    // The validated project ID is lowercase ASCII, digits and hyphens only.
+fn app_info(id: &str, name: &str) -> String {
+    // The validated ID is ASCII, but the display name is arbitrary text.
+    let name = name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -541,7 +548,9 @@ fn app_info(id: &str) -> String {
   <key>CFBundleIdentifier</key>
   <string>engine.export.{id}</string>
   <key>CFBundleName</key>
-  <string>{id}</string>
+  <string>{name}</string>
+  <key>CFBundleDisplayName</key>
+  <string>{name}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
