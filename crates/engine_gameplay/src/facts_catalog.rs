@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Fact, Facts, GameplayError};
+use crate::{Fact, Facts, GameplayError, clock::is_clock_namespace};
 
 pub const FACTS_FILE: &str = "facts.ron";
 const VERSION: u32 = 1;
@@ -103,6 +103,8 @@ pub enum FactsError {
     JournalGroupId(String),
     #[error("journal group {0:?} needs a nonempty localization key for its title")]
     JournalTitle(String),
+    #[error("clock fact {0:?} is read-only and cannot be declared or changed")]
+    ReadOnlyClockFact(String),
     #[error("unknown speaker memory variable {0:?}")]
     UnknownMemory(String),
     #[error("{domain} {key:?} requires {expected}, got {actual}")]
@@ -169,6 +171,7 @@ impl FactsCatalog {
         let empty = Facts::default();
         for (key, value) in &self.facts {
             empty.get(key)?;
+            require_writable_fact(key)?;
             check_value("fact", key, None, value)?;
         }
         for (key, value) in &self.speaker {
@@ -199,6 +202,11 @@ impl FactsCatalog {
         key: &str,
     ) -> Result<Option<&'a Fact>, FactsError> {
         let stored = facts.get(key)?;
+        // Slots written before V2-9 could contain user data in this namespace.
+        // Leave those slots readable, but always source time.* from the clock.
+        if is_clock_namespace(key) {
+            return Ok(None);
+        }
         let default = self.facts.get(key);
         if let Some(value) = stored {
             check_value("fact", key, default, value)?;
@@ -207,11 +215,13 @@ impl FactsCatalog {
     }
 
     pub fn set_fact(&self, facts: &mut Facts, key: &str, value: Fact) -> Result<(), FactsError> {
+        require_writable_fact(key)?;
         check_value("fact", key, self.facts.get(key), &value)?;
         Ok(facts.set(key, value)?)
     }
 
     pub fn add_fact(&self, facts: &mut Facts, key: &str, delta: f64) -> Result<f64, FactsError> {
+        require_writable_fact(key)?;
         let initial = match self.get_fact(facts, key)? {
             None => 0.0,
             Some(Fact::Number(value)) => *value,
@@ -257,6 +267,13 @@ impl FactsCatalog {
         }
         Ok(())
     }
+}
+
+fn require_writable_fact(key: &str) -> Result<(), FactsError> {
+    if is_clock_namespace(key) {
+        return Err(FactsError::ReadOnlyClockFact(key.into()));
+    }
+    Ok(())
 }
 
 fn check_value(

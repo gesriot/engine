@@ -11,4 +11,4 @@ pub use actions::{ActionMap, ActionMapError, AxisBinding, ButtonBinding, MouseAx
 pub use audio::{AudioAttenuation, AudioBus};
 pub use bounds::{Aabb, Frustum, Plane};
 pub use input::{InputState, Key, MouseButton};
-pub use time::{MAX_FRAME_DELTA, Time};
+pub use time::{MAX_FRAME_DELTA, Time, parse_time_of_day};

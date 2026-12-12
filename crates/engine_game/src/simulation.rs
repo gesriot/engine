@@ -9,7 +9,7 @@ use std::{
 
 use engine_assets::{AssetError, AssetPath, AssetServer};
 use engine_core::{InputState, Key, MAX_FRAME_DELTA};
-use engine_gameplay::GameplayError;
+use engine_gameplay::{Clock, GameplayError};
 use engine_physics::{PhysicsError, PhysicsWorld};
 use engine_scene::{Scene, SceneError, Uuid};
 use engine_scripting::{ScriptContext, ScriptPhase, ScriptRuntime, ScriptingError};
@@ -111,6 +111,10 @@ impl Simulation {
 
     pub fn scene_mut(&mut self) -> &mut Scene {
         &mut self.context_mut().scene
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.context().game.clock
     }
 
     pub fn physics(&self) -> &PhysicsWorld {
@@ -270,6 +274,7 @@ impl Simulation {
             let start = Instant::now();
             self.scene_mut().snapshot_physics_transforms();
             self.timings.physics += start.elapsed();
+            self.context_mut().game.clock.tick(FIXED_SECONDS);
             self.run_phase(ScriptPhase::Fixed(FIXED_DT), assets)?;
             let start = Instant::now();
             let context = self.context_mut();
@@ -445,6 +450,28 @@ mod tests {
         );
         assert!(!simulation.is_script_faulted(platform_id));
         assert!(!simulation.is_script_faulted(player_id));
+        Ok(())
+    }
+
+    #[test]
+    fn clock_advances_only_on_active_fixed_steps() -> anyhow::Result<()> {
+        let assets = AssetServer::new()?;
+        let mut sim = Simulation::new(Scene::new());
+        let starting = sim.clock().snapshot();
+        let half_step = Duration::from_nanos(8_333_334);
+        sim.tick(half_step, &assets)?;
+        assert_eq!(sim.clock().snapshot(), starting);
+        sim.tick_paused();
+        assert_eq!(sim.clock().snapshot(), starting, "editor Pause");
+        sim.tick(half_step, &assets)?;
+        let once = sim.clock().snapshot();
+        assert_eq!(once.seconds, starting.seconds + 0.5);
+        sim.presentation_mut().paused = true;
+        sim.tick(Duration::from_secs(2), &assets)?;
+        assert_eq!(sim.clock().snapshot(), once, "game pause");
+        sim.presentation_mut().paused = false;
+        sim.tick(Duration::from_millis(100), &assets)?;
+        assert_eq!(sim.clock().snapshot().seconds, once.seconds + 3.0);
         Ok(())
     }
 

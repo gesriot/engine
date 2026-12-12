@@ -5,6 +5,7 @@ mod api;
 mod audio_api;
 mod blueprint;
 mod budget;
+mod clock;
 mod commands;
 mod dialogue;
 mod game;

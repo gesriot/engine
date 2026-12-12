@@ -6,7 +6,10 @@ mod parse;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Fact, FactType, Facts, FactsCatalog, FactsError, JournalStatus};
+use crate::{
+    Clock, Fact, FactType, Facts, FactsCatalog, FactsError, JournalStatus,
+    clock::{ClockFact, is_clock_namespace},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExpressionError {
@@ -130,6 +133,7 @@ pub enum Reference<'a> {
 pub struct EvalContext<'a> {
     pub facts: &'a Facts,
     pub catalog: &'a FactsCatalog,
+    pub clock: &'a Clock,
     pub speaker: &'a BTreeMap<String, Fact>,
     pub memory: &'a BTreeMap<String, Fact>,
     /// This one speaker's visits for the dialogue being executed.
@@ -304,6 +308,7 @@ impl Effect {
     pub fn check(&self, env: &mut ExpressionTypes<'_>) -> Result<(), ExpressionError> {
         match &self.0 {
             Mutation::Assign(target, assignment, expr) => {
+                target.check_write()?;
                 let term = target.infer(env)?;
                 let expression = expr.0.infer(env)?;
                 match assignment {
@@ -330,6 +335,7 @@ impl Effect {
     pub fn eval(&self, context: &EvalContext<'_>) -> Result<EffectAction, ExpressionError> {
         match &self.0 {
             Mutation::Assign(target, assignment, expr) => {
+                target.check_write()?;
                 let value = expr.eval(context)?;
                 let key = target.reference();
                 let name = match key {
@@ -485,8 +491,20 @@ impl Node {
 }
 
 impl Lookup {
+    fn check_write(&self) -> Result<(), ExpressionError> {
+        if let Self::Fact(name) = self
+            && is_clock_namespace(name)
+        {
+            return Err(FactsError::ReadOnlyClockFact(name.clone()).into());
+        }
+        Ok(())
+    }
+
     fn infer(&self, env: &mut ExpressionTypes<'_>) -> Result<TypeTerm, ExpressionError> {
         match self {
+            Self::Fact(name) if ClockFact::from_key(name).is_some() => {
+                Ok(TypeTerm::Fixed(FactType::Number))
+            }
             Self::Fact(name) => env
                 .catalog
                 .facts
@@ -509,11 +527,16 @@ impl Lookup {
 
     fn eval(&self, context: &EvalContext<'_>) -> Result<Fact, ExpressionError> {
         match self {
-            Self::Fact(name) => context
-                .catalog
-                .get_fact(context.facts, name)?
-                .cloned()
-                .ok_or_else(|| ExpressionError::UnknownFact(name.clone())),
+            Self::Fact(name) => {
+                if let Some(value) = context.clock.fact(name) {
+                    return Ok(Fact::Number(value));
+                }
+                context
+                    .catalog
+                    .get_fact(context.facts, name)?
+                    .cloned()
+                    .ok_or_else(|| ExpressionError::UnknownFact(name.clone()))
+            }
             Self::Memory(name) => Ok(context.catalog.get_memory(context.memory, name)?.clone()),
             Self::Speaker(name) => context
                 .speaker

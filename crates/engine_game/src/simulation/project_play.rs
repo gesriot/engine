@@ -11,8 +11,8 @@ use std::{
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key};
 use engine_gameplay::{
-    BodyVelocity, DialogueActive, DialogueMemory, Facts, FactsCatalog, GameSnapshot, Journal,
-    SceneSnapshot, SlotStore, StateValue,
+    BodyVelocity, Clock, ClockSnapshot, DialogueActive, DialogueMemory, Facts, FactsCatalog,
+    GameSnapshot, Journal, SceneSnapshot, SlotStore, StateValue,
 };
 use engine_project::Project;
 use engine_scene::{
@@ -25,6 +25,7 @@ use super::{FIXED_SECONDS, Simulation, SimulationError, TickAssets};
 
 pub(super) struct ProjectPlay {
     start: AssetPath,
+    initial_clock: Clock,
     active: AssetPath,
     // The live scene is in ScriptContext, not duplicated in this map.
     visited: BTreeMap<AssetPath, SceneSnapshot>,
@@ -87,6 +88,14 @@ impl Simulation {
         });
         let context = simulation.context_mut();
         context.game.catalog = catalog;
+        let config = project.clock();
+        let initial_clock = Clock::from_snapshot(ClockSnapshot {
+            day: config.day,
+            seconds: f64::from(config.minute_of_day) * 60.0,
+            scale: config.scale,
+        })
+        .expect("project loading validates the authored clock");
+        context.game.clock = initial_clock;
         context
             .dialogue
             .configure(project.assets_root(), project.dialogue_rules());
@@ -101,6 +110,7 @@ impl Simulation {
         simulation.presentation_mut().set_player_settings(settings);
         simulation.project = Some(ProjectPlay {
             start: project.startup_scene().clone(),
+            initial_clock,
             active: active.unwrap_or_else(|| {
                 // An unsaved Edit scene must not alias a real authored file.
                 format!("__unsaved__/{}.ron", Uuid::new_v4())
@@ -266,6 +276,7 @@ impl Simulation {
                 self.context_mut().audio.music = None;
                 self.context_mut().dialogue.new_game();
                 self.context_mut().game.journal = Journal::default();
+                self.context_mut().game.clock = self.project()?.initial_clock;
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
                 self.project_mut()?.visited.clear();
@@ -486,6 +497,7 @@ impl Simulation {
         prepared.context.game.store = self.context_mut().game.store.take();
         prepared.context.game.catalog = std::mem::take(&mut self.context_mut().game.catalog);
         prepared.context.game.journal = std::mem::take(&mut self.context_mut().game.journal);
+        prepared.context.game.clock = self.context().game.clock;
         prepared.context.dialogue = std::mem::take(&mut self.context_mut().dialogue);
         prepared.context.dialogue.leave_scene();
         prepared.context.game.facts = facts;

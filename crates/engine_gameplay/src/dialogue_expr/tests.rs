@@ -4,6 +4,7 @@ struct Fixture {
     catalog: FactsCatalog,
     nodes: BTreeSet<String>,
     facts: Facts,
+    clock: Clock,
     speaker: BTreeMap<String, Fact>,
     memory: BTreeMap<String, Fact>,
     visits: BTreeMap<String, u64>,
@@ -26,6 +27,7 @@ impl Fixture {
             },
             nodes: ["mill_info".to_owned(), "mill_topic".to_owned()].into(),
             facts: Facts::default(),
+            clock: Clock::default(),
             speaker: [
                 ("faction".to_owned(), Fact::String("guard".into())),
                 ("имя".to_owned(), Fact::String("Страж".into())),
@@ -39,6 +41,7 @@ impl Fixture {
     fn eval_context(&self) -> EvalContext<'_> {
         EvalContext {
             facts: &self.facts,
+            clock: &self.clock,
             catalog: &self.catalog,
             speaker: &self.speaker,
             memory: &self.memory,
@@ -347,4 +350,32 @@ fn journal_effects_take_exactly_two_string_literals() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn dialogue_clock_facts_are_numeric_live_and_read_only() -> anyhow::Result<()> {
+    let mut fixture = Fixture::new();
+    let mut env = ExpressionTypes::new(&fixture.catalog, &fixture.nodes);
+    let at_night = Expr::parse(
+        r#"fact("time.day") == 1 and (fact("time.hour") >= 20 or fact("time.hour") < 6) and fact("time.minute") >= 0"#,
+    )?;
+    at_night.check(&mut env, Some(FactType::Bool))?;
+    assert_eq!(at_night.eval(&fixture.eval_context())?, Fact::Bool(false));
+    fixture.clock.advance(12.5)?;
+    assert_eq!(at_night.eval(&fixture.eval_context())?, Fact::Bool(true));
+    assert!(
+        Expr::parse(r#"fact("time.hour") == "20""#)?
+            .check(&mut env, Some(FactType::Bool))
+            .is_err()
+    );
+    let write = Effect::parse(r#"fact("time.hour") += 1"#)?;
+    assert!(matches!(
+        write.check(&mut env),
+        Err(ExpressionError::Facts(FactsError::ReadOnlyClockFact(_)))
+    ));
+    assert!(matches!(
+        write.eval(&fixture.eval_context()),
+        Err(ExpressionError::Facts(FactsError::ReadOnlyClockFact(_)))
+    ));
+    Ok(())
 }

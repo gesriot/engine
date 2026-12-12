@@ -81,6 +81,36 @@ fn load(slot: &str) -> GameCommand {
 }
 
 #[test]
+fn project_clock_survives_scene_changes_and_new_game_resets_it() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let manifest = f.project.root().join("project.ron");
+    let source = fs::read_to_string(&manifest)?;
+    fs::write(
+        &manifest,
+        source.replacen('(', r#"(clock: (day: 3, time: "15:30", scale: 12.5), "#, 1),
+    )?;
+    f.project = Project::open(f.project.root())?;
+    let mut house = Scene::new();
+    tagged(&mut house, "Arrival")?;
+    f.write_scene("scenes/house.ron", &house)?;
+    let mut simulation = f.simulation(Scene::new());
+    let initial = ClockSnapshot {
+        day: 3,
+        seconds: (15.0 * 60.0 + 30.0) * 60.0,
+        scale: 12.5,
+    };
+    assert_eq!(simulation.clock().snapshot(), initial);
+    simulation.context_mut().game.clock.advance(15.0)?;
+    let advanced = simulation.clock().snapshot();
+    assert_eq!(advanced.day, 4);
+    simulation.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    assert_eq!(simulation.clock().snapshot(), advanced);
+    simulation.apply_game_command(GameCommand::NewGame, &mut f.assets)?;
+    assert_eq!(simulation.clock().snapshot(), initial);
+    Ok(())
+}
+
+#[test]
 fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Result<()> {
     let mut f = Fixture::new()?;
     f.write_scene("scenes/no-point.ron", &Scene::new())?;

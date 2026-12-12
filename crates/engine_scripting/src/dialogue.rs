@@ -652,6 +652,7 @@ fn eval_context<'a>(
 ) -> EvalContext<'a> {
     EvalContext {
         facts: &game.facts,
+        clock: &game.clock,
         catalog: &game.catalog,
         speaker,
         memory: memory.map_or(&NO_VALUES, |memory| &memory.values),

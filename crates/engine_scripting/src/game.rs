@@ -1,5 +1,5 @@
 use engine_assets::AssetPath;
-use engine_gameplay::{Fact, Facts, FactsCatalog, Journal, SlotStore, validate_slot};
+use engine_gameplay::{Clock, Fact, Facts, FactsCatalog, Journal, SlotStore, validate_slot};
 use mlua::{Lua, Table, Value};
 
 use crate::api::{read_context, with_context};
@@ -17,6 +17,7 @@ pub enum GameCommand {
 #[derive(Default)]
 pub struct GameApi {
     pub facts: Facts,
+    pub clock: Clock,
     pub catalog: FactsCatalog,
     pub journal: Journal,
     pub commands: Vec<GameCommand>,
@@ -31,6 +32,9 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
             let key = string_argument(key, "fact key")?;
             let key = key.to_str()?;
             read_context(lua, |ctx| {
+                if let Some(value) = ctx.game.clock.fact(&key) {
+                    return Ok(Value::Number(value));
+                }
                 let fact = ctx
                     .game
                     .catalog
@@ -187,6 +191,7 @@ pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
     crate::presentation::install_game_presentation(lua, &game)?;
     game.set_readonly(true);
 
+    crate::clock::install_clock(lua)?;
     lua.globals().raw_set("State", state)?;
     lua.globals().raw_set("Game", game)?;
     Ok(game_state)
@@ -269,6 +274,50 @@ mod tests {
         )
         .exec()?;
         assert!(store.list()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn lua_clock_changes_time_and_scale_but_state_cannot_write_clock_facts() -> Result<()> {
+        let lua = Lua::new();
+        install_game_api(&lua)?;
+        lua.set_app_data(Some(ScriptContext::new(Scene::new())));
+        lua.load(
+            r#"
+            local start = Clock.time()
+            assert(start.day == 1 and start.hour == 8 and start.minute == 0)
+            assert(Clock.scale() == 30)
+            Clock.set_scale(1.25)
+            assert(Clock.scale() == 1.25)
+            assert(not pcall(Clock.set_scale, -1))
+            assert(not pcall(Clock.set_scale, "10"))
+            assert(not pcall(Clock.advance, -0.5))
+            assert(not pcall(Clock.advance, math.huge))
+            Clock.advance(42.25)
+            local now = Clock.time()
+            assert(now.day == 3 and now.hour == 2 and now.minute == 15)
+            assert(State.get("time.day") == now.day)
+            assert(State.get("time.hour") == now.hour)
+            assert(State.get("time.minute") == now.minute)
+            assert(State.get("time.missing") == nil)
+            for _, key in ipairs({ "time.day", "time.hour", "time.minute", "time.missing" }) do
+                local ok, err = pcall(State.set, key, 100)
+                assert(not ok and string.find(tostring(err), "read-only", 1, true))
+                assert(not pcall(State.add, key, 2))
+            end
+            assert(Clock.time().hour == 2)
+        "#,
+        )
+        .exec()?;
+        let context = lua
+            .remove_app_data::<Option<ScriptContext>>()
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("missing fixture context"))?;
+        assert_eq!(
+            context.game.facts.iter().count(),
+            0,
+            "derived facts aren't persisted"
+        );
         Ok(())
     }
 

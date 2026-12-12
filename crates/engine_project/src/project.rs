@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use unic_langid::LanguageIdentifier;
 
-use crate::actions::ManifestActions;
+use crate::{ClockConfig, actions::ManifestActions, clock::ClockManifest};
 
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const MANIFEST: &str = "project.ron";
@@ -67,6 +67,12 @@ pub enum ProjectError {
     ExpectedFile(PathBuf),
     #[error("invalid dialogue_rules path {0:?}: expected a relative .luau asset path")]
     DialogueRulesPath(String),
+    #[error("project clock day must be at least one")]
+    ClockDay,
+    #[error("invalid project clock time {0:?}; expected HH:MM (00:00–23:59)")]
+    ClockTime(String),
+    #[error("project clock scale must be finite and nonnegative")]
+    ClockScale,
     #[error("expected a .ron scene path, got {0}")]
     SceneExtension(PathBuf),
     #[error("cannot create project over existing file or link {}", dunce::simplified(.0).display())]
@@ -88,6 +94,8 @@ pub(crate) struct Manifest {
     pub(crate) actions: ManifestActions,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) dialogue_rules: Option<String>,
+    #[serde(default, skip_serializing_if = "ClockManifest::is_default")]
+    pub(crate) clock: ClockManifest,
 }
 
 pub(crate) fn default_assets() -> String {
@@ -109,6 +117,7 @@ pub struct Project {
     default_language: LanguageIdentifier,
     actions: ActionMap,
     dialogue_rules: Option<AssetPath>,
+    clock: ClockConfig,
 }
 
 impl Project {
@@ -135,6 +144,7 @@ impl Project {
         validate_name(&manifest.name)?;
         let (languages, default_language) = language_settings(&manifest)?;
         let actions = manifest.actions.compile()?;
+        let clock = manifest.clock.compile()?;
         let dialogue_rules = manifest
             .dialogue_rules
             .as_deref()
@@ -177,6 +187,7 @@ impl Project {
             default_language,
             actions,
             dialogue_rules,
+            clock,
         })
     }
 
@@ -255,6 +266,10 @@ impl Project {
     /// Optional game-supplied Luau module, relative to the project asset root.
     pub fn dialogue_rules(&self) -> Option<&AssetPath> {
         self.dialogue_rules.as_ref()
+    }
+
+    pub fn clock(&self) -> ClockConfig {
+        self.clock
     }
 
     pub fn actions(&self) -> &ActionMap {

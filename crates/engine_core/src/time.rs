@@ -2,6 +2,24 @@ use std::time::{Duration, Instant};
 
 pub const MAX_FRAME_DELTA: Duration = Duration::from_millis(100);
 
+/// Parse an authored `HH:MM`, returning minutes since midnight.
+pub fn parse_time_of_day(text: &str) -> Option<u16> {
+    let &[
+        h1 @ b'0'..=b'9',
+        h2 @ b'0'..=b'9',
+        b':',
+        m1 @ b'0'..=b'9',
+        m2 @ b'0'..=b'9',
+    ] = text.as_bytes()
+    else {
+        return None;
+    };
+    let digit = |byte| u16::from(byte - b'0');
+    let hour = digit(h1) * 10 + digit(h2);
+    let minute = digit(m1) * 10 + digit(m2);
+    (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+}
+
 /// Tracks real frame time separately from time supplied to simulation.
 #[derive(Debug)]
 pub struct Time {
@@ -47,6 +65,16 @@ impl Time {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_time_is_strict_twenty_four_hour_hh_mm() {
+        assert_eq!(parse_time_of_day("00:00"), Some(0));
+        assert_eq!(parse_time_of_day("08:02"), Some(482));
+        assert_eq!(parse_time_of_day("23:59"), Some(1439));
+        for invalid in ["8:00", "24:00", "08:60", "08:03 ", "０８:０３", "08-09"] {
+            assert_eq!(parse_time_of_day(invalid), None, "{invalid}");
+        }
+    }
 
     #[test]
     fn measures_consecutive_frame_intervals() {

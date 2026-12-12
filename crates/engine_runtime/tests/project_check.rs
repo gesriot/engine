@@ -115,3 +115,22 @@ fn check_journal_title_finds_a_missing_key_even_without_a_graph() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn check_rejects_reserved_clock_fact_declarations() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path().join("clock"), "Clock", None)?;
+    fs::write(
+        project.root().join("facts.ron"),
+        r#"(version: 1, facts: {"time.hour": Number(18.0)})"#,
+    )?;
+    let output = check(project.root())?;
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("facts.ron"), "{stdout}");
+    assert!(
+        stdout.contains(r#"clock fact "time.hour" is read-only"#),
+        "{stdout}"
+    );
+    Ok(())
+}

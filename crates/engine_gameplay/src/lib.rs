@@ -1,5 +1,6 @@
 //! Authoritative game facts and portable project save slots.
 
+mod clock;
 mod dialogue_expr;
 mod dialogue_graph;
 mod dialogue_state;
@@ -10,6 +11,7 @@ mod journal;
 mod slots;
 mod snapshot;
 
+pub use clock::{Clock, ClockError, ClockSnapshot, ClockTime};
 pub use dialogue_expr::{
     Effect, EffectAction, EvalContext, Expr, ExpressionError, ExpressionTypes, Reference,
 };

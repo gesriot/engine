@@ -72,6 +72,7 @@ impl Project {
                 default_language: "en".to_owned(),
                 actions: Default::default(),
                 dialogue_rules: None,
+                clock: Default::default(),
             },
             ron::ser::PrettyConfig::default(),
         )? + "\n";
