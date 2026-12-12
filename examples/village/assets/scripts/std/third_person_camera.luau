@@ -1,12 +1,15 @@
 -- Attach to a root camera. The authored orientation is its initial heading;
 -- min_pitch/max_pitch are in degrees, the look axes are in radians and
 -- distance limits and the zoom axis are in meters.
+local style = require("scripts/village_look")
+
 local camera_radius = 0.22
 local wall_clearance = 0.06
 local return_rate = 12.0
 
 return {
     on_late_update = function(self, dt)
+        style.update(self)
         local target = self.props.target
         if not target then
             return

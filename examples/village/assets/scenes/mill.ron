@@ -1860,6 +1860,16 @@
                     "near": 0.1,
                     "vertical_fov": 1.0471976,
                 },
+                "PostProcess": {
+                    "bloom": None,
+                    "fog": None,
+                    "grading": Some({
+                        "contrast": 1.06,
+                        "saturation": 0.91,
+                        "temperature": 0.13,
+                        "tint": 0.035,
+                    }),
+                },
                 "ScriptComponent": {
                     "path": "scripts/std/third_person_camera.luau",
                     "props": {

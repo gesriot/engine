@@ -6771,6 +6771,29 @@
                     "near": 0.1,
                     "vertical_fov": 1.0471976,
                 },
+                "PostProcess": {
+                    "bloom": Some({
+                        "intensity": 0.12,
+                        "knee": 0.42,
+                        "radius": 1.1,
+                        "threshold": 0.53,
+                    }),
+                    "fog": Some({
+                        "color": [
+                            0.26,
+                            0.4,
+                            0.5,
+                        ],
+                        "density": 0.042,
+                        "start": 5.0,
+                    }),
+                    "grading": Some({
+                        "contrast": 1.0,
+                        "saturation": 1.04,
+                        "temperature": 0.08,
+                        "tint": 0.0,
+                    }),
+                },
                 "ScriptComponent": {
                     "path": "scripts/std/third_person_camera.luau",
                     "props": {
@@ -6867,6 +6890,238 @@
                         1.0,
                         1.0,
                         1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081d4",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat12",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern glass",
+                "Transform": {
+                    "position": [
+                        -1.12,
+                        1.92,
+                        -2.91,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.16,
+                        0.23,
+                        0.16,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081d5",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern cap",
+                "Transform": {
+                    "position": [
+                        -1.12,
+                        1.777,
+                        -2.91,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.21,
+                        0.075,
+                        0.21,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081d6",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern cap",
+                "Transform": {
+                    "position": [
+                        -1.12,
+                        2.062,
+                        -2.91,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.21,
+                        0.075,
+                        0.21,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081d7",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern bracket",
+                "Transform": {
+                    "position": [
+                        -1.12,
+                        2.11,
+                        -2.97,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.074,
+                        0.074,
+                        0.24,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081d8",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat12",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern glass",
+                "Transform": {
+                    "position": [
+                        1.12,
+                        1.92,
+                        -2.91,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.16,
+                        0.23,
+                        0.16,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081d9",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern cap",
+                "Transform": {
+                    "position": [
+                        1.12,
+                        1.777,
+                        -2.91,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.21,
+                        0.075,
+                        0.21,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081da",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern cap",
+                "Transform": {
+                    "position": [
+                        1.12,
+                        2.062,
+                        -2.91,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.21,
+                        0.075,
+                        0.21,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081db",
+            parent: None,
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Mill lantern bracket",
+                "Transform": {
+                    "position": [
+                        1.12,
+                        2.11,
+                        -2.97,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.074,
+                        0.074,
+                        0.24,
                     ],
                 },
             },

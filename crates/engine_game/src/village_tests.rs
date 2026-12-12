@@ -351,3 +351,52 @@ fn village_chatter_changes_after_nightfall() -> Result<()> {
     run.check_node("night");
     Ok(())
 }
+
+#[test]
+fn village_look_follows_the_clock_and_survives_toggling_scenes_and_slots() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store.clone())?;
+    let look = |r: &Run| Ok::<_, anyhow::Error>(r.scene().post_process(r.entity("Chase camera")?));
+
+    let day = look(&run)?.context("outdoor camera look")?;
+    let day_grade = day.grading.context("outdoor grading")?;
+    let day_fog = day.fog.context("outdoor fog")?;
+    assert!(day.bloom.is_some());
+
+    for _ in 0..10 {
+        run.tap(Key::BracketRight)?;
+    }
+    let sunset = look(&run)?.context("sunset camera look")?;
+    assert!(sunset.grading.context("sunset grading")?.temperature > day_grade.temperature);
+    for _ in 0..5 {
+        run.tap(Key::BracketRight)?;
+    }
+    let night = look(&run)?.context("night camera look")?;
+    assert!(night.grading.context("night grading")?.temperature < day_grade.temperature);
+    assert!(night.fog.context("night fog")?.density > day_fog.density);
+
+    run.tap(Key::F6)?;
+    assert_eq!(look(&run)?, None);
+    run.use_target("Mill entrance", 1.2)?;
+    run.check_scene(village::MILL);
+    assert_eq!(look(&run)?, None, "F6 applies across the door");
+    run.tap(Key::F6)?;
+    let inside = look(&run)?.context("mill camera look")?;
+    assert!(inside.fog.is_none() && inside.bloom.is_none());
+    assert_ne!(inside.grading, night.grading);
+
+    run.tap(Key::F5)?;
+    run.tap(Key::F6)?;
+    assert_eq!(look(&run)?, None);
+    drop(run);
+    let mut run = Run::open(&project, store)?;
+    run.tap(Key::F9)?;
+    run.check_scene(village::MILL);
+    assert_eq!(look(&run)?, Some(inside));
+    run.use_target("Mill exit", -1.32)?;
+    run.check_scene(village::STREET);
+    assert_eq!(look(&run)?, Some(night));
+    Ok(())
+}

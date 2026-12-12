@@ -6,10 +6,10 @@ use anyhow::{Context, Result};
 use engine_assets::{AssetServer, GltfModel, Handle};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
-    Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
-    ColliderComponent, ComponentRegistry, Entity, Interactable, Interactor, LightComponent,
-    MeshComponent, Resident, Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext,
-    Tag, Transform, Uuid, Waypoint,
+    Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
+    CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, Entity, Fog,
+    Interactable, Interactor, LightComponent, MeshComponent, PostProcess, Resident, Scene,
+    SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Transform, Uuid, Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -35,6 +35,7 @@ enum Mat {
     Foliage,
     Leaf,
     Teal,
+    Lantern,
 }
 use Mat::*;
 
@@ -186,6 +187,37 @@ impl<'a> Builder<'a> {
                 ..Default::default()
             },
         )?;
+        let post = if mill {
+            PostProcess {
+                grading: Some(ColorGrading {
+                    temperature: 0.13,
+                    tint: 0.035,
+                    saturation: 0.91,
+                    contrast: 1.06,
+                }),
+                ..Default::default()
+            }
+        } else {
+            PostProcess {
+                bloom: Some(Bloom {
+                    threshold: 0.53,
+                    knee: 0.42,
+                    intensity: 0.12,
+                    radius: 1.1,
+                }),
+                fog: Some(Fog {
+                    color: [0.26, 0.40, 0.50],
+                    density: 0.042,
+                    start: 5.0,
+                }),
+                grading: Some(ColorGrading {
+                    temperature: 0.08,
+                    saturation: 1.04,
+                    ..Default::default()
+                }),
+            }
+        };
+        self.scene.set_post_process(camera, post)?;
         self.scene.set_script(camera, script)?;
         self.scene.set_audio_listener(camera, AudioListener)?;
         Ok(())
@@ -670,6 +702,29 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
         false,
     )?;
     b.sun_and_ui("street")?;
+    // Append fixtures so pre-existing authored UUIDs stay stable.
+    for x in [-1.12, 1.12] {
+        b.trim(
+            "Mill lantern glass",
+            [x, 1.92, -2.91],
+            [0.16, 0.23, 0.16],
+            Lantern,
+        )?;
+        for y in [1.777, 2.062] {
+            b.trim(
+                "Mill lantern cap",
+                [x, y, -2.91],
+                [0.21, 0.075, 0.21],
+                Slate,
+            )?;
+        }
+        b.trim(
+            "Mill lantern bracket",
+            [x, 2.11, -2.97],
+            [0.074, 0.074, 0.24],
+            Slate,
+        )?;
+    }
     b.file()
 }
 

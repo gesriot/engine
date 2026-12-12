@@ -22,6 +22,7 @@ COLORS = [
     ("Alder", (0.18, 0.40, 0.16)),
     ("Light leaves", (0.34, 0.51, 0.132)),
     ("Painted teal", (0.035, 0.33, 0.26)),
+    ("Lantern glass", (0.76, 0.34, 0.073)),
 ]
 
 
@@ -63,7 +64,7 @@ def make_palette():
     )
 
     def material(name, rgb):
-        return {
+        result = {
             "name": name,
             "pbrMetallicRoughness": {
                 "baseColorFactor": [*rgb, 1],
@@ -72,8 +73,14 @@ def make_palette():
             },
         }
 
+        if name == "Lantern glass":
+            result["emissiveFactor"] = [1, 0.61, 0.27]
+            result["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": 2.5}}
+        return result
+
     doc = {
         "asset": {"version": "2.0", "generator": "Alderbrook CC0 palette and gable"},
+        "extensionsUsed": ["KHR_materials_emissive_strength"],
         "scene": 0,
         "scenes": [{"nodes": [0, 1]}],
         "nodes": [{"mesh": 0}, {"mesh": 1}],

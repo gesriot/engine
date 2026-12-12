@@ -14,6 +14,7 @@
             "menu": [Key("Escape")],
             "journal": [Key("Tab")],
             "advance_hour": [Key("BracketRight")],
+            "compare_look": [Key("F6")],
         },
         axes: {
             "move_x": Keys(negative: "A", positive: "D"),

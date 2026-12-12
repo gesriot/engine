@@ -324,7 +324,11 @@ Open `village.exe` on Windows or `village.app` on macOS 14.2+ in
 directory matters. The player needs no Rust, Cargo, or editor. `BUILD.txt`
 records the engine revision, target triple, and build date. The package also
 contains the engine license, separately from any project license. With no console,
-look for `runtime.log` in the game's [system data directory](#open-or-create-a-project); saves and player settings are not included in the exported folder.
+look for `runtime.log` in the game's [system data directory](#open-or-create-a-project).
+At startup, the previous log becomes `runtime.prev.log`; only those two
+generations are kept. macOS displays the project name (Alderbrook), while the
+app and executable filenames use the project id (`village`). Saves and player
+settings are not included in the exported folder.
 
 An existing output is never replaced by default. To rebuild an export,
 pass `--force`; the destination must contain a matching export marker. Do not
@@ -342,7 +346,26 @@ reports an unrecognized app, verify the publisher/source before choosing
 override malware warnings; managed policy may require a signed build.
 
 In the village, use WASD and mouse to move, E to interact, Tab for the journal,
-and Escape for the pause menu. Start with Elin by the notice board.
+and Escape for the pause menu. Start with Elin by the notice board. **F6**
+compares the camera's stylized look with the baseline, and **]** advances the
+clock an hour to show the warmer evening and cooler, foggier night.
+
+### Camera post-processing
+
+Add **PostProcess** to a camera in the Inspector and enable Bloom, Fog,
+and Grading independently. Put it in a camera prefab to share a look across
+scenes. In Edit, the toolbar's **Post** toggle previews the first scene
+camera's look without moving the editor camera or changing the scene.
+A camera with no effects uses the baseline; the game UI is composed afterward.
+
+Lua returns the camera's settings with `camera:post_process()`, or `nil`
+if no component exists. Changes are saved with the scene snapshot:
+
+```luau
+camera:set_post_process({ grading = { temperature = 0.18 }, fog = { density = 0.04 } })
+camera:set_post_process({ fog = false }) -- keep bloom and grading
+camera:set_post_process(nil)             -- remove the component
+```
 
 `--stats` logs FPS and frame timings after 60 presented frames; `--frames N`
 can also limit the run for repeatable measurements. See
