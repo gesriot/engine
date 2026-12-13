@@ -145,6 +145,7 @@ pub struct PbrTarget<'a> {
     pub(crate) view: &'a wgpu::TextureView,
     pub(crate) size: [u32; 2],
     pub(crate) format: wgpu::TextureFormat,
+    pub(crate) transparent: bool,
 }
 
 impl<'a> From<&'a ViewportTarget> for PbrTarget<'a> {
@@ -153,6 +154,7 @@ impl<'a> From<&'a ViewportTarget> for PbrTarget<'a> {
             view: target.color_view(),
             size: target.size(),
             format: wgpu::TextureFormat::Rgba8Unorm,
+            transparent: false,
         }
     }
 }
@@ -163,6 +165,7 @@ impl<'a> From<&'a WindowFrame> for PbrTarget<'a> {
             view: frame.view(),
             size: frame.size(),
             format: frame.format(),
+            transparent: false,
         }
     }
 }
@@ -176,6 +179,7 @@ impl<'a> PbrTarget<'a> {
             view,
             size: [texture.width(), texture.height()],
             format: texture.format(),
+            transparent: false,
         }
     }
 }
@@ -697,7 +701,7 @@ impl ScenePipelines {
 struct ToneMap {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    pipelines: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
 }
 
 impl ToneMap {
@@ -726,38 +730,43 @@ impl ToneMap {
         target: PbrTarget<'_>,
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
-        let pipeline = self.pipelines.entry(target.format).or_insert_with(|| {
-            let entry = if target.format.is_srgb() {
-                "fs_srgb_attachment"
-            } else {
-                "fs_gamma_output"
-            };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("tone map to final color attachment"),
-                layout: Some(&self.layout),
-                vertex: wgpu::VertexState {
-                    module: &self.shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target.format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        });
+        let pipeline = self
+            .pipelines
+            .entry((target.format, target.transparent))
+            .or_insert_with(|| {
+                let entry = if target.transparent {
+                    "fs_transparent_icon"
+                } else if target.format.is_srgb() {
+                    "fs_srgb_attachment"
+                } else {
+                    "fs_gamma_output"
+                };
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("tone map to final color attachment"),
+                    layout: Some(&self.layout),
+                    vertex: wgpu::VertexState {
+                        module: &self.shader,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &self.shader,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: target.format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ACES fitted tone map"),
             timestamp_writes,
@@ -1425,7 +1434,11 @@ impl PbrRenderer {
                     depth_slice: None,
                     resolve_target: resolve.then_some(&hdr.resolved),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(if frame.target.transparent {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            wgpu::Color::BLACK
+                        }),
                         store: if resolve {
                             wgpu::StoreOp::Discard
                         } else {
@@ -1466,10 +1479,12 @@ impl PbrRenderer {
                 &self.frame_group,
                 &environment.baked.bind_group,
             );
-            pass.set_pipeline(&self.pipelines.sky);
-            pass.set_bind_group(0, &self.frame_group, &[]);
-            pass.set_bind_group(1, &environment.baked.bind_group, &[]);
-            pass.draw(0..3, 0..1);
+            if !frame.target.transparent {
+                pass.set_pipeline(&self.pipelines.sky);
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_bind_group(1, &environment.baked.bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
             if frame.settings.grid {
                 pass.set_pipeline(&self.pipelines.grid);
                 pass.set_bind_group(0, &self.frame_group, &[]);

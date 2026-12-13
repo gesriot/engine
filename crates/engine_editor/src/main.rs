@@ -491,6 +491,17 @@ impl EditorWindow {
                 first_pass = false;
             }
         });
+        if let Some(request) = state.items.take_icon_request() {
+            let result = request.generate(
+                state.assets.root(),
+                &self.gpu.adapter,
+                &self.gpu.device,
+                &self.gpu.queue,
+            );
+            if state.items.icon_finished(request, result) {
+                state.asset_browser.refresh();
+            }
+        }
         let viewport_visible = !interaction.pixels.contains(&0);
         self.viewport_rect = interaction.rect.filter(|_| viewport_visible);
         if viewport_visible && interaction.navigation.start_flight {
@@ -1135,6 +1146,10 @@ impl ApplicationHandler for EditorApp {
 
 fn run() -> Result<()> {
     let launch = Launch::parse(env::args_os().skip(1))?;
+    let generate_icon = match &launch {
+        Launch::GenerateItemIcon { id, .. } => Some(id.clone()),
+        _ => None,
+    };
     let log_buffer = logging::install(512).context("installing tracing")?;
     let Some(project) = launch.open()? else {
         return Ok(());
@@ -1145,6 +1160,10 @@ fn run() -> Result<()> {
         user_config_dir = %project.config_dir().display(),
         "Opening project"
     );
+    if let Some(id) = generate_icon {
+        inspector::items::generate_cli(&project, &id)?;
+        return Ok(());
+    }
     let ui_report = engine_localization::validate_project_ui(
         project.root(),
         project.languages(),

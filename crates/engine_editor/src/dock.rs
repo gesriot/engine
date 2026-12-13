@@ -396,6 +396,7 @@ impl EditorDock {
             dialogue: &mut self.dialogue,
             dialogue_visible: false,
             focus_dialogue: false,
+            focus_item: false,
             prefab_drop: &mut self.prefab_drop,
             focus_blueprint: false,
         };
@@ -418,6 +419,7 @@ impl EditorDock {
         for (requested, tab) in [
             (viewer.focus_blueprint, Tab::Blueprint),
             (viewer.focus_dialogue, Tab::Dialogue),
+            (viewer.focus_item, Tab::Inspector),
         ] {
             if requested && let Some(path) = self.state.find_tab(&tab) {
                 if let Err(error) = self.state.set_active_tab(path) {
@@ -461,6 +463,14 @@ impl EditorDock {
                         viewer.editor.asset_browser.refresh();
                     }
                 }
+                Some(Tab::Inspector)
+                    if viewer.editor.mode() == EditorMode::Edit && viewer.item_inspector_open() =>
+                {
+                    let root = viewer.editor.asset_browser.root();
+                    if viewer.editor.items.save(root) {
+                        viewer.editor.asset_browser.refresh();
+                    }
+                }
                 _ if viewer.editor.mode() == EditorMode::Edit => {
                     action = Some(crate::toolbar::Action::Save);
                 }
@@ -488,7 +498,16 @@ impl EditorDock {
             && let Some(redo) =
                 history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
         {
-            let _ = viewer.editor.undo_or_redo(redo);
+            if viewer.item_inspector_open()
+                && self
+                    .state
+                    .find_active_focused()
+                    .is_some_and(|(_, tab)| *tab == Tab::Inspector)
+            {
+                viewer.editor.items.history(redo);
+            } else {
+                let _ = viewer.editor.undo_or_redo(redo);
+            }
         }
         let drop_button = viewer.gizmo.take_drop_request();
         if ui.ctx().current_pass_index() == 0 && viewer.editor.mode() == EditorMode::Edit {
@@ -532,10 +551,29 @@ struct Viewer<'a> {
     dialogue: &'a mut DialogueEditor,
     dialogue_visible: bool,
     focus_dialogue: bool,
+    focus_item: bool,
     prefab_drop: &'a mut Option<(engine_assets::AssetPath, Vec2)>,
     focus_blueprint: bool,
     viewport_texture: TextureId,
     input: ViewportInput,
+}
+
+impl Viewer<'_> {
+    fn item_inspector_open(&self) -> bool {
+        self.editor.selected.is_none() && self.editor.items.is_open()
+    }
+
+    fn inspect_item(&mut self, address: Option<engine_assets::AssetPath>) {
+        if self.editor.mode() != EditorMode::Edit {
+            return;
+        }
+        if let Err(error) = self.editor.set_selection(Vec::new()) {
+            tracing::error!(%error, "Could not clear entity selection");
+            return;
+        }
+        self.editor.items.open(self.editor.assets.root(), address);
+        self.focus_item = true;
+    }
 }
 
 impl TabViewer for Viewer<'_> {
@@ -598,6 +636,14 @@ impl TabViewer for Viewer<'_> {
                             self.dialogue.open(project, address);
                             self.focus_dialogue = true;
                         }
+                        None
+                    }
+                    Some(AssetAction::OpenItem(address)) => {
+                        self.inspect_item(Some(address));
+                        None
+                    }
+                    Some(AssetAction::NewItem) => {
+                        self.inspect_item(None);
                         None
                     }
                     Some(AssetAction::NewDialogue) => {

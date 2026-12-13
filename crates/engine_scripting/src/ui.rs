@@ -1,9 +1,15 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_assets::AssetPath;
+use engine_localization::LocArgs;
 use engine_scene::Uuid;
-use engine_ui::{Panel, UiEvent, UiEvents, UiModel, Widget};
-use mlua::{Lua, UserData, UserDataMethods};
+use engine_ui::{ItemGridItem, Panel, UiEvent, UiEvents, UiModel, Widget};
+use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataMethods};
+
+use crate::{
+    api::with_context,
+    inventory_api::{InventoryHandle, stack_table},
+};
 
 static HOOK_TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -132,6 +138,81 @@ impl PanelHandle {
         })
     }
 
+    fn item_grid(
+        &self,
+        lua: &Lua,
+        id: String,
+        inventory: AnyUserData,
+        options: Option<Table>,
+    ) -> mlua::Result<Option<Table>> {
+        let inventory = inventory.borrow::<InventoryHandle>()?.clone();
+        let (columns, cell_size, tooltip) = if let Some(options) = options {
+            (
+                options.raw_get::<Option<usize>>("columns")?.unwrap_or(4),
+                options.raw_get::<Option<f32>>("cell_size")?.unwrap_or(48.0),
+                options.raw_get::<Option<Function>>("tooltip")?,
+            )
+        } else {
+            (4, 48.0, None)
+        };
+        let (stacks, mut items) = with_context(lua, |ctx| {
+            let inventory = inventory.snapshot(ctx).map_err(mlua::Error::external)?;
+            let mut items = Vec::with_capacity(inventory.stacks.len());
+            let args = LocArgs::new();
+            for stack in &inventory.stacks {
+                let definition = ctx.game.items.get(&stack.id).ok_or_else(|| {
+                    mlua::Error::runtime(format!("item_grid has an unknown item {:?}", stack.id))
+                })?;
+                let mut localized = |key: &str| {
+                    ctx.presentation.localization.as_mut().map_or_else(
+                        || format!("⟦{key}⟧"),
+                        |localization| localization.translate(key, &args),
+                    )
+                };
+                items.push(ItemGridItem {
+                    item_id: stack.id.clone(),
+                    count: stack.count,
+                    name: localized(&definition.name),
+                    description: localized(&definition.description),
+                    icon: definition.icon.parse().map_err(mlua::Error::external)?,
+                    tooltip: None,
+                });
+            }
+            Ok((inventory.stacks, items))
+        })?;
+        // Lua may itself call Inventory and Loc from a custom tooltip. Do
+        // not keep the simulation or widget model borrowed across the callback.
+        if let Some(tooltip) = tooltip {
+            for (stack, item) in stacks.iter().zip(&mut items) {
+                item.tooltip = tooltip.call::<Option<String>>(stack_table(lua, stack)?)?;
+            }
+        }
+        let event = self.widget(
+            lua,
+            |_| Widget::ItemGrid {
+                id: id.clone(),
+                items,
+                columns,
+                cell_size,
+            },
+            Some(&id),
+        )?;
+        let Some(UiEvent::ItemTransfer(transfer)) = event else {
+            return Ok(None);
+        };
+        if !stacks.get(transfer.index).is_some_and(|row| {
+            row.id == transfer.item_id && transfer.count > 0 && row.count >= transfer.count
+        }) {
+            return Ok(None);
+        }
+        let value = lua.create_table_with_capacity(0, 4)?;
+        value.raw_set("from", transfer.from.widget)?;
+        value.raw_set("to", transfer.to.widget)?;
+        value.raw_set("index", transfer.index + 1)?;
+        value.raw_set("count", transfer.count)?;
+        Ok(Some(value))
+    }
+
     fn add(&self, lua: &Lua, widget: Widget) -> mlua::Result<()> {
         self.widget(lua, |_| widget, None).map(|_| ())
     }
@@ -218,6 +299,12 @@ impl UserData for PanelHandle {
             },
         );
         methods.add_method(
+            "item_grid",
+            |lua, this, (id, inventory, options): (String, AnyUserData, Option<Table>)| {
+                this.item_grid(lua, id, inventory, options)
+            },
+        );
+        methods.add_method(
             "progress",
             |lua, this, (value, label): (f32, Option<String>)| {
                 this.add(lua, Widget::Progress { value, label })
@@ -259,6 +346,98 @@ mod tests {
     use super::*;
 
     const OWNER: Uuid = Uuid::from_u128(42);
+
+    #[test]
+    fn item_grid_localizes_and_delivers_only_fresh_transfer_events() -> anyhow::Result<()> {
+        use engine_gameplay::ItemCatalog;
+        use engine_ui::{ItemTransfer, WidgetId};
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir_all(root.join("items"))?;
+        fs::create_dir_all(root.join("locales/en"))?;
+        fs::write(
+            root.join("locales/en/items.ftl"),
+            "ribbon-name = Ribbon\nribbon-desc = A red ribbon\n",
+        )?;
+        fs::write(
+            root.join("items/ribbon.item.ron"),
+            r#"(
+            name: "ribbon-name", description: "ribbon-desc",
+            icon: "items/ribbon.png", world: "prefabs/ribbon.prefab.ron", stack: 8,
+            props: {"weight": Number(0.25)},
+        )"#,
+        )?;
+        let lua = Lua::new();
+        crate::api::install_api(&lua)?;
+        let mut context = crate::ScriptContext::new(engine_scene::Scene::new());
+        context.game.items = ItemCatalog::read(root)?;
+        context
+            .game
+            .inventories
+            .get_mut("player")
+            .expect("Player is always initialized")
+            .add("ribbon", 2, None, 8)?;
+        let language = "en".parse()?;
+        let (locale, _) = engine_localization::Localization::load(
+            root,
+            std::slice::from_ref(&language),
+            &language,
+        );
+        context.presentation.localization = Some(locale);
+        lua.set_app_data(Some(context));
+        let owner = Uuid::from_u128(19);
+        let id = |name: &str| WidgetId {
+            owner,
+            panel: "bag".into(),
+            widget: name.into(),
+        };
+        for (item_id, valid) in [("ribbon", true), ("absent", false)] {
+            let mut events = UiEvents::default();
+            events.insert(
+                id("player"),
+                UiEvent::ItemTransfer(ItemTransfer {
+                    from: id("player"),
+                    to: id("chest"),
+                    index: 0,
+                    count: 2,
+                    item_id: item_id.into(),
+                }),
+            );
+            lua.set_app_data(UiFrame::new(events));
+            let ui = UiHandle::begin(&lua, owner)?;
+            lua.globals().raw_set("ui", ui)?;
+            lua.globals().raw_set("valid", valid)?;
+            lua.load(
+                r#"
+                local panel = ui:panel("bag", "center")
+                local event = panel:item_grid("player", Inventory.game("player"), {
+                    tooltip = function(stack) return tostring(Items.get(stack.id).props.weight) end,
+                })
+                if valid then
+                    assert(event.from == "player" and event.to == "chest"
+                        and event.index == 1 and event.count == 2)
+                else
+                    assert(event == nil)
+                end
+            "#,
+            )
+            .exec()?;
+            UiHandle::end(&lua, true);
+            let model = lua
+                .remove_app_data::<UiFrame>()
+                .expect("fixture UI frame")
+                .finish();
+            let Widget::ItemGrid { items, .. } = &model.panels()[0].widgets()[0] else {
+                panic!("expected an item grid")
+            };
+            assert_eq!(items[0].name, "Ribbon");
+            assert_eq!(items[0].description, "A red ribbon");
+            assert_eq!(items[0].tooltip.as_deref(), Some("0.25"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn ui_replays_framed_events_once_and_updates_declaration() -> anyhow::Result<()> {

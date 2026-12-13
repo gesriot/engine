@@ -13,6 +13,8 @@ use crate::state::EditorState;
 
 mod animation;
 mod day_cycle;
+mod item_components;
+pub(crate) mod items;
 mod navigation;
 mod post_process;
 mod script_props;
@@ -24,7 +26,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 21],
+    entries: [InspectorEntry; 23],
 }
 
 impl Default for InspectorRegistry {
@@ -50,6 +52,14 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "MeshComponent",
                     draw: draw_mesh,
+                },
+                InspectorEntry {
+                    name: "Inventory",
+                    draw: item_components::draw_inventory,
+                },
+                InspectorEntry {
+                    name: "ItemPickup",
+                    draw: item_components::draw_pickup,
                 },
                 InspectorEntry {
                     name: "Terrain",
@@ -137,6 +147,8 @@ pub(crate) struct InspectorSession {
     waypoint_name: Option<(Uuid, String, String)>,
     resident_schedule: Option<(Uuid, String, String)>,
     day_cycle: Option<day_cycle::Draft>,
+    inventory: Option<item_components::StacksDraft>,
+    pickup: Option<item_components::StacksDraft>,
 }
 
 #[derive(Default)]
@@ -238,12 +250,23 @@ enum Update {
     PostProcess(PostProcess),
     Light(LightComponent),
     DayCycle(DayCycle),
+    Inventory(engine_scene::Inventory),
+    ItemPickup(engine_scene::ItemPickup),
     Mesh(ron::Value),
     Environment(ron::Value),
     EnvironmentIntensity(f32),
 }
 
 pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
+    if state.selected.is_none() && state.items.is_open() {
+        let mut items = std::mem::take(&mut state.items);
+        let saved = items.show(ui, state.assets.root(), state.scene(), state.mode());
+        state.items = items;
+        if saved {
+            state.asset_browser.refresh();
+        }
+        return;
+    }
     let Some(uuid) = state.selected else {
         ui.weak("Select an entity in Hierarchy.");
         return;
@@ -271,8 +294,14 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
             .map(|entry| entry.type_name())
             .collect::<Vec<_>>();
         let mut add = None;
+        let mut add_pickup = None;
         ui.menu_button("Add Component", |ui| {
             for &name in &names {
+                if matches!(name, "Inventory" | "ItemPickup")
+                    && state.mode() != crate::state::EditorMode::Edit
+                {
+                    continue;
+                }
                 if name == "Terrain" {
                     // New Terrain chooses the required asset and its grid settings.
                     continue;
@@ -294,6 +323,12 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                 {
                     continue;
                 }
+                if name == "ItemPickup" {
+                    if state.mode() == crate::state::EditorMode::Edit {
+                        add_pickup = item_components::choose_pickup(ui, state.assets.root());
+                    }
+                    continue;
+                }
                 if ui.button(name).clicked() {
                     add = Some(name);
                     ui.close();
@@ -302,6 +337,9 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         });
         if let Some(name) = add {
             state.add_component(uuid, name)?;
+        }
+        if let Some(id) = add_pickup {
+            state.add_item_pickup(uuid, id)?;
         }
 
         let mut visited_edit = false;
@@ -320,7 +358,8 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                 ui.horizontal(|ui| {
                     ui.strong(entry.name);
                     let removable = entry.name != "Transform"
-                        && (entry.name != "DayCycle" || state.mode() == crate::state::EditorMode::Edit);
+                        && (!matches!(entry.name, "DayCycle" | "Inventory" | "ItemPickup")
+                            || state.mode() == crate::state::EditorMode::Edit);
                     remove = ui
                         .add_enabled(removable, egui::Button::new("Remove"))
                         .clicked();
@@ -350,6 +389,8 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::PostProcess(value) => state.scene_mut().set_post_process(entity, value)?,
                     Update::Light(value) => state.scene_mut().set_light(entity, value)?,
                     Update::DayCycle(value) => state.scene_mut().set_day_cycle(entity, value)?,
+                    Update::Inventory(value) => state.scene_mut().set_inventory(entity, value)?,
+                    Update::ItemPickup(value) => state.scene_mut().set_item_pickup(entity, value)?,
                     Update::Mesh(value) | Update::Environment(value) => {
                         state.deserialize(uuid, entry.name, &value)?
                     }

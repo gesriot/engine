@@ -64,7 +64,6 @@ impl ViewportTarget {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn color_texture(&self) -> &wgpu::Texture {
         &self.color
     }

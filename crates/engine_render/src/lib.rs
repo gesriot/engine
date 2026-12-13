@@ -32,6 +32,7 @@ mod gltf_tests;
 mod ibl;
 #[cfg(test)]
 mod ibl_tests;
+mod item_icon;
 #[cfg(test)]
 mod mirrored_tests;
 mod pbr;
@@ -64,6 +65,7 @@ pub use benchmark_support::{
 pub use culling::initialize_culling_workers;
 #[doc(hidden)]
 pub use frame_packing::{PackingCandidate, PackingFixture, PackingSample, PackingSortFixture};
+pub use item_icon::{ITEM_ICON_SIZE, render_item_icon};
 pub use pbr::{
     BufferPreparationTimings, PbrFrame, PbrRenderer, PbrTarget, RenderError, RenderStats,
     RenderTimings, ViewportCamera, ViewportSettings,

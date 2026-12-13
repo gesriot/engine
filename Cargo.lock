@@ -1027,6 +1027,7 @@ dependencies = [
  "engine_ui_egui",
  "fluent-syntax",
  "glam 0.32.1",
+ "image",
  "pollster",
  "ron",
  "tempfile",
@@ -1244,7 +1245,6 @@ dependencies = [
  "engine_ui",
  "image",
  "tempfile",
- "thiserror 2.0.21",
  "tracing",
  "uuid",
 ]

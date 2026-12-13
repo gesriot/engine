@@ -78,6 +78,7 @@ pub(crate) struct EditorState {
     pub(crate) components: ComponentRegistry,
     pub(crate) inspector: InspectorRegistry,
     pub(crate) inspector_session: InspectorSession,
+    pub(crate) items: crate::inspector::items::ItemsInspector,
     pub(crate) asset_browser: AssetBrowser,
     pub(crate) console: Console,
     pub(crate) logs: LogBuffer,
@@ -125,6 +126,7 @@ impl EditorState {
             components: ComponentRegistry::new(),
             inspector: InspectorRegistry::default(),
             inspector_session: InspectorSession::default(),
+            items: crate::inspector::items::ItemsInspector::default(),
             asset_browser,
             console: Console::default(),
             logs,
@@ -719,6 +721,39 @@ impl EditorState {
         let value = self
             .serialize(uuid, component)?
             .context("the inserted component must be serializable")?;
+        self.push(EditorCommand::AddComponent {
+            entity: uuid,
+            component,
+            value,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn add_item_pickup(&mut self, uuid: Uuid, id: String) -> Result<()> {
+        self.finish_edit()?;
+        ensure!(
+            self.mode() == EditorMode::Edit,
+            "item pickups are authored in Edit mode"
+        );
+        let entity = self.resolve(uuid)?;
+        ensure!(
+            self.scene()
+                .component::<engine_scene::ItemPickup>(entity)
+                .is_none(),
+            "entity already has an ItemPickup"
+        );
+        self.scene_mut().set_item_pickup(
+            entity,
+            engine_scene::ItemPickup(engine_scene::ItemStack {
+                id,
+                count: 1,
+                state: None,
+            }),
+        )?;
+        let component = "ItemPickup";
+        let value = self
+            .serialize(uuid, component)?
+            .context("serializing item pickup")?;
         self.push(EditorCommand::AddComponent {
             entity: uuid,
             component,

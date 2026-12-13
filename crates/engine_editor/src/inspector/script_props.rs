@@ -180,7 +180,7 @@ fn field_title(ui: &mut Ui, name: &str, overridden: bool) -> bool {
     .inner
 }
 
-fn draw_value(
+pub(super) fn draw_value(
     ui: &mut Ui,
     scene: &Scene,
     current: &ScriptPropValue,

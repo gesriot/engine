@@ -49,3 +49,16 @@ fn fs_srgb_attachment(@builtin(position) position: vec4<f32>) -> @location(0) ve
     // The sRGB surface attachment applies the transfer function on write.
     return vec4<f32>(map_hdr(position), 1.0);
 }
+
+// Offscreen item icons have no sky. The HDR resolve averages coverage and
+// blends several surfaces into premultiplied linear color. PNG stores straight
+// alpha; undo premultiplication before nonlinear exposure and gamma encoding.
+@fragment
+fn fs_transparent_icon(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let rgba = textureLoad(hdr_color, vec2<i32>(position.xy), 0);
+    if rgba.a <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let straight = clamp(aces_fitted(rgba.rgb / rgba.a), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(linear_to_srgb(straight), clamp(rgba.a, 0.0, 1.0));
+}

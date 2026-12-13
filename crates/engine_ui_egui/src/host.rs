@@ -5,9 +5,11 @@ use egui::{
     Frame, FullOutput, Id, Margin, Modifiers, PointerButton, RawInput, Sense, TextEdit, Theme,
     pos2, vec2,
 };
-use engine_ui::{Anchor, Panel, UiEvent, UiEvents, UiModel, UiTheme, Widget};
+use engine_ui::{Anchor, Panel, UiEvent, UiEvents, UiModel, UiTheme, Widget, WidgetId};
 
 use crate::{images::Images, input::apply_scale};
+
+mod item_grid;
 
 /// Device-level consumption from this presentation pass, to be applied before
 /// simulating the corresponding game frame.
@@ -106,6 +108,7 @@ impl UiHost {
     /// Clear widget focus before returning input to the game or editor.
     pub fn clear_focus(&self) {
         self.reset_input.set(true);
+        egui::DragAndDrop::clear_payload(&self.context);
         self.context.memory_mut(|memory| {
             if let Some(id) = memory.focused() {
                 memory.surrender_focus(id);
@@ -163,6 +166,7 @@ impl UiHost {
             },
         );
         let mut events = UiEvents::default();
+        let mut pending_transfer = None;
         let output = self.context.run_ui(raw, |ui| {
             for panel in model.panels() {
                 show_panel(
@@ -172,9 +176,13 @@ impl UiHost {
                     panel,
                     accepts_input,
                     &mut events,
+                    &mut pending_transfer,
                 );
             }
         });
+        if let Some(pending) = pending_transfer {
+            pending.deliver(model, &mut events);
+        }
         // A field can lose focus during the pass (for example on Enter or a
         // click elsewhere), but its input still must not leak into the game.
         let capture = UiCapture {
@@ -196,6 +204,7 @@ fn show_panel(
     panel: &Panel,
     accepts_input: bool,
     events: &mut UiEvents,
+    pending_transfer: &mut Option<item_grid::PendingTransfer>,
 ) {
     let (anchor, x, y) = match panel.anchor {
         Anchor::TopLeft => (Align2::LEFT_TOP, 1.0, 1.0),
@@ -255,10 +264,16 @@ fn show_panel(
                     .auto_shrink([panel.width.is_none(), true])
                     .show(ui, |ui| {
                         for widget in panel.widgets() {
-                            if let Some((id, event)) = show_widget(ui, images, widget)
-                                && interactive
+                            if let Some((id, event)) = show_widget(
+                                ui,
+                                images,
+                                panel,
+                                widget,
+                                interactive,
+                                pending_transfer,
+                            ) && interactive
                             {
-                                events.insert(panel.widget_id(id), event);
+                                events.insert(id, event);
                             }
                         }
                     });
@@ -266,18 +281,21 @@ fn show_panel(
         });
 }
 
-fn show_widget<'a>(
+fn show_widget(
     ui: &mut egui::Ui,
     images: &mut Images,
-    widget: &'a Widget,
-) -> Option<(&'a str, UiEvent)> {
+    panel: &Panel,
+    widget: &Widget,
+    interactive: bool,
+    pending_transfer: &mut Option<item_grid::PendingTransfer>,
+) -> Option<(WidgetId, UiEvent)> {
     match widget {
         Widget::Text(text) => {
             ui.label(text);
         }
         Widget::Button { id, label } => {
             if ui.push_id(id, |ui| ui.button(label)).inner.clicked() {
-                return Some((id, UiEvent::Click));
+                return Some((panel.widget_id(id), UiEvent::Click));
             }
         }
         Widget::Input { id, value, hint } => {
@@ -291,7 +309,7 @@ fn show_widget<'a>(
                 )
                 .changed()
             {
-                return Some((id, UiEvent::Text(value)));
+                return Some((panel.widget_id(id), UiEvent::Text(value)));
             }
         }
         Widget::TextArea {
@@ -321,7 +339,7 @@ fn show_widget<'a>(
                 })
                 .inner;
             if response.changed() {
-                return Some((id, UiEvent::Text(value)));
+                return Some((panel.widget_id(id), UiEvent::Text(value)));
             }
         }
         Widget::Image {
@@ -347,6 +365,24 @@ fn show_widget<'a>(
                     ],
                     ui.visuals().widgets.noninteractive.fg_stroke,
                 );
+            }
+        }
+        Widget::ItemGrid {
+            id,
+            items,
+            columns,
+            cell_size,
+        } => {
+            if let Some(transfer) = item_grid::show(
+                ui,
+                images,
+                panel.widget_id(id),
+                items,
+                *columns,
+                *cell_size,
+                interactive,
+            ) {
+                *pending_transfer = Some(transfer);
             }
         }
         Widget::Progress { value, label } => {
@@ -375,7 +411,7 @@ fn show_widget<'a>(
                 })
                 .inner;
             if let Some(value) = event {
-                return Some((id, UiEvent::Number(value)));
+                return Some((panel.widget_id(id), UiEvent::Number(value)));
             }
         }
     }

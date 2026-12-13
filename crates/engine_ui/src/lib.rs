@@ -2,5 +2,8 @@
 mod model;
 mod theme;
 
-pub use model::{Anchor, Panel, UiError, UiEvent, UiEvents, UiModel, Widget, WidgetId};
+pub use model::{
+    Anchor, ItemGridItem, ItemTransfer, Panel, UiError, UiEvent, UiEvents, UiModel, Widget,
+    WidgetId,
+};
 pub use theme::UiTheme;

@@ -388,3 +388,234 @@ fn text_area_keeps_keyboard_focus_for_enter_cyrillic_and_tab() -> anyhow::Result
     );
     Ok(())
 }
+
+fn item_grid_key(owner: uuid::Uuid, panel: &str, widget: &str) -> WidgetId {
+    WidgetId {
+        owner,
+        panel: panel.into(),
+        widget: widget.into(),
+    }
+}
+
+fn inventory_stack(item_id: &str, count: u32) -> engine_ui::ItemGridItem {
+    engine_ui::ItemGridItem {
+        item_id: item_id.into(),
+        count,
+        name: "Противовес".into(),
+        description: "Тяжелее, чем кажется.".into(),
+        icon: "counterweight.png".parse().expect("a relative PNG path"),
+        tooltip: Some("Вес: 2".into()),
+    }
+}
+
+fn inventories(
+    source: Option<(WidgetId, Vec<engine_ui::ItemGridItem>)>,
+    target: (WidgetId, Vec<engine_ui::ItemGridItem>),
+) -> anyhow::Result<UiModel> {
+    let mut model = UiModel::default();
+    for (entry, anchor) in [(source, Anchor::Left), (Some(target), Anchor::Right)] {
+        let Some((id, items)) = entry else { continue };
+        let mut panel = Panel::new(id.owner, id.panel, anchor, Some(140.0), false)?;
+        panel.add(Widget::ItemGrid {
+            id: id.widget,
+            items,
+            columns: 2,
+            cell_size: 48.0,
+        })?;
+        model.add(panel)?;
+    }
+    Ok(model)
+}
+
+fn grid_cell(host: &UiHost, id: &WidgetId, index: usize) -> anyhow::Result<Pos2> {
+    let response = host
+        .context()
+        .read_response(Id::new(("item-grid", id)).with(index))
+        .ok_or_else(|| anyhow::anyhow!("the item grid's cell {index} was not laid out"))?;
+    Ok(response.rect.center())
+}
+
+fn drag_inventory_stack(host: &mut UiHost, model: &UiModel, source: Pos2, target: Pos2) {
+    let press = present(
+        host,
+        raw(
+            vec![Event::PointerMoved(source), pointer(source, true)],
+            1.0,
+        ),
+        model,
+        1.0,
+        true,
+    );
+    assert!(press.events.is_empty());
+    let movement = present(
+        host,
+        raw(vec![Event::PointerMoved(target)], 1.0),
+        model,
+        1.0,
+        true,
+    );
+    assert!(movement.capture.pointer);
+    assert!(movement.events.is_empty());
+}
+
+#[test]
+fn item_grid_drag_works_both_ways_and_delivers_once_to_the_source() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([10, 250, 20, 255]))
+        .save(temp.path().join("counterweight.png"))?;
+    let mut host = UiHost::new(temp.path());
+    let left = item_grid_key(OWNER, "chest", "chest-items");
+    let right = item_grid_key(OWNER, "bag", "bag-items");
+    let model = inventories(
+        Some((
+            left.clone(),
+            vec![
+                inventory_stack("gear", 2),
+                inventory_stack("counterweight", 3),
+            ],
+        )),
+        (right.clone(), vec![inventory_stack("counterweight", 1)]),
+    )?;
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+
+    for (from, to, index, count) in [(&left, &right, 1, 3), (&right, &left, 0, 1)] {
+        let source = grid_cell(&host, from, index)?;
+        let target = grid_cell(&host, to, 1)?;
+        drag_inventory_stack(&mut host, &model, source, target);
+        let mut release = present(
+            &mut host,
+            raw(vec![pointer(target, false)], 1.0),
+            &model,
+            1.0,
+            true,
+        );
+        assert!(release.capture.pointer);
+        assert_eq!(release.events.take(to), None);
+        assert_eq!(
+            release.events.take(from),
+            Some(UiEvent::ItemTransfer(engine_ui::ItemTransfer {
+                from: (*from).clone(),
+                to: (*to).clone(),
+                index,
+                count,
+                item_id: "counterweight".into(),
+            }))
+        );
+        assert!(release.events.is_empty());
+        assert!(
+            present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true)
+                .events
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn item_grid_ignores_own_foreign_and_stale_drops_and_lost_focus() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let left = item_grid_key(OWNER, "chest", "source");
+    let right = item_grid_key(OWNER, "bag", "target");
+
+    for case in ["own", "foreign", "removed", "changed", "focus"] {
+        let mut host = UiHost::new(temp.path());
+        let mut dest = right.clone();
+        if case == "foreign" {
+            dest.owner = uuid::Uuid::from_u128(3);
+        }
+        let source_item = (left.clone(), vec![inventory_stack("counterweight", 4)]);
+        let target_items = (dest.clone(), Vec::new());
+        let model = inventories(Some(source_item), target_items.clone())?;
+        for _ in 0..3 {
+            let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+        }
+        let source = grid_cell(&host, &left, 0)?;
+        let target = grid_cell(&host, if case == "own" { &left } else { &dest }, 1)?;
+        drag_inventory_stack(&mut host, &model, source, target);
+        let release_model = match case {
+            "removed" => inventories(None, target_items)?,
+            "changed" => inventories(
+                Some((left.clone(), vec![inventory_stack("counterweight", 3)])),
+                target_items,
+            )?,
+            _ => model,
+        };
+
+        let release = present(
+            &mut host,
+            raw(vec![pointer(target, false)], 1.0),
+            &release_model,
+            1.0,
+            case != "focus",
+        );
+        assert!(release.events.is_empty(), "drop must be ignored: {case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn item_grid_click_selects_and_tab_moves_between_cells() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    let left = item_grid_key(OWNER, "chest", "source");
+    let right = item_grid_key(OWNER, "bag", "target");
+    let model = inventories(
+        Some((
+            left.clone(),
+            vec![
+                inventory_stack("counterweight", 1),
+                inventory_stack("gear", 2),
+            ],
+        )),
+        (right, Vec::new()),
+    )?;
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+    let center = grid_cell(&host, &left, 0)?;
+    let _ = present(
+        &mut host,
+        raw(
+            vec![Event::PointerMoved(center), pointer(center, true)],
+            1.0,
+        ),
+        &model,
+        1.0,
+        true,
+    );
+    let release = present(
+        &mut host,
+        raw(vec![pointer(center, false)], 1.0),
+        &model,
+        1.0,
+        true,
+    );
+    assert!(release.events.is_empty());
+    assert_eq!(item_grid::selected(host.context(), &left), Some(0));
+
+    let keyboard = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = present(
+        &mut host,
+        raw(vec![keyboard(egui::Key::Tab)], 1.0),
+        &model,
+        1.0,
+        true,
+    );
+    let _ = present(
+        &mut host,
+        raw(vec![keyboard(egui::Key::Enter)], 1.0),
+        &model,
+        1.0,
+        true,
+    );
+    assert_eq!(item_grid::selected(host.context(), &left), Some(1));
+    Ok(())
+}

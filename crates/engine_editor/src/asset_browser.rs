@@ -15,6 +15,8 @@ pub(crate) enum AssetAction {
     NewBlueprint,
     OpenDialogue(AssetPath),
     NewDialogue,
+    OpenItem(AssetPath),
+    NewItem,
 }
 
 /// A non-glTF Asset Browser row. glTF still uses the Hierarchy import
@@ -195,6 +197,19 @@ impl AssetBrowser {
         if ui.button("New Dialogue").clicked() {
             return Some(AssetAction::NewDialogue);
         }
+        let item = self
+            .selected()
+            .filter(|address| crate::inspector::items::is_item(address));
+        if ui
+            .add_enabled(item.is_some(), egui::Button::new("Inspect Item"))
+            .on_disabled_hover_text("Select an items/*.item.ron file.")
+            .clicked()
+        {
+            return item.cloned().map(AssetAction::OpenItem);
+        }
+        if ui.button("New Item").clicked() {
+            return Some(AssetAction::NewItem);
+        }
         None
     }
 
@@ -296,9 +311,11 @@ fn supported_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            ["ron", "luau", "glb", "gltf", "hdr", "ogg", "wav"]
-                .iter()
-                .any(|supported| extension.eq_ignore_ascii_case(supported))
+            [
+                "ron", "luau", "glb", "gltf", "hdr", "ogg", "wav", "png", "jpg", "jpeg",
+            ]
+            .iter()
+            .any(|supported| extension.eq_ignore_ascii_case(supported))
         })
 }
 

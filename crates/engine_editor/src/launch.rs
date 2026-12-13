@@ -6,6 +6,7 @@ use engine_project::Project;
 const USAGE: &str = "\
 Usage: engine_editor [--project DIR]
        engine_editor --new-project DIR --name NAME [--id ID]
+       engine_editor [--project DIR] --generate-item-icon ID
        engine_editor --help";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -17,6 +18,10 @@ pub(crate) enum Launch {
         name: String,
         id: Option<String>,
     },
+    GenerateItemIcon {
+        project: Option<PathBuf>,
+        id: String,
+    },
     Help,
 }
 
@@ -24,6 +29,7 @@ impl Launch {
     pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self> {
         let mut args = args.into_iter();
         let (mut project, mut new_project, mut name, mut id) = (None, None, None, None);
+        let mut generate = None;
         while let Some(flag) = args.next() {
             match flag.to_str() {
                 Some("-h" | "--help") => return Ok(Self::Help),
@@ -41,6 +47,13 @@ impl Launch {
                         "--new-project",
                     )?;
                 }
+                Some("--generate-item-icon") => {
+                    set_option(
+                        &mut generate,
+                        text_value(&mut args, "--generate-item-icon")?,
+                        "--generate-item-icon",
+                    )?;
+                }
                 Some("--name") => {
                     set_option(&mut name, text_value(&mut args, "--name")?, "--name")?;
                 }
@@ -52,8 +65,8 @@ impl Launch {
         }
         if let Some(directory) = new_project {
             ensure!(
-                project.is_none(),
-                "--project and --new-project are mutually exclusive"
+                project.is_none() && generate.is_none(),
+                "--new-project is mutually exclusive with --project and --generate-item-icon"
             );
             return Ok(Self::NewProject {
                 directory: directory.into(),
@@ -65,6 +78,12 @@ impl Launch {
             name.is_none() && id.is_none(),
             "--name and --id require --new-project"
         );
+        if let Some(id) = generate {
+            return Ok(Self::GenerateItemIcon {
+                project: project.map(PathBuf::from),
+                id,
+            });
+        }
         Ok(project.map_or(Self::Demo, |path| Self::Project(path.into())))
     }
 
@@ -76,6 +95,10 @@ impl Launch {
             }
             Self::Demo => Project::open_demo()?,
             Self::Project(path) => Project::open(path)?,
+            Self::GenerateItemIcon { project, .. } => match project {
+                Some(path) => Project::open(path)?,
+                None => Project::open_demo()?,
+            },
             Self::NewProject {
                 directory,
                 name,
@@ -116,6 +139,18 @@ mod tests {
     fn project_flags_preserve_unicode_and_spaces() -> Result<()> {
         assert_eq!(parse(&[])?, Launch::Demo);
         assert_eq!(parse(&["--help"])?, Launch::Help);
+        assert_eq!(
+            parse(&[
+                "--project",
+                "Город с мостом",
+                "--generate-item-icon",
+                "apple"
+            ])?,
+            Launch::GenerateItemIcon {
+                project: Some("Город с мостом".into()),
+                id: "apple".into()
+            }
+        );
         assert_eq!(
             parse(&["--project", "Город с мостом"])?,
             Launch::Project("Город с мостом".into())

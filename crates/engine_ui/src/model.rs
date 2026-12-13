@@ -51,6 +51,12 @@ pub enum UiError {
     SliderRange,
     #[error("text area needs between 1 and 64 visible rows")]
     TextAreaRows,
+    #[error("item grid needs between 1 and 16 columns")]
+    ItemGridColumns,
+    #[error("item grid cell size must be 20–160 logical points")]
+    ItemGridCellSize,
+    #[error("item grid entries must be nonempty stacks")]
+    EmptyItemStack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +64,30 @@ pub struct WidgetId {
     pub owner: Uuid,
     pub panel: String,
     pub widget: String,
+}
+
+/// A resolved, localized view of a stack. UI draws it without importing
+/// gameplay or interpreting any item properties.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemGridItem {
+    pub item_id: String,
+    pub count: u32,
+    pub name: String,
+    pub description: String,
+    pub icon: AssetPath,
+    pub tooltip: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemTransfer {
+    pub from: WidgetId,
+    pub to: WidgetId,
+    /// Zero-based index in the source grid's stack snapshot.
+    pub index: usize,
+    pub count: u32,
+    /// Source stack kind used to reject an event for a row that changed
+    /// before the game script receives it.
+    pub item_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +118,12 @@ pub enum Widget {
         value: f32,
         label: Option<String>,
     },
+    ItemGrid {
+        id: String,
+        items: Vec<ItemGridItem>,
+        columns: usize,
+        cell_size: f32,
+    },
     List(Vec<String>),
     Slider {
         id: String,
@@ -105,7 +141,8 @@ impl Widget {
             Self::Button { id, .. }
             | Self::Input { id, .. }
             | Self::TextArea { id, .. }
-            | Self::Slider { id, .. } => Some(id),
+            | Self::Slider { id, .. }
+            | Self::ItemGrid { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -118,6 +155,25 @@ impl Widget {
             }
             Self::TextArea { rows, .. } if !(1..=64).contains(rows) => {
                 return Err(UiError::TextAreaRows);
+            }
+            Self::ItemGrid {
+                items,
+                columns,
+                cell_size,
+                ..
+            } => {
+                if !(1..=16).contains(columns) {
+                    return Err(UiError::ItemGridColumns);
+                }
+                if !(20.0..=160.0).contains(cell_size) {
+                    return Err(UiError::ItemGridCellSize);
+                }
+                if items
+                    .iter()
+                    .any(|item| item.item_id.is_empty() || item.count == 0)
+                {
+                    return Err(UiError::EmptyItemStack);
+                }
             }
             Self::Progress { value, .. } => check_number(*value, "progress")?,
             Self::Slider {
@@ -241,6 +297,8 @@ pub enum UiEvent {
     Click,
     Text(String),
     Number(f32),
+    /// Delivered once, on the source widget. The host never applies a move.
+    ItemTransfer(ItemTransfer),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -321,6 +379,32 @@ mod tests {
         assert_eq!(model.add(main), Err(UiError::DuplicateId("main".into())));
         model.add(second)?;
         assert_eq!(model.panels().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn item_grid_rejects_bad_dimensions_and_empty_stacks() -> Result<(), UiError> {
+        let mut panel = Panel::new(Uuid::nil(), "inventory".into(), Anchor::Center, None, false)?;
+        let grid = |columns, cell_size, count| Widget::ItemGrid {
+            id: "bag".into(),
+            items: vec![ItemGridItem {
+                item_id: "gear".into(),
+                count,
+                name: "Gear".into(),
+                description: "A brass cog".into(),
+                icon: "gear.png".parse().expect("a relative PNG path"),
+                tooltip: None,
+            }],
+            columns,
+            cell_size,
+        };
+        assert_eq!(panel.add(grid(0, 48.0, 1)), Err(UiError::ItemGridColumns));
+        assert_eq!(
+            panel.add(grid(2, f32::NAN, 1)),
+            Err(UiError::ItemGridCellSize)
+        );
+        assert_eq!(panel.add(grid(2, 48.0, 0)), Err(UiError::EmptyItemStack));
+        panel.add(grid(4, 48.0, 3))?;
         Ok(())
     }
 
