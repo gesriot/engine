@@ -543,7 +543,12 @@ impl EditorWindow {
         {
             let selection = self
                 .pick_scene_hit(state, ray, true)
-                .and_then(|(entity, _)| state.scene().uuid(entity));
+                .and_then(|(entity, _)| {
+                    state
+                        .scene()
+                        .equipment_visual_owner(entity)
+                        .or_else(|| state.scene().uuid(entity))
+                });
             if let Err(error) = state.select_viewport(selection, interaction.pick_toggle) {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
             }

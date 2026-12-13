@@ -10,9 +10,9 @@ engine_assets.workspace = true
 engine_ui.workspace = true
 egui.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
 image.workspace = true
 tempfile.workspace = true
-uuid.workspace = true

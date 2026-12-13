@@ -67,6 +67,8 @@ pub struct Simulation {
     project: Option<project_play::ProjectPlay>,
     audio_output: Option<audio::AudioOutput>,
     equipment_visuals: crate::EquipmentVisuals,
+    #[cfg(test)]
+    use_fixture_clock: bool,
 }
 
 enum TickAssets<'a> {
@@ -94,6 +96,8 @@ impl Simulation {
             project: None,
             audio_output: None,
             equipment_visuals: crate::EquipmentVisuals::default(),
+            #[cfg(test)]
+            use_fixture_clock: true,
         }
     }
 
@@ -181,7 +185,24 @@ impl Simulation {
         self.tick_with_assets(raw_dt, TickAssets::ReadOnly(assets))
     }
 
+    #[cfg(test)]
+    pub(crate) fn use_real_script_clock(&mut self) {
+        self.use_fixture_clock = false;
+    }
+
     fn tick_with_assets(
+        &mut self,
+        raw_dt: Duration,
+        assets: TickAssets<'_>,
+    ) -> Result<(), SimulationError> {
+        #[cfg(test)]
+        if self.use_fixture_clock {
+            return engine_scripting::with_fixture_script_clock(|| self.tick_frame(raw_dt, assets));
+        }
+        self.tick_frame(raw_dt, assets)
+    }
+
+    fn tick_frame(
         &mut self,
         raw_dt: Duration,
         mut assets: TickAssets<'_>,

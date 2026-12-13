@@ -812,6 +812,7 @@ return { on_update = function(self, dt) while true do end end }
 "#,
     )?;
     let mut sim = Simulation::new(scene);
+    sim.use_real_script_clock();
     let (_, logs) = capture(|| {
         sim.tick(FRAME, &fixture.assets)?;
         sim.tick(FRAME, &fixture.assets)?;

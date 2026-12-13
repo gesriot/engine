@@ -13,6 +13,7 @@ use crate::state::EditorState;
 
 mod animation;
 mod day_cycle;
+mod equipment;
 mod item_components;
 pub(crate) mod items;
 mod navigation;
@@ -26,7 +27,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 23],
+    entries: [InspectorEntry; 24],
 }
 
 impl Default for InspectorRegistry {
@@ -104,6 +105,10 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "Animator",
                     draw: animation::draw_animator,
+                },
+                InspectorEntry {
+                    name: "Equipment",
+                    draw: equipment::draw,
                 },
                 InspectorEntry {
                     name: "BoneAttachment",
@@ -252,6 +257,7 @@ enum Update {
     DayCycle(DayCycle),
     Inventory(engine_scene::Inventory),
     ItemPickup(engine_scene::ItemPickup),
+    Equipment(engine_scene::Equipment),
     Mesh(ron::Value),
     Environment(ron::Value),
     EnvironmentIntensity(f32),
@@ -260,7 +266,13 @@ enum Update {
 pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
     if state.selected.is_none() && state.items.is_open() {
         let mut items = std::mem::take(&mut state.items);
-        let saved = items.show(ui, state.assets.root(), state.scene(), state.mode());
+        let saved = items.show(
+            ui,
+            state.assets.root(),
+            state.scene(),
+            state.mode(),
+            state.equipment_slots(),
+        );
         state.items = items;
         if saved {
             state.asset_browser.refresh();
@@ -297,8 +309,14 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         let mut add_pickup = None;
         ui.menu_button("Add Component", |ui| {
             for &name in &names {
-                if matches!(name, "Inventory" | "ItemPickup")
+                if matches!(name, "Inventory" | "ItemPickup" | "Equipment")
                     && state.mode() != crate::state::EditorMode::Edit
+                {
+                    continue;
+                }
+                if name == "Equipment"
+                    && (state.equipment_slots().is_empty()
+                        || animation::attachment_skin(state.scene(), &state.assets, uuid).is_none())
                 {
                     continue;
                 }
@@ -358,7 +376,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                 ui.horizontal(|ui| {
                     ui.strong(entry.name);
                     let removable = entry.name != "Transform"
-                        && (!matches!(entry.name, "DayCycle" | "Inventory" | "ItemPickup")
+                        && (!matches!(entry.name, "DayCycle" | "Inventory" | "ItemPickup" | "Equipment")
                             || state.mode() == crate::state::EditorMode::Edit);
                     remove = ui
                         .add_enabled(removable, egui::Button::new("Remove"))
@@ -391,6 +409,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::DayCycle(value) => state.scene_mut().set_day_cycle(entity, value)?,
                     Update::Inventory(value) => state.scene_mut().set_inventory(entity, value)?,
                     Update::ItemPickup(value) => state.scene_mut().set_item_pickup(entity, value)?,
+                    Update::Equipment(value) => state.scene_mut().set_equipment(entity, value)?,
                     Update::Mesh(value) | Update::Environment(value) => {
                         state.deserialize(uuid, entry.name, &value)?
                     }

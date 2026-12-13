@@ -245,13 +245,15 @@ impl Run {
                 .map(|panel| panel.widget_id(widget_id))
                 .context("visible inventory grid")
         };
-        let event = UiEvent::ItemTransfer(ItemTransfer {
+        let event = UiEvent::ItemTransfer(Box::new(ItemTransfer {
             from: find(from)?,
             to: find(to)?,
             item_id: id.into(),
             index,
             count,
-        });
+            equipment_source: None,
+            equipment_target: None,
+        }));
         self.ui(from.0, from.1, event)
     }
 

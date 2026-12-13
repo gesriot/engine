@@ -377,7 +377,29 @@ fn show_widget(
                 ui,
                 images,
                 panel.widget_id(id),
-                items,
+                item_grid::Cells::Inventory(items),
+                *columns,
+                *cell_size,
+                interactive,
+            ) {
+                *pending_transfer = Some(transfer);
+            }
+        }
+        Widget::EquipmentSlots {
+            id,
+            entity,
+            slots,
+            columns,
+            cell_size,
+        } => {
+            if let Some(transfer) = item_grid::show(
+                ui,
+                images,
+                panel.widget_id(id),
+                item_grid::Cells::Equipment {
+                    entity: *entity,
+                    slots,
+                },
                 *columns,
                 *cell_size,
                 interactive,

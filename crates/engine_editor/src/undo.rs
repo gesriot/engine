@@ -26,18 +26,19 @@ impl Placement {
                 .context("a parent must list its children")?;
             (
                 Some(uuid_for(scene, parent)?),
-                index_of(&children.0, entity)?,
+                index_of(scene, &children.0, entity)?,
             )
         } else {
-            (None, index_of(scene.roots(), entity)?)
+            (None, index_of(scene, scene.roots(), entity)?)
         };
         Ok(Self { parent, index })
     }
 }
 
-fn index_of(siblings: &[Entity], entity: Entity) -> Result<usize> {
+fn index_of(scene: &Scene, siblings: &[Entity], entity: Entity) -> Result<usize> {
     siblings
         .iter()
+        .filter(|&&other| scene.equipment_visual_owner(other).is_none())
         .position(|&other| other == entity)
         .context("an entity must appear once in its sibling list")
 }
@@ -48,7 +49,40 @@ pub(crate) fn place_entity(scene: &mut Scene, uuid: Uuid, placement: Placement) 
         .parent
         .map(|id| entity_for(scene, id))
         .transpose()?;
-    scene.set_parent_at_index(entity, parent, placement.index)?;
+    // History records authored sibling indices. Visible equipment geometry
+    // may appear or disappear between the edit and its Undo or Redo.
+    let index = {
+        let children = parent.and_then(|parent| scene.children(parent));
+        let siblings = match parent {
+            Some(_) => children
+                .as_ref()
+                .map_or(&[] as &[Entity], |children| &children.0),
+            None => scene.roots(),
+        };
+        let mut index = None;
+        let mut authored_count = 0;
+        let mut end = 0;
+        for (raw, &sibling) in siblings
+            .iter()
+            .filter(|&&sibling| sibling != entity)
+            .enumerate()
+        {
+            if scene.equipment_visual_owner(sibling).is_none() {
+                if authored_count == placement.index {
+                    index = Some(raw);
+                    break;
+                }
+                authored_count += 1;
+                end = raw + 1;
+            }
+        }
+        ensure!(
+            placement.index <= authored_count,
+            "saved authored sibling index is out of range"
+        );
+        index.unwrap_or(end)
+    };
+    scene.set_parent_at_index(entity, parent, index)?;
     Ok(())
 }
 
@@ -101,6 +135,9 @@ impl SubtreeSnapshot {
         let mut todo = vec![(entity_for(scene, root)?, None)];
         let mut nodes = Vec::new();
         while let Some((entity, parent)) = todo.pop() {
+            if scene.equipment_visual_owner(entity).is_some() {
+                continue;
+            }
             let uuid = uuid_for(scene, entity)?;
             let mut components = Vec::new();
             for entry in registry.entries() {

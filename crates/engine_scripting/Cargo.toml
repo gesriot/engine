@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+test-clock = []
+
 [dependencies]
 engine_localization.workspace = true
 engine_project.workspace = true

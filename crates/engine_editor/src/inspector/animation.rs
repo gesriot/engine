@@ -205,7 +205,7 @@ pub(super) fn draw_bone_attachment(
     Ok(edit)
 }
 
-fn attachment_skin<'a>(
+pub(super) fn attachment_skin<'a>(
     scene: &Scene,
     assets: &'a AssetServer,
     owner: Uuid,
@@ -238,6 +238,9 @@ fn draw_owner(ui: &mut Ui, state: &EditorState, entity: Uuid, selected: Uuid) ->
             }
             let mut nodes = scene.roots().iter().rev().copied().collect::<Vec<_>>();
             while let Some(node) = nodes.pop() {
+                if scene.equipment_visual_owner(node).is_some() {
+                    continue;
+                }
                 if let Some(owner) = scene.uuid(node)
                     && owner != entity
                     && attachment_skin(scene, &state.assets, owner).is_some()

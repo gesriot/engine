@@ -223,6 +223,9 @@ fn draw_entity(ui: &mut Ui, scene: &Scene, selected: Option<Uuid>) -> Option<Scr
             }
             let mut nodes = scene.roots().iter().rev().copied().collect::<Vec<_>>();
             while let Some(entity) = nodes.pop() {
+                if scene.equipment_visual_owner(entity).is_some() {
+                    continue;
+                }
                 if let Some(uuid) = scene.uuid(entity) {
                     let label = entity_label(scene, uuid);
                     if ui

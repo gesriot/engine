@@ -2,6 +2,27 @@ use std::{cell::Cell, io, rc::Rc, time::Duration};
 
 use mlua::{Lua, VmState};
 
+#[cfg(feature = "test-clock")]
+thread_local! {
+    static FIXTURE_CLOCK: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+/// Drive deadline checks with deterministic time in an explicitly scoped
+/// fixture. Native CPU time remains the default, including in all binaries.
+#[cfg(feature = "test-clock")]
+#[doc(hidden)]
+pub fn with_fixture_script_clock<T>(run: impl FnOnce() -> T) -> T {
+    struct RestoreFixtureClock(Option<Duration>);
+    impl Drop for RestoreFixtureClock {
+        fn drop(&mut self) {
+            FIXTURE_CLOCK.set(self.0);
+        }
+    }
+
+    let _restore = RestoreFixtureClock(FIXTURE_CLOCK.replace(Some(Duration::ZERO)));
+    run()
+}
+
 const HOOK_BUDGET: Duration = Duration::from_millis(100);
 const MODULE_BUDGET: Duration = Duration::from_secs(2);
 
@@ -63,6 +84,13 @@ impl ExecutionBudget {
         #[cfg(test)]
         if let Some(time) = &self.time {
             return Ok(time.get());
+        }
+        #[cfg(feature = "test-clock")]
+        if let Some(time) = FIXTURE_CLOCK.get() {
+            // Still interrupt runaway scripts; a slow native fixture query
+            // has the same cost as a fast one in commands between checks.
+            FIXTURE_CLOCK.set(Some(time + Duration::from_micros(1)));
+            return Ok(time);
         }
         thread_cpu_time().map_err(|error| mlua::Error::external(ThreadClockError(error)))
     }

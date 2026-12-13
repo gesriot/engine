@@ -466,10 +466,7 @@ impl EditorDock {
                 Some(Tab::Inspector)
                     if viewer.editor.mode() == EditorMode::Edit && viewer.item_inspector_open() =>
                 {
-                    let root = viewer.editor.asset_browser.root();
-                    if viewer.editor.items.save(root) {
-                        viewer.editor.asset_browser.refresh();
-                    }
+                    viewer.editor.save_item_asset();
                 }
                 _ if viewer.editor.mode() == EditorMode::Edit => {
                     action = Some(crate::toolbar::Action::Save);

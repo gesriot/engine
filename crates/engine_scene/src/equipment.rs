@@ -35,7 +35,8 @@ pub type EquipmentSlots = BTreeMap<String, EquippedItem>;
 pub struct Equipment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    // Keep an explicit empty map: with no fields RON coerces this to unit
+    // through ron::Value, which cannot restore an empty slot set via Undo.
     pub slots: EquipmentSlots,
 }
 

@@ -6,7 +6,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key, logging::LogBuffer};
-use engine_game::{Simulation, SimulationTimings};
+use engine_game::{EquipmentVisuals, Simulation, SimulationTimings};
+use engine_gameplay::{ItemCatalog, ItemCatalogWatcher};
 use engine_project::Project;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, Entity, MeshComponent, Scene, SceneFile,
@@ -90,6 +91,9 @@ pub(crate) struct EditorState {
     coalescer: EditCoalescer,
     prefab_document_action: Option<toolbar::Action>,
     prefab_watcher: engine_game::PrefabWatcher,
+    equipment_visuals: EquipmentVisuals,
+    item_catalog: ItemCatalog,
+    item_watcher: ItemCatalogWatcher,
 }
 
 impl EditorState {
@@ -138,11 +142,32 @@ impl EditorState {
             coalescer: EditCoalescer::default(),
             prefab_document_action: None,
             prefab_watcher: engine_game::PrefabWatcher::default(),
+            equipment_visuals: EquipmentVisuals::default(),
+            item_catalog: ItemCatalog::default(),
+            item_watcher: ItemCatalogWatcher::default(),
         })
     }
 
     pub(crate) fn project(&self) -> Option<&Project> {
         self.project.as_ref()
+    }
+
+    pub(crate) fn equipment_slots(&self) -> &[String] {
+        self.project.as_ref().map_or(&[], Project::equipment_slots)
+    }
+
+    pub(crate) fn item_catalog(&self) -> &ItemCatalog {
+        &self.item_catalog
+    }
+
+    pub(crate) fn save_item_asset(&mut self) {
+        let equipment_slots = self
+            .project
+            .as_ref()
+            .map_or(&[] as &[String], Project::equipment_slots);
+        if self.items.save(self.assets.root(), equipment_slots) {
+            self.asset_browser.refresh();
+        }
     }
 
     pub(crate) fn mode(&self) -> EditorMode {
@@ -206,11 +231,18 @@ impl EditorState {
             Ok(timings)
         } else {
             let start = Instant::now();
+            self.item_watcher
+                .refresh(self.assets.root(), &mut self.item_catalog);
             self.editor_scene.propagate_transforms();
             self.editor_scene.update_animation_poses(
                 &self.assets,
                 raw_dt.min(engine_core::MAX_FRAME_DELTA).as_secs_f32(),
                 false,
+            );
+            self.equipment_visuals.refresh_edit(
+                &mut self.editor_scene,
+                &mut self.assets,
+                &self.item_catalog,
             );
             self.editor_scene.apply_bone_attachments();
             Ok(SimulationTimings {
@@ -383,6 +415,7 @@ impl EditorState {
         self.dirty = false;
         self.undo.clear();
         self.prefab_watcher.reset();
+        self.equipment_visuals = EquipmentVisuals::default();
         self.reset_inspector();
         self.advance_scene_revision();
         // The window owns GPU resources and observes each successful reset.

@@ -2,11 +2,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_assets::AssetPath;
 use engine_localization::LocArgs;
-use engine_scene::Uuid;
-use engine_ui::{ItemGridItem, Panel, UiEvent, UiEvents, UiModel, Widget};
+use engine_scene::{ItemStack, Uuid};
+use engine_ui::{
+    EquipmentUiSlot, ItemGridItem, ItemTransfer, Panel, UiEvent, UiEvents, UiModel, Widget,
+};
 use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataMethods};
 
 use crate::{
+    EntityHandle, ScriptContext,
     api::with_context,
     inventory_api::{InventoryHandle, stack_table},
 };
@@ -146,43 +149,19 @@ impl PanelHandle {
         options: Option<Table>,
     ) -> mlua::Result<Option<Table>> {
         let inventory = inventory.borrow::<InventoryHandle>()?.clone();
-        let (columns, cell_size, tooltip) = if let Some(options) = options {
-            (
-                options.raw_get::<Option<usize>>("columns")?.unwrap_or(4),
-                options.raw_get::<Option<f32>>("cell_size")?.unwrap_or(48.0),
-                options.raw_get::<Option<Function>>("tooltip")?,
-            )
-        } else {
-            (4, 48.0, None)
-        };
+        let display = ItemGridDisplay::read(options.as_ref(), 4)?;
         let (stacks, mut items) = with_context(lua, |ctx| {
             let inventory = inventory.snapshot(ctx).map_err(mlua::Error::external)?;
-            let mut items = Vec::with_capacity(inventory.stacks.len());
-            let args = LocArgs::new();
-            for stack in &inventory.stacks {
-                let definition = ctx.game.items.get(&stack.id).ok_or_else(|| {
-                    mlua::Error::runtime(format!("item_grid has an unknown item {:?}", stack.id))
-                })?;
-                let mut localized = |key: &str| {
-                    ctx.presentation.localization.as_mut().map_or_else(
-                        || format!("⟦{key}⟧"),
-                        |localization| localization.translate(key, &args),
-                    )
-                };
-                items.push(ItemGridItem {
-                    item_id: stack.id.clone(),
-                    count: stack.count,
-                    name: localized(&definition.name),
-                    description: localized(&definition.description),
-                    icon: definition.icon.parse().map_err(mlua::Error::external)?,
-                    tooltip: None,
-                });
-            }
+            let items = inventory
+                .stacks
+                .iter()
+                .map(|stack| item_grid_item(ctx, stack))
+                .collect::<mlua::Result<Vec<_>>>()?;
             Ok((inventory.stacks, items))
         })?;
         // Lua may itself call Inventory and Loc from a custom tooltip. Do
         // not keep the simulation or widget model borrowed across the callback.
-        if let Some(tooltip) = tooltip {
+        if let Some(tooltip) = display.tooltip {
             for (stack, item) in stacks.iter().zip(&mut items) {
                 item.tooltip = tooltip.call::<Option<String>>(stack_table(lua, stack)?)?;
             }
@@ -192,30 +171,187 @@ impl PanelHandle {
             |_| Widget::ItemGrid {
                 id: id.clone(),
                 items,
-                columns,
-                cell_size,
+                columns: display.columns,
+                cell_size: display.cell_size,
             },
             Some(&id),
         )?;
         let Some(UiEvent::ItemTransfer(transfer)) = event else {
             return Ok(None);
         };
-        if !stacks.get(transfer.index).is_some_and(|row| {
-            row.id == transfer.item_id && transfer.count > 0 && row.count >= transfer.count
-        }) {
+        if transfer.equipment_source.is_some()
+            || !stacks.get(transfer.index).is_some_and(|row| {
+                row.id == transfer.item_id && transfer.count > 0 && row.count >= transfer.count
+            })
+        {
             return Ok(None);
         }
-        let value = lua.create_table_with_capacity(0, 4)?;
-        value.raw_set("from", transfer.from.widget)?;
-        value.raw_set("to", transfer.to.widget)?;
-        value.raw_set("index", transfer.index + 1)?;
-        value.raw_set("count", transfer.count)?;
-        Ok(Some(value))
+        if let Some(target) = &transfer.equipment_target {
+            let still_fits = with_context(lua, |ctx| {
+                Ok(ctx
+                    .game
+                    .items
+                    .get(&transfer.item_id)
+                    .and_then(|item| item.equip.as_ref())
+                    .is_some_and(|equip| equip.slot == *target))
+            })?;
+            if !still_fits {
+                return Ok(None);
+            }
+        }
+        transfer_table(lua, *transfer).map(Some)
+    }
+
+    fn equipment_slots(
+        &self,
+        lua: &Lua,
+        id: String,
+        owner: AnyUserData,
+        options: Option<Table>,
+    ) -> mlua::Result<Option<Table>> {
+        let owner = *owner.borrow::<EntityHandle>()?;
+        let display = ItemGridDisplay::read(options.as_ref(), 3)?;
+        let labels = options
+            .as_ref()
+            .map(|opts| opts.raw_get::<Option<Table>>("labels"))
+            .transpose()?
+            .flatten();
+        let (stacks, mut slots) = with_context(lua, |ctx| {
+            let (names, stacks) = crate::equipment::with_slots(ctx, owner, |order, equipped| {
+                let stacks: Vec<_> = order
+                    .iter()
+                    .map(|name| {
+                        equipped.get(name).map(|item| ItemStack {
+                            id: item.id.clone(),
+                            count: 1,
+                            state: item.state.clone(),
+                        })
+                    })
+                    .collect();
+                (order.to_vec(), stacks)
+            })?;
+            let slots = names
+                .into_iter()
+                .zip(&stacks)
+                .map(|(id, stack)| {
+                    let label = labels
+                        .as_ref()
+                        .map(|labels| labels.raw_get::<Option<String>>(id.as_str()))
+                        .transpose()?
+                        .flatten()
+                        .unwrap_or_else(|| id.clone());
+                    let item = stack
+                        .as_ref()
+                        .map(|stack| item_grid_item(ctx, stack))
+                        .transpose()?;
+                    Ok(EquipmentUiSlot { id, label, item })
+                })
+                .collect::<mlua::Result<Vec<_>>>()?;
+            Ok((stacks, slots))
+        })?;
+        if let Some(tooltip) = display.tooltip {
+            for (stack, slot) in stacks.iter().zip(&mut slots) {
+                if let (Some(stack), Some(item)) = (stack, &mut slot.item) {
+                    item.tooltip = tooltip.call::<Option<String>>(stack_table(lua, stack)?)?;
+                }
+            }
+        }
+        let mut current_source = false;
+        let event = self.widget(
+            lua,
+            |event| {
+                if let Some(UiEvent::ItemTransfer(transfer)) = event {
+                    current_source = transfer.equipment_target.is_none()
+                        && transfer.count == 1
+                        && transfer.equipment_source.as_ref().is_some_and(|origin| {
+                            origin.entity == owner.0
+                                && slots.get(transfer.index).is_some_and(|slot| {
+                                    slot.id == origin.slot
+                                        && slot
+                                            .item
+                                            .as_ref()
+                                            .is_some_and(|item| item.item_id == transfer.item_id)
+                                })
+                        });
+                }
+                Widget::EquipmentSlots {
+                    id: id.clone(),
+                    entity: owner.0,
+                    slots,
+                    columns: display.columns,
+                    cell_size: display.cell_size,
+                }
+            },
+            Some(&id),
+        )?;
+        match event {
+            Some(UiEvent::ItemTransfer(transfer)) if current_source => {
+                transfer_table(lua, *transfer).map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     fn add(&self, lua: &Lua, widget: Widget) -> mlua::Result<()> {
         self.widget(lua, |_| widget, None).map(|_| ())
     }
+}
+
+struct ItemGridDisplay {
+    columns: usize,
+    cell_size: f32,
+    tooltip: Option<Function>,
+}
+
+impl ItemGridDisplay {
+    fn read(options: Option<&Table>, default_columns: usize) -> mlua::Result<Self> {
+        Ok(if let Some(options) = options {
+            Self {
+                columns: options
+                    .raw_get::<Option<usize>>("columns")?
+                    .unwrap_or(default_columns),
+                cell_size: options.raw_get::<Option<f32>>("cell_size")?.unwrap_or(48.0),
+                tooltip: options.raw_get::<Option<Function>>("tooltip")?,
+            }
+        } else {
+            Self {
+                columns: default_columns,
+                cell_size: 48.0,
+                tooltip: None,
+            }
+        })
+    }
+}
+
+fn item_grid_item(ctx: &mut ScriptContext, stack: &ItemStack) -> mlua::Result<ItemGridItem> {
+    let definition = ctx.game.items.get(&stack.id).ok_or_else(|| {
+        mlua::Error::runtime(format!("item widget has an unknown item {:?}", stack.id))
+    })?;
+    let args = LocArgs::new();
+    let mut localized = |key: &str| {
+        ctx.presentation.localization.as_mut().map_or_else(
+            || format!("⟦{key}⟧"),
+            |localization| localization.translate(key, &args),
+        )
+    };
+    Ok(ItemGridItem {
+        item_id: stack.id.clone(),
+        count: stack.count,
+        name: localized(&definition.name),
+        description: localized(&definition.description),
+        icon: definition.icon.parse().map_err(mlua::Error::external)?,
+        tooltip: None,
+        equip_slot: definition.equip.as_ref().map(|equip| equip.slot.clone()),
+    })
+}
+
+fn transfer_table(lua: &Lua, transfer: ItemTransfer) -> mlua::Result<Table> {
+    let value = lua.create_table_with_capacity(0, 4)?;
+    value.raw_set("from", transfer.from.widget)?;
+    value.raw_set("to", transfer.to.widget)?;
+    value.raw_set("index", transfer.index + 1)?;
+    value.raw_set("count", transfer.count)?;
+    Ok(value)
 }
 
 impl UserData for PanelHandle {
@@ -302,6 +438,12 @@ impl UserData for PanelHandle {
             "item_grid",
             |lua, this, (id, inventory, options): (String, AnyUserData, Option<Table>)| {
                 this.item_grid(lua, id, inventory, options)
+            },
+        );
+        methods.add_method(
+            "equipment_slots",
+            |lua, this, (id, owner, options): (String, AnyUserData, Option<Table>)| {
+                this.equipment_slots(lua, id, owner, options)
             },
         );
         methods.add_method(
@@ -397,13 +539,15 @@ mod tests {
             let mut events = UiEvents::default();
             events.insert(
                 id("player"),
-                UiEvent::ItemTransfer(ItemTransfer {
+                UiEvent::ItemTransfer(Box::new(ItemTransfer {
                     from: id("player"),
                     to: id("chest"),
                     index: 0,
                     count: 2,
                     item_id: item_id.into(),
-                }),
+                    equipment_source: None,
+                    equipment_target: None,
+                })),
             );
             lua.set_app_data(UiFrame::new(events));
             let ui = UiHandle::begin(&lua, owner)?;
@@ -435,6 +579,112 @@ mod tests {
             assert_eq!(items[0].name, "Ribbon");
             assert_eq!(items[0].description, "A red ribbon");
             assert_eq!(items[0].tooltip.as_deref(), Some("0.25"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn equipment_slots_resolves_empty_cells_and_returns_the_source_slot_index() -> anyhow::Result<()>
+    {
+        use engine_gameplay::ItemCatalog;
+        use engine_scene::{Animator, Equipment, EquippedItem, Scene};
+        use engine_ui::{EquipmentOrigin, WidgetId};
+        use std::{collections::BTreeMap, fs};
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir_all(root.join("items"))?;
+        fs::write(
+            root.join("items/lantern.item.ron"),
+            r#"(
+                name: "lantern-name", description: "lantern-desc",
+                icon: "items/lantern.png", world: "prefabs/lantern.prefab.ron", stack: 2,
+                equip: Some((slot: "hand", model: "prefabs/lantern.prefab.ron", bone: "hand")),
+            )"#,
+        )?;
+        let lua = Lua::new();
+        let mut scene = Scene::new();
+        let actor = Uuid::from_u128(77);
+        let entity = scene.spawn_with_uuid(actor)?;
+        scene.set_animator(entity, Animator::default())?;
+        scene.set_equipment(
+            entity,
+            Equipment {
+                game: None,
+                slots: BTreeMap::from([(
+                    "hand".into(),
+                    EquippedItem {
+                        id: "lantern".into(),
+                        state: None,
+                    },
+                )]),
+            },
+        )?;
+        let mut context = crate::ScriptContext::new(scene);
+        context.game.items = ItemCatalog::read(root)?;
+        context.game.equipment_slots = vec!["head".into(), "hand".into()];
+        lua.set_app_data(Some(context));
+        lua.globals().raw_set("actor", EntityHandle(actor))?;
+        let key = |widget: &str| WidgetId {
+            owner: OWNER,
+            panel: "bag".into(),
+            widget: widget.into(),
+        };
+        for (source, slot, valid) in [
+            (actor, "hand", true),
+            (Uuid::from_u128(78), "hand", false),
+            (actor, "head", false),
+        ] {
+            let mut events = UiEvents::default();
+            events.insert(
+                key("outfit"),
+                UiEvent::ItemTransfer(Box::new(ItemTransfer {
+                    from: key("outfit"),
+                    to: key("player"),
+                    index: 1,
+                    count: 1,
+                    item_id: "lantern".into(),
+                    equipment_source: Some(EquipmentOrigin {
+                        entity: source,
+                        slot: slot.into(),
+                    }),
+                    equipment_target: None,
+                })),
+            );
+            lua.set_app_data(UiFrame::new(events));
+            lua.globals().raw_set("ui", UiHandle::begin(&lua, OWNER)?)?;
+            lua.globals().raw_set("valid", valid)?;
+            lua.load(r#"
+                local panel = ui:panel("bag", "center")
+                local e = panel:equipment_slots("outfit", actor, {
+                    labels = {head = "Голова", hand = "Рука"},
+                    tooltip = function(stack) return "Info " .. stack.id end,
+                })
+                if valid then
+                    assert(e.from == "outfit" and e.to == "player" and e.index == 2 and e.count == 1)
+                else
+                    assert(e == nil)
+                end
+            "#).exec()?;
+            UiHandle::end(&lua, true);
+            let frame = lua.remove_app_data::<UiFrame>().expect("fixture UI frame");
+            assert!(frame.events.is_empty());
+            let model = frame.finish();
+            let Widget::EquipmentSlots { entity, slots, .. } = &model.panels()[0].widgets()[0]
+            else {
+                panic!("expected equipment slots")
+            };
+            assert_eq!(*entity, actor);
+            assert_eq!(slots[0].label, "Голова");
+            assert!(slots[0].item.is_none());
+            assert_eq!(slots[1].label, "Рука");
+            assert_eq!(
+                slots[1]
+                    .item
+                    .as_ref()
+                    .and_then(|item| item.tooltip.as_deref()),
+                Some("Info lantern"),
+            );
         }
         Ok(())
     }

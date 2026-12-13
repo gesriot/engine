@@ -405,6 +405,7 @@ fn inventory_stack(item_id: &str, count: u32) -> engine_ui::ItemGridItem {
         description: "Тяжелее, чем кажется.".into(),
         icon: "counterweight.png".parse().expect("a relative PNG path"),
         tooltip: Some("Вес: 2".into()),
+        equip_slot: None,
     }
 }
 
@@ -495,13 +496,15 @@ fn item_grid_drag_works_both_ways_and_delivers_once_to_the_source() -> anyhow::R
         assert_eq!(release.events.take(to), None);
         assert_eq!(
             release.events.take(from),
-            Some(UiEvent::ItemTransfer(engine_ui::ItemTransfer {
+            Some(UiEvent::ItemTransfer(Box::new(engine_ui::ItemTransfer {
                 from: (*from).clone(),
                 to: (*to).clone(),
                 index,
                 count,
                 item_id: "counterweight".into(),
-            }))
+                equipment_source: None,
+                equipment_target: None,
+            })))
         );
         assert!(release.events.is_empty());
         assert!(
@@ -617,5 +620,165 @@ fn item_grid_click_selects_and_tab_moves_between_cells() -> anyhow::Result<()> {
         true,
     );
     assert_eq!(item_grid::selected(host.context(), &left), Some(1));
+    Ok(())
+}
+
+fn equipment_inventory(
+    bag: &WidgetId,
+    gear: &WidgetId,
+    entity: uuid::Uuid,
+    equipment_item: Option<&str>,
+) -> anyhow::Result<UiModel> {
+    let stack = |item_id, count, slot: &str| engine_ui::ItemGridItem {
+        equip_slot: Some(slot.into()),
+        ..inventory_stack(item_id, count)
+    };
+    let mut model = UiModel::default();
+    let mut inventory = Panel::new(
+        bag.owner,
+        bag.panel.clone(),
+        Anchor::Left,
+        Some(140.0),
+        false,
+    )?;
+    inventory.add(Widget::ItemGrid {
+        id: bag.widget.clone(),
+        items: vec![stack("hat", 2, "head")],
+        columns: 2,
+        cell_size: 48.0,
+    })?;
+    model.add(inventory)?;
+    let mut equipment = Panel::new(
+        gear.owner,
+        gear.panel.clone(),
+        Anchor::Right,
+        Some(140.0),
+        false,
+    )?;
+    equipment.add(Widget::EquipmentSlots {
+        id: gear.widget.clone(),
+        entity,
+        slots: vec![
+            engine_ui::EquipmentUiSlot {
+                id: "head".into(),
+                label: "Head".into(),
+                item: None,
+            },
+            engine_ui::EquipmentUiSlot {
+                id: "hand".into(),
+                label: "Hand".into(),
+                item: equipment_item.map(|item| stack(item, 1, "hand")),
+            },
+        ],
+        columns: 2,
+        cell_size: 48.0,
+    })?;
+    model.add(equipment)?;
+    Ok(model)
+}
+
+#[test]
+fn drag_between_item_grid_and_equipment_transfers_one_item_to_matching_slot() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    let bag = item_grid_key(OWNER, "bag", "items");
+    let gear = item_grid_key(OWNER, "gear", "outfit");
+    let entity = uuid::Uuid::from_u128(77);
+    let model = equipment_inventory(&bag, &gear, entity, Some("lantern"))?;
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+
+    let bag_pos = grid_cell(&host, &bag, 0)?;
+    let head_pos = grid_cell(&host, &gear, 0)?;
+    let hand_pos = grid_cell(&host, &gear, 1)?;
+    for (from, to, target) in [
+        (bag_pos, hand_pos, None),
+        (
+            bag_pos,
+            head_pos,
+            Some(engine_ui::ItemTransfer {
+                from: bag.clone(),
+                to: gear.clone(),
+                index: 0,
+                count: 1,
+                item_id: "hat".into(),
+                equipment_source: None,
+                equipment_target: Some("head".into()),
+            }),
+        ),
+        (hand_pos, head_pos, None),
+        (
+            hand_pos,
+            bag_pos,
+            Some(engine_ui::ItemTransfer {
+                from: gear.clone(),
+                to: bag.clone(),
+                index: 1,
+                count: 1,
+                item_id: "lantern".into(),
+                equipment_source: Some(engine_ui::EquipmentOrigin {
+                    entity,
+                    slot: "hand".into(),
+                }),
+                equipment_target: None,
+            }),
+        ),
+    ] {
+        drag_inventory_stack(&mut host, &model, from, to);
+        let mut release = present(
+            &mut host,
+            raw(vec![pointer(to, false)], 1.0),
+            &model,
+            1.0,
+            true,
+        );
+        if let Some(transfer) = target {
+            assert_eq!(release.events.take(&transfer.to), None);
+            assert_eq!(
+                release.events.take(&transfer.from),
+                Some(UiEvent::ItemTransfer(Box::new(transfer)))
+            );
+        }
+        assert!(release.events.is_empty());
+        assert!(
+            present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true)
+                .events
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn drag_from_equipment_ignores_changed_owner_or_item() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let bag = item_grid_key(OWNER, "bag", "items");
+    let gear = item_grid_key(OWNER, "gear", "outfit");
+    let entity = uuid::Uuid::from_u128(77);
+    let model = equipment_inventory(&bag, &gear, entity, Some("lantern"))?;
+    for (next_entity, next_item) in [
+        (uuid::Uuid::from_u128(78), Some("lantern")),
+        (entity, Some("torch")),
+        (entity, None),
+    ] {
+        let mut host = UiHost::new(temp.path());
+        for _ in 0..3 {
+            let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+        }
+        let source = grid_cell(&host, &gear, 1)?;
+        let target = grid_cell(&host, &bag, 0)?;
+        drag_inventory_stack(&mut host, &model, source, target);
+        let changed = equipment_inventory(&bag, &gear, next_entity, next_item)?;
+        let release = present(
+            &mut host,
+            raw(vec![pointer(target, false)], 1.0),
+            &changed,
+            1.0,
+            true,
+        );
+        assert!(release.events.is_empty());
+    }
     Ok(())
 }

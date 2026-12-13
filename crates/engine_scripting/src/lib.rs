@@ -32,6 +32,8 @@ pub use blueprint::{
     Blueprint, BlueprintError, CompareOp, Link, Node, NodeKind, NumericType, Pin, PinDirection,
     PinRef, PinType, StateVariable, Value, ValueType, compile,
 };
+#[cfg(feature = "test-clock")]
+pub use budget::with_fixture_script_clock;
 pub use dialogue::DialogueRuntime;
 pub use game::{GameApi, GameCommand};
 pub use interaction::InteractionTarget;

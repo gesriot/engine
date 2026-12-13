@@ -57,6 +57,8 @@ pub enum UiError {
     ItemGridCellSize,
     #[error("item grid entries must be nonempty stacks")]
     EmptyItemStack,
+    #[error("equipment slot IDs must be unique and each equipped item occupies one cell")]
+    InvalidEquipmentSlots,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -76,18 +78,39 @@ pub struct ItemGridItem {
     pub description: String,
     pub icon: AssetPath,
     pub tooltip: Option<String>,
+    /// Optional destination within an equipment widget. The game still
+    /// decides whether the requested transfer can actually take place.
+    pub equip_slot: Option<String>,
+}
+
+/// One declared slot, including empty cells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EquipmentUiSlot {
+    pub id: String,
+    pub label: String,
+    pub item: Option<ItemGridItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EquipmentOrigin {
+    pub entity: Uuid,
+    pub slot: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemTransfer {
     pub from: WidgetId,
     pub to: WidgetId,
-    /// Zero-based index in the source grid's stack snapshot.
+    /// Zero-based index in the source stacks or ordered equipment slots.
     pub index: usize,
     pub count: u32,
     /// Source stack kind used to reject an event for a row that changed
     /// before the game script receives it.
     pub item_id: String,
+    /// The equipped entity and slot still need to match on delivery.
+    pub equipment_source: Option<EquipmentOrigin>,
+    /// The item's declared slot must still match when dropping into equipment.
+    pub equipment_target: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +147,13 @@ pub enum Widget {
         columns: usize,
         cell_size: f32,
     },
+    EquipmentSlots {
+        id: String,
+        entity: Uuid,
+        slots: Vec<EquipmentUiSlot>,
+        columns: usize,
+        cell_size: f32,
+    },
     List(Vec<String>),
     Slider {
         id: String,
@@ -142,7 +172,8 @@ impl Widget {
             | Self::Input { id, .. }
             | Self::TextArea { id, .. }
             | Self::Slider { id, .. }
-            | Self::ItemGrid { id, .. } => Some(id),
+            | Self::ItemGrid { id, .. }
+            | Self::EquipmentSlots { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -162,17 +193,32 @@ impl Widget {
                 cell_size,
                 ..
             } => {
-                if !(1..=16).contains(columns) {
-                    return Err(UiError::ItemGridColumns);
-                }
-                if !(20.0..=160.0).contains(cell_size) {
-                    return Err(UiError::ItemGridCellSize);
-                }
+                check_grid_dimensions(*columns, *cell_size)?;
                 if items
                     .iter()
                     .any(|item| item.item_id.is_empty() || item.count == 0)
                 {
                     return Err(UiError::EmptyItemStack);
+                }
+            }
+            Self::EquipmentSlots {
+                slots,
+                columns,
+                cell_size,
+                ..
+            } => {
+                check_grid_dimensions(*columns, *cell_size)?;
+                for (index, slot) in slots.iter().enumerate() {
+                    check_id(&slot.id)?;
+                    if slots[..index].iter().any(|previous| previous.id == slot.id)
+                        || slot.item.as_ref().is_some_and(|item| {
+                            item.item_id.is_empty()
+                                || item.count != 1
+                                || item.equip_slot.as_deref() != Some(slot.id.as_str())
+                        })
+                    {
+                        return Err(UiError::InvalidEquipmentSlots);
+                    }
                 }
             }
             Self::Progress { value, .. } => check_number(*value, "progress")?,
@@ -193,6 +239,16 @@ impl Widget {
         }
         Ok(())
     }
+}
+
+fn check_grid_dimensions(columns: usize, cell_size: f32) -> Result<(), UiError> {
+    if !(1..=16).contains(&columns) {
+        return Err(UiError::ItemGridColumns);
+    }
+    if !(20.0..=160.0).contains(&cell_size) {
+        return Err(UiError::ItemGridCellSize);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -298,7 +354,7 @@ pub enum UiEvent {
     Text(String),
     Number(f32),
     /// Delivered once, on the source widget. The host never applies a move.
-    ItemTransfer(ItemTransfer),
+    ItemTransfer(Box<ItemTransfer>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -394,6 +450,7 @@ mod tests {
                 description: "A brass cog".into(),
                 icon: "gear.png".parse().expect("a relative PNG path"),
                 tooltip: None,
+                equip_slot: None,
             }],
             columns,
             cell_size,
@@ -405,6 +462,45 @@ mod tests {
         );
         assert_eq!(panel.add(grid(2, 48.0, 0)), Err(UiError::EmptyItemStack));
         panel.add(grid(4, 48.0, 3))?;
+        Ok(())
+    }
+
+    #[test]
+    fn equipment_cells_keep_empty_slots_and_reject_duplicates_or_mismatched_items()
+    -> Result<(), UiError> {
+        let mut panel = Panel::new(Uuid::nil(), "outfit".into(), Anchor::Center, None, false)?;
+        let slot = EquipmentUiSlot {
+            id: "head".into(),
+            label: "Head".into(),
+            item: None,
+        };
+        let equipment = |slots| Widget::EquipmentSlots {
+            id: "equipment".into(),
+            entity: Uuid::from_u128(42),
+            slots,
+            columns: 3,
+            cell_size: 48.0,
+        };
+        assert_eq!(
+            panel.add(equipment(vec![slot.clone(), slot.clone()])),
+            Err(UiError::InvalidEquipmentSlots)
+        );
+        assert_eq!(
+            panel.add(equipment(vec![EquipmentUiSlot {
+                item: Some(ItemGridItem {
+                    item_id: "lantern".into(),
+                    count: 1,
+                    name: "Lantern".into(),
+                    description: String::new(),
+                    icon: "lantern.png".parse().expect("a relative PNG path"),
+                    tooltip: None,
+                    equip_slot: Some("hand".into()),
+                }),
+                ..slot.clone()
+            }])),
+            Err(UiError::InvalidEquipmentSlots)
+        );
+        panel.add(equipment(vec![slot]))?;
         Ok(())
     }
 

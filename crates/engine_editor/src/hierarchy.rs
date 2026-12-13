@@ -58,6 +58,9 @@ impl Hierarchy {
             .map(|&entity| (entity, 0_u32))
             .collect();
         while let Some((entity, depth)) = nodes.pop() {
+            if state.scene().equipment_visual_owner(entity).is_some() {
+                continue;
+            }
             let Some(uuid) = state.scene().uuid(entity) else {
                 continue;
             };
@@ -75,7 +78,12 @@ impl Hierarchy {
             ui.push_id(uuid, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(14.0 * depth.min(40) as f32);
-                    if children.is_some() {
+                    if children.as_ref().is_some_and(|children| {
+                        children
+                            .0
+                            .iter()
+                            .any(|&child| state.scene().equipment_visual_owner(child).is_none())
+                    }) {
                         let icon = if self.collapsed.contains(&uuid) {
                             "▸"
                         } else {

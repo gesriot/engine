@@ -106,9 +106,12 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
 
     let mut simulation = Simulation::new(scene);
     let tick = Duration::from_nanos(16_666_667);
-    for _ in 0..120 {
-        simulation.tick(tick, &assets)?;
-    }
+    engine_scripting::with_fixture_script_clock(|| -> Result<()> {
+        for _ in 0..120 {
+            simulation.tick(tick, &assets)?;
+        }
+        Ok(())
+    })?;
     assert!(!simulation.is_script_faulted(player_id));
     assert!(!simulation.is_script_faulted(camera_id));
     assert!(!simulation.is_script_faulted(mover_id));

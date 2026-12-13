@@ -3,7 +3,7 @@ mod model;
 mod theme;
 
 pub use model::{
-    Anchor, ItemGridItem, ItemTransfer, Panel, UiError, UiEvent, UiEvents, UiModel, Widget,
-    WidgetId,
+    Anchor, EquipmentOrigin, EquipmentUiSlot, ItemGridItem, ItemTransfer, Panel, UiError, UiEvent,
+    UiEvents, UiModel, Widget, WidgetId,
 };
 pub use theme::UiTheme;

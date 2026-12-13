@@ -3,14 +3,14 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use egui::{DragValue, TextEdit, Ui};
+use egui::{ComboBox, DragValue, TextEdit, Ui};
 use engine_assets::{AssetPath, AssetServer};
-use engine_gameplay::{ItemCatalog, ItemDefinition};
+use engine_gameplay::{ItemCatalog, ItemDefinition, ItemEquip};
 use engine_project::Project;
 use engine_render::{ITEM_ICON_SIZE, render_item_icon};
 use engine_scene::{
     ComponentRegistry, DeserializeContext, LightComponent, PrefabAsset, Scene, ScriptPropValue,
-    Transform,
+    Transform, Uuid,
 };
 use glam::{Quat, Vec3};
 use image::ImageEncoder;
@@ -21,7 +21,7 @@ use crate::{
     state::EditorMode,
 };
 
-use super::{Edit, script_props};
+use super::{Edit, EulerCache, drag_vec3, script_props};
 
 // Rebuilding the document from disk is intentional: item IDs come from asset
 // filenames, and the author must never overwrite another item's file.
@@ -103,6 +103,7 @@ struct ItemDocument {
     undo: Vec<Draft>,
     redo: Vec<Draft>,
     property_name: String,
+    equipment_angles: EulerCache,
 }
 
 impl ItemDocument {
@@ -117,6 +118,7 @@ impl ItemDocument {
             redo: Vec::new(),
             editing: None,
             property_name: String::new(),
+            equipment_angles: EulerCache::default(),
         }
     }
 
@@ -156,7 +158,7 @@ impl ItemDocument {
             .map_or_else(|| address_for(&self.draft.id), Ok)
     }
 
-    fn save(&mut self, root: &Path) -> Result<AssetPath> {
+    fn save(&mut self, root: &Path, equipment_slots: &[String]) -> Result<AssetPath> {
         self.flush_edit();
         let address = self.draft_address()?;
         let relative = address.to_string();
@@ -193,6 +195,19 @@ impl ItemDocument {
         // Confirm the prefab is already available, but allow the future icon
         // and Fluent keys to be generated/translated after the first save.
         PrefabAsset::load(&world, root).with_context(|| format!("loading {world}"))?;
+        if let Some(equip) = &definition.equip {
+            ensure!(
+                equipment_slots.contains(&equip.slot),
+                "equipment slot {:?} is not defined in project.ron",
+                equip.slot
+            );
+            let model: AssetPath = equip
+                .model
+                .parse()
+                .context("choose an equipped model prefab")?;
+            PrefabAsset::load(&model, root)
+                .with_context(|| format!("loading equipped model {model}"))?;
+        }
         let bytes = definition.to_ron()?.into_bytes();
         ItemDefinition::parse(std::str::from_utf8(&bytes)?)?;
         let target = contained_file(root, Path::new(&relative), true)?;
@@ -260,11 +275,11 @@ impl ItemsInspector {
         }
     }
 
-    pub(crate) fn save(&mut self, root: &Path) -> bool {
+    pub(crate) fn save(&mut self, root: &Path, equipment_slots: &[String]) -> bool {
         let Some(document) = &mut self.document else {
             return false;
         };
-        match document.save(root) {
+        match document.save(root, equipment_slots) {
             Ok(asset) => {
                 self.status = Some(Ok(format!("Saved {asset}")));
                 true
@@ -316,6 +331,7 @@ impl ItemsInspector {
         root: &Path,
         scene: &Scene,
         mode: EditorMode,
+        equipment_slots: &[String],
     ) -> bool {
         let mut save = false;
         let editing = mode == EditorMode::Edit;
@@ -378,7 +394,7 @@ impl ItemsInspector {
                             Err(error) => self.status = Some(Err(format!("{error:#}"))),
                         }
                     }
-                    draw_item_fields(ui, scene, document);
+                    draw_item_fields(ui, scene, document, equipment_slots);
                 });
             }
             if let Some(status) = &self.status {
@@ -388,11 +404,16 @@ impl ItemsInspector {
                 };
             }
         });
-        save && self.save(root)
+        save && self.save(root, equipment_slots)
     }
 }
 
-fn draw_item_fields(ui: &mut Ui, scene: &Scene, document: &mut ItemDocument) {
+fn draw_item_fields(
+    ui: &mut Ui,
+    scene: &Scene,
+    document: &mut ItemDocument,
+    equipment_slots: &[String],
+) {
     let before = document.draft.clone();
     let mut edit = Edit::default();
     if document.address.is_none() {
@@ -428,6 +449,37 @@ fn draw_item_fields(ui: &mut Ui, scene: &Scene, document: &mut ItemDocument) {
     if ui.small_button("Add Tag").clicked() {
         definition.tags.push(String::new());
     }
+    ui.collapsing("Equipment", |ui| {
+        let mut enabled = definition.equip.is_some();
+        if ui
+            .add_enabled(
+                enabled || !equipment_slots.is_empty(),
+                egui::Checkbox::new(&mut enabled, "Wearable"),
+            )
+            .on_disabled_hover_text("Add equipment_slots to project.ron first.")
+            .changed()
+        {
+            definition.equip = if enabled {
+                equipment_slots.first().map(|slot| ItemEquip {
+                    slot: slot.clone(),
+                    model: definition.world.clone(),
+                    bone: String::new(),
+                    offset: Transform::default(),
+                })
+            } else {
+                None
+            };
+        }
+        if let Some(equip) = &mut definition.equip {
+            draw_equip(
+                ui,
+                equip,
+                equipment_slots,
+                &mut document.equipment_angles,
+                &mut edit,
+            );
+        }
+    });
     ui.collapsing("Properties", |ui| {
         let mut remove_property = None;
         for (key, value) in &mut definition.props {
@@ -473,6 +525,47 @@ fn draw_item_fields(ui: &mut Ui, scene: &Scene, document: &mut ItemDocument) {
     }
     if edit.finished || !edit.active {
         document.flush_edit();
+    }
+}
+
+fn draw_equip(
+    ui: &mut Ui,
+    equip: &mut ItemEquip,
+    slots: &[String],
+    rotation: &mut EulerCache,
+    edit: &mut Edit,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Slot");
+        ComboBox::from_id_salt("item-equip-slot")
+            .selected_text(&equip.slot)
+            .show_ui(ui, |ui| {
+                for slot in slots {
+                    ui.selectable_value(&mut equip.slot, slot.clone(), slot);
+                }
+            });
+    });
+    if !slots.contains(&equip.slot) {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            "The slot is not defined in project.ron.",
+        );
+    }
+    asset_text(ui, "Equipped model prefab", &mut equip.model, edit);
+    text(ui, "Bone name", &mut equip.bone, edit);
+    let offset = &mut equip.offset;
+    let original = *offset;
+    let mut angles = rotation.angles(Uuid::nil(), offset.rotation);
+    drag_vec3(ui, "Position offset (m)", &mut offset.position, 0.01, edit);
+    if drag_vec3(ui, "Rotation offset (°)", &mut angles, 0.5, edit) && angles.is_finite() {
+        offset.rotation = rotation.set_angles(Uuid::nil(), angles);
+    }
+    drag_vec3(ui, "Scale offset", &mut offset.scale, 0.01, edit);
+    if !offset.position.is_finite() {
+        offset.position = original.position;
+    }
+    if !offset.scale.is_finite() {
+        offset.scale = original.scale;
     }
 }
 
@@ -614,7 +707,7 @@ mod tests {
         let doc = inspector.document.as_mut().context("new item draft")?;
         doc.draft.id = "coin".into();
         doc.draft.definition.world = "prefabs/coin.prefab.ron".into();
-        assert!(inspector.save(root));
+        assert!(inspector.save(root, &[]));
         let path = root.join("items/coin.item.ron");
         let original = ItemDefinition::read(&path)?;
         assert_eq!(original.name, "item-coin-name");
@@ -636,20 +729,67 @@ mod tests {
             1
         );
         inspector.history(true);
-        assert!(inspector.save(root));
+        assert!(inspector.save(root, &[]));
         assert_eq!(ItemDefinition::read(&path)?.stack, 20);
 
         fs::write(&path, original.to_ron()?)?;
         let current = inspector.document.as_mut().context("existing item draft")?;
         current.draft.definition.description = "modified-description".into();
-        assert!(!inspector.save(root));
+        assert!(!inspector.save(root, &[]));
         assert_eq!(ItemDefinition::read(&path)?, original);
 
         let mut other = ItemDocument::new(None, None);
         other.draft.id = "coin".into();
         other.draft.definition.world = "prefabs/coin.prefab.ron".into();
-        assert!(other.save(root).is_err());
+        assert!(other.save(root, &[]).is_err());
         assert_eq!(ItemDefinition::read(&path)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn item_equipment_is_undoable_and_validated_before_save() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        project_fixture(root)?;
+        let mut doc = ItemDocument::new(None, None);
+        doc.draft.id = "coin".into();
+        doc.draft.definition.world = "prefabs/coin.prefab.ron".into();
+        let slots = ["hand_right".to_owned()];
+        doc.save(root, &slots)?;
+
+        let before = doc.draft.clone();
+        let equip = ItemEquip {
+            slot: slots[0].clone(),
+            model: "prefabs/coin.prefab.ron".into(),
+            bone: "right.hand".into(),
+            offset: Transform {
+                position: Vec3::new(0.0, 0.1, 0.0),
+                ..Transform::default()
+            },
+        };
+        doc.editing = Some(before);
+        doc.draft.definition.equip = Some(equip.clone());
+        doc.history(false);
+        assert!(doc.draft.definition.equip.is_none());
+        doc.history(true);
+        assert_eq!(doc.draft.definition.equip.as_ref(), Some(&equip));
+
+        let target = root.join("items/coin.item.ron");
+        let previous = fs::read(&target)?;
+        assert!(doc.save(root, &[]).is_err());
+        assert_eq!(fs::read(&target)?, previous);
+
+        doc.draft
+            .definition
+            .equip
+            .as_mut()
+            .context("equip draft")?
+            .model = "prefabs/missing.prefab.ron".into();
+        assert!(doc.save(root, &slots).is_err());
+        assert_eq!(fs::read(&target)?, previous);
+        doc.draft.definition.equip = Some(equip.clone());
+        doc.save(root, &slots)?;
+        assert_eq!(ItemDefinition::read(&target)?.equip, Some(equip));
         Ok(())
     }
 

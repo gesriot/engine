@@ -21,6 +21,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+engine_scripting = { workspace = true, features = ["test-clock"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true

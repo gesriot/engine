@@ -4,7 +4,10 @@ use egui::{
     Align2, Color32, CursorIcon, DragAndDrop, FontId, Id, LayerId, Order, PointerButton, Rect,
     Sense, Stroke, StrokeKind, pos2, vec2,
 };
-use engine_ui::{ItemGridItem, ItemTransfer, UiEvent, UiEvents, UiModel, Widget, WidgetId};
+use engine_ui::{
+    EquipmentOrigin, EquipmentUiSlot, ItemGridItem, ItemTransfer, UiEvent, UiEvents, UiModel,
+    Widget, WidgetId,
+};
 
 use crate::images::Images;
 
@@ -13,11 +16,14 @@ struct Drag {
     index: usize,
     item_id: String,
     count: u32,
+    equipment: Option<EquipmentOrigin>,
+    equip_slot: Option<String>,
 }
 
 pub(super) struct PendingTransfer {
     drag: Arc<Drag>,
     target: WidgetId,
+    target_slot: Option<String>,
 }
 
 impl PendingTransfer {
@@ -31,25 +37,101 @@ impl PendingTransfer {
             .find(|panel| panel.owner == source.owner && panel.id == source.panel)
             .and_then(|panel| {
                 panel.widgets().iter().find_map(|widget| match widget {
-                    Widget::ItemGrid { id, items, .. } if id == &source.widget => {
+                    Widget::ItemGrid { id, items, .. }
+                        if id == &source.widget && self.drag.equipment.is_none() =>
+                    {
                         items.get(self.drag.index)
+                    }
+                    Widget::EquipmentSlots {
+                        id, entity, slots, ..
+                    } if id == &source.widget => {
+                        let origin = self.drag.equipment.as_ref()?;
+                        let slot = slots.get(self.drag.index)?;
+                        if *entity != origin.entity || slot.id != origin.slot {
+                            return None;
+                        }
+                        slot.item.as_ref()
                     }
                     _ => None,
                 })
             })
-            .is_some_and(|item| item.item_id == self.drag.item_id && item.count == self.drag.count);
+            .is_some_and(|item| {
+                item.item_id == self.drag.item_id
+                    && item.count == self.drag.count
+                    && self
+                        .target_slot
+                        .as_ref()
+                        .is_none_or(|target| item.equip_slot.as_ref() == Some(target))
+            });
         if unchanged {
             events.insert(
                 source.clone(),
-                UiEvent::ItemTransfer(ItemTransfer {
+                UiEvent::ItemTransfer(Box::new(ItemTransfer {
                     from: source.clone(),
                     to: self.target,
                     index: self.drag.index,
-                    count: self.drag.count,
+                    count: if self.target_slot.is_some() {
+                        1
+                    } else {
+                        self.drag.count
+                    },
                     item_id: self.drag.item_id.clone(),
-                }),
+                    equipment_source: self.drag.equipment.clone(),
+                    equipment_target: self.target_slot,
+                })),
             );
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Cells<'a> {
+    Inventory(&'a [ItemGridItem]),
+    Equipment {
+        entity: uuid::Uuid,
+        slots: &'a [EquipmentUiSlot],
+    },
+}
+
+impl<'a> Cells<'a> {
+    fn len(self) -> usize {
+        match self {
+            Self::Inventory(items) => items.len(),
+            Self::Equipment { slots, .. } => slots.len(),
+        }
+    }
+
+    fn item(self, index: usize) -> Option<&'a ItemGridItem> {
+        match self {
+            Self::Inventory(items) => items.get(index),
+            Self::Equipment { slots, .. } => slots.get(index)?.item.as_ref(),
+        }
+    }
+
+    fn label(self, index: usize) -> Option<&'a str> {
+        let Self::Equipment { slots, .. } = self else {
+            return None;
+        };
+        Some(&slots.get(index)?.label)
+    }
+
+    fn origin(self, index: usize) -> Option<EquipmentOrigin> {
+        let Self::Equipment { entity, slots } = self else {
+            return None;
+        };
+        Some(EquipmentOrigin {
+            entity,
+            slot: slots.get(index)?.id.clone(),
+        })
+    }
+
+    fn target_slot(self, index: usize, drag: &Drag) -> Option<&'a str> {
+        let Self::Equipment { slots, .. } = self else {
+            return None;
+        };
+        let slot = &slots.get(index)?.id;
+        (drag.equipment.is_none() && drag.equip_slot.as_ref() == Some(slot))
+            .then_some(slot.as_str())
     }
 }
 
@@ -63,18 +145,21 @@ pub(super) fn show(
     ui: &mut egui::Ui,
     images: &mut Images,
     grid: WidgetId,
-    items: &[ItemGridItem],
+    cells: Cells<'_>,
     columns: usize,
     cell_size: f32,
     interactive: bool,
 ) -> Option<PendingTransfer> {
+    if matches!(cells, Cells::Equipment { slots, .. } if slots.is_empty()) {
+        return None;
+    }
     let id = Id::new(("item-grid", &grid));
     let selection_id = id.with("selection");
     let mut selection = ui
         .data(|data| data.get_temp::<Selection>(selection_id))
         .filter(|selected| {
-            items
-                .get(selected.index)
+            cells
+                .item(selected.index)
                 .is_some_and(|item| item.item_id == selected.item_id)
         });
 
@@ -83,31 +168,55 @@ pub(super) fn show(
     let spacing = 4.0;
     let width = ui.available_width().max(1.0);
     let cell_size = cell_size.min(width);
-    let pitch = cell_size + spacing;
-    let columns = columns.min(((width + spacing) / pitch) as usize).max(1);
-    let rows = items.len().div_ceil(columns).max(1);
+    let pitch_x = cell_size + spacing;
+    let caption_height = if matches!(cells, Cells::Equipment { .. }) {
+        17.0
+    } else {
+        0.0
+    };
+    let pitch_y = pitch_x + caption_height;
+    let columns = columns.min(((width + spacing) / pitch_x) as usize).max(1);
+    let rows = cells.len().div_ceil(columns).max(1);
     let (area, drop_zone) = ui.allocate_exact_size(
         vec2(
-            pitch * columns as f32 - spacing,
-            pitch * rows as f32 - spacing,
+            pitch_x * columns as f32 - spacing,
+            pitch_y * rows as f32 - spacing,
         ),
         Sense::hover(),
     );
     let rejects = |drag: &Drag| drag.source.owner != grid.owner || drag.source == grid;
-    let armed = interactive
-        && drop_zone
-            .dnd_hover_payload::<Drag>()
-            .is_some_and(|drag| !rejects(&drag));
+    let hovering = interactive
+        .then(|| drop_zone.dnd_hover_payload::<Drag>())
+        .flatten()
+        .filter(|drag| !rejects(drag));
+    let pointer = ui.ctx().pointer_interact_pos();
+    let mut target_slot = None;
 
     for index in 0..rows * columns {
+        if matches!(cells, Cells::Equipment { .. }) && index >= cells.len() {
+            continue;
+        }
         let rect = Rect::from_min_size(
-            area.min + vec2((index % columns) as f32, (index / columns) as f32) * pitch,
+            area.min
+                + vec2(
+                    (index % columns) as f32 * pitch_x,
+                    (index / columns) as f32 * pitch_y,
+                ),
             vec2(cell_size, cell_size),
         );
         if !ui.is_rect_visible(rect) {
             continue;
         }
-        let item = items.get(index);
+        let item = cells.item(index);
+        let slot = hovering.as_ref().and_then(|drag| {
+            let hit = Rect::from_min_max(rect.min, rect.max + vec2(0.0, caption_height));
+            if !pointer.is_some_and(|point| hit.contains(point)) {
+                return None;
+            }
+            cells.target_slot(index, drag)
+        });
+        target_slot = target_slot.or(slot);
+        let armed = hovering.is_some() && (matches!(cells, Cells::Inventory(_)) || slot.is_some());
         let sense = if interactive && item.is_some() {
             Sense::click_and_drag()
         } else {
@@ -131,6 +240,17 @@ pub(super) fn show(
         };
         ui.painter()
             .rect(rect, 4, background, border, StrokeKind::Inside);
+        if let Some(label) = cells.label(index) {
+            let caption =
+                Rect::from_min_max(rect.left_bottom(), rect.max + vec2(0.0, caption_height));
+            ui.painter().with_clip_rect(caption).text(
+                caption.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(11.0),
+                ui.visuals().text_color(),
+            );
+        }
         if let Some(item) = item {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, interactive, &item.name)
@@ -140,7 +260,7 @@ pub(super) fn show(
                 ui.visuals().text_color(),
                 rect,
                 texture,
-                item.count,
+                matches!(cells, Cells::Inventory(_)).then_some(item.count),
             );
             if response.clicked() || response.drag_started_by(PointerButton::Primary) {
                 response.request_focus();
@@ -158,6 +278,8 @@ pub(super) fn show(
                         index,
                         item_id: item.item_id.clone(),
                         count: item.count,
+                        equipment: cells.origin(index),
+                        equip_slot: item.equip_slot.clone(),
                     },
                 );
             }
@@ -173,7 +295,7 @@ pub(super) fn show(
                         ui.visuals().text_color(),
                         ghost,
                         texture,
-                        item.count,
+                        matches!(cells, Cells::Inventory(_)).then_some(item.count),
                     );
                 }
             } else if interactive {
@@ -199,11 +321,17 @@ pub(super) fn show(
         }
     });
 
+    let armed =
+        hovering.is_some() && (matches!(cells, Cells::Inventory(_)) || target_slot.is_some());
     if armed && ui.input(|input| input.pointer.button_released(PointerButton::Primary)) {
         drop_zone
             .dnd_release_payload::<Drag>()
             .filter(|drag| !rejects(drag))
-            .map(|drag| PendingTransfer { drag, target: grid })
+            .map(|drag| PendingTransfer {
+                drag,
+                target: grid,
+                target_slot: target_slot.map(str::to_owned),
+            })
     } else {
         None
     }
@@ -214,7 +342,7 @@ fn paint_icon(
     foreground: Color32,
     rect: Rect,
     texture: Option<egui::TextureId>,
-    count: u32,
+    count: Option<u32>,
 ) {
     let icon = rect.shrink((rect.width() * 0.09).min(5.0));
     if let Some(texture) = texture {
@@ -233,6 +361,7 @@ fn paint_icon(
             foreground,
         );
     }
+    let Some(count) = count else { return };
     let font = FontId::proportional(12.0_f32.min(icon.width() * 0.65));
     let number = painter.layout_no_wrap(count.to_string(), font, Color32::WHITE);
     let text = Rect::from_min_size(icon.right_bottom() - number.size(), number.size());
