@@ -1,0 +1,135 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000a200",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "apple",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "apple",
+                        },
+                    },
+                },
+                "Tag": "Orchard apples",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a201",
+            parent: Some("00000000-0000-0000-0000-00000000a200"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Russet apple",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.27,
+                        0.24,
+                        0.27,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a202",
+            parent: Some("00000000-0000-0000-0000-00000000a200"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Apple stem",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.13,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        -0.12467473,
+                        0.9921977,
+                    ],
+                    "scale": [
+                        0.027,
+                        0.087,
+                        0.027,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a203",
+            parent: Some("00000000-0000-0000-0000-00000000a200"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat10",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Apple leaf",
+                "Transform": {
+                    "position": [
+                        0.066,
+                        0.15,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.15931821,
+                        0.98722726,
+                    ],
+                    "scale": [
+                        0.13,
+                        0.028,
+                        0.068,
+                    ],
+                },
+            },
+        ),
+    ],
+)

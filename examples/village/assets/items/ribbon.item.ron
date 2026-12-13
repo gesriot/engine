@@ -1,0 +1,9 @@
+(
+    name: "village-item-ribbon",
+    description: "village-item-ribbon-description",
+    icon: "items/ribbon.png",
+    world: "prefabs/ribbon.prefab.ron",
+    stack: 8,
+    tags: ["supply"],
+    props: {"weight": Number(0.24)},
+)

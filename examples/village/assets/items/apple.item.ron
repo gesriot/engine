@@ -1,0 +1,9 @@
+(
+    name: "village-item-apple",
+    description: "village-item-apple-description",
+    icon: "items/apple.png",
+    world: "prefabs/apple.prefab.ron",
+    stack: 12,
+    tags: ["food"],
+    props: {"weight": Number(0.16)},
+)

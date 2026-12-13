@@ -346,7 +346,7 @@ reports an unrecognized app, verify the publisher/source before choosing
 override malware warnings; managed policy may require a signed build.
 
 In the village, use WASD and mouse to move, E to interact, Tab for the journal,
-and Escape for the pause menu. Start with Elin by the notice board. **F6**
+I for inventory, and Escape for the pause menu. Start with Elin by the notice board. **F6**
 compares the camera's stylized look with the baseline, and **]** advances the
 clock an hour. Outside, the sun rises at 06:00 and sets at 20:30; at night,
 moonlight and warm lanterns light the street. The mill keeps its authored
@@ -380,6 +380,43 @@ Alderbrook uses a 513×513 terrain with a flat village center, hills and
 a brook bank. Its CC0 asset generation commands are in the
 [village credits](examples/village/CREDITS.md). For native 1080p test
 settings and reporting, see [BENCHMARKS.md](BENCHMARKS.md).
+
+### Items and inventories
+
+In **Asset Browser**, create an item and edit its description, icon,
+world prefab, stack limit, tags and typed properties in **Inspector**.
+An item ID is the filename in `assets/items/<id>.item.ron`. Its name and
+description are Fluent keys; icons and the world prefab are asset paths.
+**Generate Icon** renders a transparent 128×128 PNG independently of the
+current viewport. Use `engine_runtime --check` to verify assets, item
+links, translations and stack limits.
+
+Add the **Inventory** component to a chest or another entity. Named game
+inventories such as `Inventory.game("player")` persist across scenes.
+`entity:inventory()` refers to an entity's own component; the inventory
+methods are `add(id, n[, state])`, `remove(id, n)`, `count(id)`,
+`stacks()` and `move(index, other, n)`. A failed move leaves both inventories
+unchanged. A stack can carry instance state with the same values as
+`Game.state`. Lua stack indices are one-based.
+
+Use `Items.get(id)` or `Items.list([tag])` for descriptions and typed
+properties, `Items.spawn(id, position[, n])` for a world pickup, and
+`Items.pick_up(entity, inventory)` or
+`Items.drop(inventory, index, n, position)` to cross between the world
+and an inventory. Positions are tables `{x = ..., y = ..., z = ...}`.
+The dialogue expression `item("id")` reads the player count, and
+`give_item("id", n)` and `take_item("id", n)` change it.
+
+`panel:item_grid(id, inventory, options)` shows localized item
+information. Drag between two grids to get a transfer event; use its
+`from`, `to`, `index` and `count` in your own Luau move logic.
+Alderbrook uses **I** for the player pack and **E** on the mill supply
+chest to open a second grid. The tooltip weight is computed in Luau;
+the engine never enforces a game-specific weight limit. Returning the
+counterweight to Elin consumes the item. Slot v4 saves game inventories;
+opening a v3 slot starts with an empty player inventory. Start a fresh
+Alderbrook game to see the new chest and pickups: old slots keep their
+saved scene snapshots.
 
 ### Day and night
 

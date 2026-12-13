@@ -1,0 +1,193 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000a300",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "ribbon",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "ribbon",
+                        },
+                    },
+                },
+                "Tag": "Spool of ribbon",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a301",
+            parent: Some("00000000-0000-0000-0000-00000000a300"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat11",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Wound teal ribbon",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.3,
+                        0.2,
+                        0.3,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a302",
+            parent: Some("00000000-0000-0000-0000-00000000a300"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Spool flange",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.087,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.32,
+                        0.048,
+                        0.32,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a303",
+            parent: Some("00000000-0000-0000-0000-00000000a300"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Spool flange",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.087,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.32,
+                        0.048,
+                        0.32,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a304",
+            parent: Some("00000000-0000-0000-0000-00000000a300"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat11",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Ribbon tail",
+                "Transform": {
+                    "position": [
+                        0.115,
+                        -0.043,
+                        0.127,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.17410813,
+                        0.0,
+                        0.98472655,
+                    ],
+                    "scale": [
+                        0.045,
+                        0.03,
+                        0.28,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a305",
+            parent: Some("00000000-0000-0000-0000-00000000a300"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Brass spool pin",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.11,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.11,
+                        0.035,
+                        0.11,
+                    ],
+                },
+            },
+        ),
+    ],
+)

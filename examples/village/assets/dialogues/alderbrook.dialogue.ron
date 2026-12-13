@@ -30,7 +30,7 @@
             ]),
         ),
         "bell_progress": Branch(cases: [
-            (condition: "fact(\"bell.weight_found\")", target: "offer_return"),
+            (condition: "item(\"counterweight\") >= 1", target: "offer_return"),
             (condition: "fact(\"bell.briefed\")", target: "reminder"),
         ], otherwise: "briefing"),
         "briefing": Say(
@@ -45,13 +45,15 @@
         "offer_return": Say(
             text: Some("village-dlg-offer-return"), args: {"speaker_name": "speaker.name"},
             next: Choices([
-                (id: "return", text: "village-dlg-return", target: "restored"),
+                (id: "return", text: "village-dlg-return", target: "restored",
+                    condition: Some("item(\"counterweight\") >= 1")),
                 (id: "back", text: "village-dlg-back", target: "hub"),
             ]),
         ),
         "restored": Say(
             text: Some("village-dlg-restored"), args: {"speaker_name": "speaker.name"},
             effects: [
+                "take_item(\"counterweight\", 1)",
                 "fact(\"bell.restored\") = true",
                 "fact(\"village.reputation\") += 2",
                 "journal(\"mill-bell\", \"journal-bell-restored\")",

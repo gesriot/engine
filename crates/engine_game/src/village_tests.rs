@@ -10,8 +10,10 @@ use engine_assets::AssetServer;
 use engine_core::{InputState, Key};
 use engine_gameplay::{Fact, JournalContent, JournalStatus, SlotStore};
 use engine_project::Project;
-use engine_scene::{ComponentRegistry, DeserializeContext, Entity, Scene, SceneFile, Transform};
-use engine_ui::UiEvent;
+use engine_scene::{
+    ComponentRegistry, DeserializeContext, Entity, Inventory, Scene, SceneFile, Transform,
+};
+use engine_ui::{ItemTransfer, UiEvent};
 use glam::{EulerRot, Vec2, Vec3};
 
 use crate::Simulation;
@@ -40,9 +42,11 @@ fn village_project_is_independent_and_matches_generator() -> Result<()> {
     let dialogue = crate::validate_dialogue_project(&project);
     let navigation = crate::validate_navigation_project(&project);
     let terrain = crate::validate_terrain_project(&project);
+    let items = crate::validate_item_project(&project);
     assert!(dialogue.is_empty(), "{dialogue:#?}");
     assert!(navigation.is_empty(), "{navigation:#?}");
     assert!(terrain.is_empty(), "{terrain:#?}");
+    assert!(items.is_empty(), "{items:#?}");
     for (path, scene) in village::build(project.assets_root())? {
         assert_eq!(
             scene.to_ron()?.as_bytes(),
@@ -209,6 +213,48 @@ impl Run {
         self.ui(panel, widget, UiEvent::Click)
     }
 
+    fn player_items(&self, id: &str) -> u32 {
+        self.sim
+            .game_inventory("player")
+            .map_or(0, |inventory| item_count(inventory, id))
+    }
+
+    fn chest_items(&self, id: &str) -> Result<u32> {
+        let chest = self
+            .scene()
+            .component::<Inventory>(self.entity("Supply chest")?)
+            .context("authored chest inventory")?;
+        Ok(item_count(&chest, id))
+    }
+
+    fn transfer(
+        &mut self,
+        from: (&str, &str),
+        to: (&str, &str),
+        id: &str,
+        index: usize,
+        count: u32,
+    ) -> Result<()> {
+        let find = |(panel_id, widget_id)| {
+            self.sim
+                .presentation()
+                .model
+                .panels()
+                .iter()
+                .find(|panel| panel.id == panel_id)
+                .map(|panel| panel.widget_id(widget_id))
+                .context("visible inventory grid")
+        };
+        let event = UiEvent::ItemTransfer(ItemTransfer {
+            from: find(from)?,
+            to: find(to)?,
+            item_id: id.into(),
+            index,
+            count,
+        });
+        self.ui(from.0, from.1, event)
+    }
+
     fn check_node(&self, node: &str) {
         assert_eq!(
             self.sim.dialogue().map(|state| state.node.as_str()),
@@ -254,6 +300,15 @@ impl Run {
             JournalContent::Game { edited: Some(edit), .. } if edit == NOTE
         ));
     }
+}
+
+fn item_count(inventory: &Inventory, id: &str) -> u32 {
+    inventory
+        .stacks
+        .iter()
+        .filter(|stack| stack.id == id)
+        .map(|stack| stack.count)
+        .sum()
 }
 
 #[test]
@@ -314,7 +369,7 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     run.use_target("Mill entrance", 1.2)?;
     run.check_scene(village::MILL);
     run.use_target("Brass counterweight", 1.35)?;
-    run.fact("bell.weight_found", &Fact::Bool(true))?;
+    assert_eq!(run.player_items("counterweight"), 1);
     assert!(run.scene().find_by_name("Brass counterweight").is_none());
     run.journal(&[briefing, pickup], JournalStatus::Active);
     run.tap(Key::F5)?;
@@ -332,6 +387,11 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     let mut run = Run::open(&project, store)?;
     run.tap(Key::F9)?;
     run.check_scene(village::MILL);
+    assert_eq!(
+        run.player_items("counterweight"),
+        1,
+        "slot lost the player inventory"
+    );
     assert!(
         run.scene().find_by_name("Brass counterweight").is_none(),
         "item respawned from slot"
@@ -344,6 +404,11 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     run.click("dialogue:hub", "choice-bell")?;
     run.click("dialogue:offer_return", "choice-return")?;
     run.check_node("restored");
+    assert_eq!(
+        run.player_items("counterweight"),
+        0,
+        "dialogue did not take the returned item"
+    );
     run.journal(&[briefing, pickup, ending], JournalStatus::Done);
     run.check_note();
     run.fact("bell.restored", &Fact::Bool(true))?;
@@ -359,6 +424,54 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
         let uuid = run.scene().uuid(run.entity(name)?).context("script UUID")?;
         assert!(!run.sim.is_script_faulted(uuid), "{name} script faulted");
     }
+    Ok(())
+}
+
+#[test]
+fn village_inventory_hud_and_chest_move_items_both_ways_and_keep_the_contents() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store.clone())?;
+
+    run.tap(Key::I)?;
+    assert!(run.widget("player-inventory", "player"));
+    assert!(!run.widget("chest-inventory", "chest"));
+    run.tap(Key::I)?;
+    assert!(!run.widget("player-inventory", "player"));
+    run.use_target("Orchard apples", 1.15)?;
+    assert_eq!(run.player_items("apple"), 2);
+    assert!(run.scene().find_by_name("Orchard apples").is_none());
+
+    run.use_target("Mill entrance", 1.2)?;
+    run.check_scene(village::MILL);
+    assert_eq!(run.player_items("apple"), 2);
+    run.use_target("Supply chest", 1.30)?;
+    let player = ("player-inventory", "player");
+    let chest = ("chest-inventory", "chest");
+    assert!(run.widget(player.0, player.1) && run.widget(chest.0, chest.1));
+    assert_eq!(run.chest_items("apple")?, 4);
+    run.transfer(player, chest, "apple", 0, 1)?;
+    assert_eq!(run.player_items("apple"), 1);
+    assert_eq!(run.chest_items("apple")?, 5);
+    run.transfer(chest, player, "apple", 0, 2)?;
+    assert_eq!(run.player_items("apple"), 3);
+    assert_eq!(run.chest_items("apple")?, 3);
+    run.click("player-inventory", "close-inventory")?;
+    run.tap(Key::F5)?;
+
+    run.use_target("Mill exit", -1.32)?;
+    run.check_scene(village::STREET);
+    assert!(run.scene().find_by_name("Orchard apples").is_none());
+    run.use_target("Mill entrance", 1.2)?;
+    assert_eq!(run.chest_items("apple")?, 3);
+    drop(run);
+
+    let mut run = Run::open(&project, store)?;
+    run.tap(Key::F9)?;
+    run.check_scene(village::MILL);
+    assert_eq!(run.player_items("apple"), 3);
+    assert_eq!(run.chest_items("apple")?, 3);
     Ok(())
 }
 

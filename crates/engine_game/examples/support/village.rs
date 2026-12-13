@@ -8,9 +8,9 @@ use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
     CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, DayCycle, Entity, Fog,
-    Interactable, Interactor, LightComponent, LightKind, MeshComponent, PostProcess, Resident,
-    Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform,
-    Uuid, Waypoint,
+    Interactable, Interactor, Inventory, ItemPickup, ItemStack, LightComponent, LightKind,
+    MeshComponent, PostProcess, Resident, Scene, SceneFile, ScriptComponent, ScriptPropValue,
+    SerializeContext, Tag, Terrain, Transform, Uuid, Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -40,6 +40,43 @@ enum Mat {
     Lantern,
 }
 use Mat::*;
+
+#[derive(Clone, Copy)]
+enum DemoItem {
+    Counterweight,
+    Apple,
+    Ribbon,
+}
+
+impl DemoItem {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Counterweight => "counterweight",
+            Self::Apple => "apple",
+            Self::Ribbon => "ribbon",
+        }
+    }
+
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Counterweight => "Brass counterweight",
+            Self::Apple => "Orchard apples",
+            Self::Ribbon => "Spool of ribbon",
+        }
+    }
+
+    fn stack(self, count: u32) -> ItemStack {
+        ItemStack {
+            id: self.id().into(),
+            count,
+            state: None,
+        }
+    }
+}
+
+const COUNTERWEIGHT: &str = "prefabs/counterweight.prefab.ron";
+const APPLE: &str = "prefabs/apple.prefab.ron";
+const RIBBON: &str = "prefabs/ribbon.prefab.ron";
 
 struct Builder<'a> {
     scene: Scene,
@@ -141,6 +178,130 @@ impl<'a> Builder<'a> {
             },
         )?;
         self.scene.set_script(entity, script)?;
+        Ok(())
+    }
+
+    fn pickup(&mut self, item: DemoItem, position: Vec3, count: u32) -> Result<Entity> {
+        let root = self.entity(item.tag(), position)?;
+        let mut script = ScriptComponent::new("scripts/item_pickup.luau");
+        script
+            .props
+            .insert("item".into(), ScriptPropValue::String(item.id().into()));
+        let interaction = if matches!(item, DemoItem::Counterweight) {
+            "take-token"
+        } else {
+            "take-item"
+        };
+        self.interact(root, interaction, 2.2, script)?;
+        self.scene
+            .set_item_pickup(root, ItemPickup(item.stack(count)))?;
+        Ok(root)
+    }
+
+    fn item_geometry(&mut self, root: Entity, item: DemoItem) -> Result<()> {
+        match item {
+            DemoItem::Counterweight => {
+                let weight = self.round("Brass weight", [0.0; 3], [0.38, 0.48, 0.38], Brass)?;
+                self.scene.set_parent(weight, Some(root))?;
+                let ring =
+                    self.round("Weight collar", [0.0, 0.19, 0.0], [0.21, 0.13, 0.21], Oak)?;
+                self.scene.set_parent(ring, Some(root))?;
+                let cap = self.round("Weight cap", [0.0, 0.24, 0.0], [0.18, 0.06, 0.18], Brass)?;
+                self.scene.set_parent(cap, Some(root))?;
+            }
+            DemoItem::Apple => {
+                let fruit = self.round("Russet apple", [0.0; 3], [0.27, 0.24, 0.27], Tile)?;
+                self.scene.set_parent(fruit, Some(root))?;
+                let stem = self.trim("Apple stem", [0.0, 0.13, 0.0], [0.027, 0.087, 0.027], Oak)?;
+                self.rotate(stem, Quat::from_rotation_z(-0.25))?;
+                self.scene.set_parent(stem, Some(root))?;
+                let leaf =
+                    self.round("Apple leaf", [0.066, 0.15, 0.0], [0.13, 0.028, 0.068], Leaf)?;
+                self.rotate(leaf, Quat::from_rotation_z(0.32))?;
+                self.scene.set_parent(leaf, Some(root))?;
+            }
+            DemoItem::Ribbon => {
+                let tape = self.round("Wound teal ribbon", [0.0; 3], [0.30, 0.20, 0.30], Teal)?;
+                self.scene.set_parent(tape, Some(root))?;
+                for at in [-0.087, 0.087] {
+                    let flange =
+                        self.round("Spool flange", [0.0, at, 0.0], [0.32, 0.048, 0.32], Oak)?;
+                    self.scene.set_parent(flange, Some(root))?;
+                }
+                let tail = self.trim(
+                    "Ribbon tail",
+                    [0.115, -0.043, 0.127],
+                    [0.045, 0.03, 0.28],
+                    Teal,
+                )?;
+                self.rotate(tail, Quat::from_rotation_y(0.35))?;
+                self.scene.set_parent(tail, Some(root))?;
+                let pin = self.round(
+                    "Brass spool pin",
+                    [0.0, 0.11, 0.0],
+                    [0.11, 0.035, 0.11],
+                    Brass,
+                )?;
+                self.scene.set_parent(pin, Some(root))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn street_caches(&mut self) -> Result<()> {
+        for (at, item, count) in [
+            ([-3.45, 0.90, 3.45], DemoItem::Apple, 2),
+            ([3.85, 0.90, 3.02], DemoItem::Ribbon, 1),
+        ] {
+            self.block(
+                "Roadside crate",
+                [at[0], 0.36, at[2]],
+                [0.65, 0.72, 0.65],
+                Oak,
+            )?;
+            self.trim(
+                "Crate clasp",
+                [at[0], 0.50, at[2] + 0.33],
+                [0.13, 0.15, 0.025],
+                Brass,
+            )?;
+            let root = self.pickup(item, at.into(), count)?;
+            self.item_geometry(root, item)?;
+        }
+        Ok(())
+    }
+
+    fn mill_chest(&mut self) -> Result<()> {
+        let at = Vec3::new(2.48, 0.92, 0.04);
+        let chest = self.entity("Supply chest", at)?;
+        self.interact(
+            chest,
+            "access-chest",
+            2.2,
+            ScriptComponent::new("scripts/supply_chest.luau"),
+        )?;
+        self.scene.set_inventory(
+            chest,
+            Inventory {
+                stacks: vec![DemoItem::Apple.stack(4), DemoItem::Ribbon.stack(2)],
+            },
+        )?;
+        self.block(
+            "Supply chest body",
+            [at.x, 0.32, at.z],
+            [1.03, 0.64, 0.63],
+            Oak,
+        )?;
+        self.trim("Chest lid", [at.x, 0.68, at.z], [1.10, 0.14, 0.70], Teal)?;
+        self.trim(
+            "Chest lock",
+            [at.x, 0.57, at.z + 0.33],
+            [0.12, 0.17, 0.057],
+            Brass,
+        )?;
+        for x in [at.x - 0.33, at.x + 0.33] {
+            self.trim("Chest band", [x, 0.70, at.z], [0.073, 0.13, 0.73], Brass)?;
+        }
         Ok(())
     }
 
@@ -772,6 +933,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
             },
         )?;
     }
+    b.street_caches()?;
     b.file()
 }
 
@@ -811,18 +973,7 @@ fn mill(assets: &AssetServer) -> Result<SceneFile> {
         [1.88, 0.15, 1.0],
         Oak,
     )?;
-    let weight = b.round(
-        "Brass counterweight",
-        [-1.65, 1.15, -1.43],
-        [0.38, 0.48, 0.38],
-        Brass,
-    )?;
-    b.interact(
-        weight,
-        "take-token",
-        2.2,
-        ScriptComponent::new("scripts/counterweight.luau"),
-    )?;
+    let weight = b.pickup(DemoItem::Counterweight, Vec3::new(-1.65, 1.15, -1.43), 1)?;
     for (x, z, size) in [
         (0.22, -1.78, 0.82),
         (0.95, -1.92, 0.95),
@@ -870,10 +1021,19 @@ fn mill(assets: &AssetServer) -> Result<SceneFile> {
     let start = Vec3::new(0.0, 0.92, 3.63);
     b.player(start, start, true)?;
     b.sun_and_ui("house", None)?;
+    b.item_geometry(weight, DemoItem::Counterweight)?;
+    b.mill_chest()?;
     b.file()
 }
 
-pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 2]> {
+fn item_prefab(assets: &AssetServer, item: DemoItem, first: u128) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, first);
+    let pickup = b.pickup(item, Vec3::ZERO, 1)?;
+    b.item_geometry(pickup, item)?;
+    b.file()
+}
+
+pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 5]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
     assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
@@ -881,5 +1041,11 @@ pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 2]> {
     Ok([
         (STREET, street(&assets, townsfolk)?),
         (MILL, mill(&assets)?),
+        (
+            COUNTERWEIGHT,
+            item_prefab(&assets, DemoItem::Counterweight, 0xA100)?,
+        ),
+        (APPLE, item_prefab(&assets, DemoItem::Apple, 0xA200)?),
+        (RIBBON, item_prefab(&assets, DemoItem::Ribbon, 0xA300)?),
     ])
 }

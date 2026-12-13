@@ -1,0 +1,9 @@
+(
+    name: "village-item-counterweight",
+    description: "village-item-counterweight-description",
+    icon: "items/counterweight.png",
+    world: "prefabs/counterweight.prefab.ron",
+    stack: 1,
+    tags: ["quest"],
+    props: {"weight": Number(2.75)},
+)

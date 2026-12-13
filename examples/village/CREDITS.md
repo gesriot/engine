@@ -7,6 +7,7 @@ No content from a private game is used.
 |---|---|---|
 | Village and mill geometry, palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/engine_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/terrains/` and `assets/models/terrain_layers.glb` | Original procedural height and weight maps, tiled albedo/normal/ORM textures, and decorative brook geometry. Source: `tools/generate_village_terrain.py`; no third-party textures. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Item prefab geometry and `assets/items/*.png` | Original work for this example. Prefabs come from `crates/engine_game/examples/support/village.rs`; PNGs use the editor's Generate Icon renderer. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations and cloth palettes, copied into this project from the engine's public example pack. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
@@ -19,11 +20,13 @@ cargo run --release --locked -p engine_runtime -- --project examples/village
 ```
 
 Look and walk with the mouse and WASD, interact with E, open the journal with
-Tab, and pause with Escape. F5/F9 save/load the quick slot; `]` waits one hour.
+Tab, open your pack with I, and pause with Escape. F5/F9 save/load the quick slot;
+`]` waits one hour.
 In the morning, start with Elin by the notice board. Ask about the mill bell,
 retrieve the brass counterweight from the mill, then return it to Elin. An
 insult lowers reputation and hides the bell topic. Repair the crooked sign
-near the starting path (or apologize) to regain trust.
+near the starting path (or apologize) to regain trust. Open the mill supply chest
+with E and drag items between the two grids.
 
 To regenerate checked-in geometry, from the repository root:
 
@@ -32,6 +35,10 @@ python3 tools/generate_village_palette.py
 python3 tools/generate_village_terrain.py
 cargo run --locked -p engine_game --example write_village
 ```
+
+**Generate Icon** in the item Inspector regenerates each checked-in icon:
+`apple`, `counterweight` and `ribbon`. The icon is rendered from the matching
+prefab, not captured from the active viewport.
 
 Use `python3 tools/generate_village_terrain.py --check` to compare the
 checked-in terrain assets with the generator without writing files.

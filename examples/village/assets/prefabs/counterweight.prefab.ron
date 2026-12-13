@@ -1,0 +1,135 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000a100",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-token-hint",
+                    "range": 2.2,
+                    "verb": "village-take-token",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "counterweight",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "counterweight",
+                        },
+                    },
+                },
+                "Tag": "Brass counterweight",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a101",
+            parent: Some("00000000-0000-0000-0000-00000000a100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Brass weight",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.38,
+                        0.48,
+                        0.38,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a102",
+            parent: Some("00000000-0000-0000-0000-00000000a100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Weight collar",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.19,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.21,
+                        0.13,
+                        0.21,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a103",
+            parent: Some("00000000-0000-0000-0000-00000000a100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Weight cap",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.24,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.18,
+                        0.06,
+                        0.18,
+                    ],
+                },
+            },
+        ),
+    ],
+)

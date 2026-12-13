@@ -13,6 +13,7 @@
             "interact": [Key("E")],
             "menu": [Key("Escape")],
             "journal": [Key("Tab")],
+            "inventory": [Key("I")],
             "advance_hour": [Key("BracketRight")],
             "compare_look": [Key("F6")],
         },

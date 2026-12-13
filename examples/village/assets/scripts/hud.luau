@@ -1,4 +1,4 @@
--- The square and the mill share a HUD, a pause menu and the same journal.
+-- The square and the mill share a HUD, a pause menu, a journal and inventory.
 local function set_paused(paused)
     Game.set_paused(paused)
     Game.set_ui_mode(if paused then "menu" else "game")
@@ -21,6 +21,8 @@ local function hud(ui)
         if unread > 0 then "village-journal-hud-unread" else "village-journal-hud",
         { key = key("journal"), count = unread }
     ))
+
+    counters:text(Loc.t("village-inventory-hud", { key = key("inventory") }))
 
     if not State.get("bell.briefed") and not State.get("bell.restored") then
         counters:text(Loc.t("village-welcome-hint"))
@@ -235,6 +237,47 @@ local function journal_panel(self, ui)
     journal_entries(self, panel, if selection == "" then nil else selection)
 end
 
+local function close_inventory()
+    Game.state.village_inventory_open = nil
+    Game.state.village_chest_open = nil
+    Game.set_ui_mode("game")
+end
+
+-- The engine stores the property but knows nothing about weight. Presentation
+-- and any rules for it belong to the game, just like rules for trade or damage.
+local function stack_weight(stack)
+    local item = Items.get(stack.id)
+    local weight = item and item.props and item.props.weight
+    if type(weight) == "number" then
+        return Loc.t("village-item-weight", { weight = math.round(weight * stack.count * 100) / 100 })
+    end
+    return ""
+end
+
+local function inventory_menu(ui)
+    local player = Inventory.game("player")
+    local chest_entity = if Game.state.village_chest_open then Scene.find_by_name("Supply chest") else nil
+    local chest = chest_entity and chest_entity:inventory()
+    local options = { columns = 4, cell_size = 52, tooltip = stack_weight }
+    local player_panel = ui:panel("player-inventory", if chest then "left" else "center", 275)
+    player_panel:text(Loc.t("village-player-inventory"))
+    if button(player_panel, "close-inventory", Loc.t("village-inventory-close")) then
+        close_inventory()
+        return
+    end
+    local moved = player_panel:item_grid("player", player, options)
+    if chest then
+        local chest_panel = ui:panel("chest-inventory", "right", 275)
+        chest_panel:text(Loc.t("village-chest-inventory"))
+        local returned = chest_panel:item_grid("chest", chest, options)
+        if moved and moved.from == "player" and moved.to == "chest" then
+            player:move(moved.index, chest, moved.count)
+        elseif returned and returned.from == "chest" and returned.to == "player" then
+            chest:move(returned.index, player, returned.count)
+        end
+    end
+end
+
 return {
     on_start = music,
     on_scene_enter = music,
@@ -249,7 +292,8 @@ return {
         if Input.action_just_pressed("advance_hour") then
             Clock.advance(1)
         end
-        if Input.action_just_pressed("menu") and Dialogue.current() == nil and not self.state.journal_open then
+        if Input.action_just_pressed("menu") and Dialogue.current() == nil
+            and not self.state.journal_open and not Game.state.village_inventory_open then
             set_paused(true)
         end
     end,
@@ -267,6 +311,23 @@ return {
             else
                 menu(ui)
             end
+            return
+        end
+
+        local inventory_key = Input.action_just_pressed("inventory")
+        if Game.state.village_inventory_open then
+            if inventory_key or Input.action_just_pressed("menu") then
+                close_inventory()
+            else
+                Game.set_ui_mode("menu")
+                inventory_menu(ui)
+            end
+            return
+        elseif current == nil and inventory_key then
+            self.state.journal_open = false
+            Game.state.village_inventory_open = true
+            Game.set_ui_mode("menu")
+            inventory_menu(ui)
             return
         end
 

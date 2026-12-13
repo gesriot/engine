@@ -4,7 +4,6 @@
         "village.reputation": Number(0.0),
         "village.sign_fixed": Bool(false),
         "bell.briefed": Bool(false),
-        "bell.weight_found": Bool(false),
         "bell.restored": Bool(false),
     },
     journal: {

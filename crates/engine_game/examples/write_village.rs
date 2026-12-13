@@ -1,4 +1,4 @@
-//! Regenerate the two public Alderbrook example scenes.
+//! Regenerate the public Alderbrook example scenes and item prefabs.
 
 use std::{env, path::PathBuf};
 
@@ -12,6 +12,7 @@ fn main() -> Result<()> {
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/village/assets"),
         PathBuf::from,
     );
+    std::fs::create_dir_all(root.join("prefabs"))?;
     for (path, scene) in village::build(&root)? {
         scene.write_atomic(&root.join(path))?;
     }
