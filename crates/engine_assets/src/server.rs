@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -10,6 +10,9 @@ use crate::{
     gltf_loader, hdr, path::Builtin,
 };
 use glam::{Vec3, Vec4};
+
+mod terrain;
+use self::terrain::TerrainEntry;
 
 struct Cache<T> {
     storage: AssetStorage<T>,
@@ -80,6 +83,9 @@ pub struct AssetServer {
     meshes: Cache<MeshData>,
     textures: Cache<TextureData>,
     materials: Cache<MaterialData>,
+    incomplete_materials: HashSet<Handle<MaterialData>>,
+    terrains: HashMap<AssetPath, TerrainEntry>,
+    terrain_poll_after: Option<Instant>,
     environments: Cache<EnvironmentMapData>,
     gltf_scenes: Cache<GltfSceneBlueprint>,
     gltf_models: Cache<GltfModel>,
@@ -133,6 +139,9 @@ impl AssetServer {
             meshes,
             textures: Cache::new(),
             materials,
+            incomplete_materials: HashSet::new(),
+            terrains: HashMap::new(),
+            terrain_poll_after: None,
             environments,
             gltf_scenes: Cache::new(),
             gltf_models: Cache::new(),
@@ -321,6 +330,9 @@ impl AssetServer {
                     self.mesh_skin_vertices.remove(mesh);
                 }
                 self.meshes.rollback(inserted.meshes);
+                for handle in &inserted.materials {
+                    self.incomplete_materials.remove(handle);
+                }
                 self.materials.rollback(inserted.materials);
                 self.textures.rollback(inserted.textures);
                 Err(error)
@@ -352,10 +364,14 @@ impl AssetServer {
             })
             .collect::<Result<Vec<_>, AssetError>>()?;
         for (idx, material) in data.materials.into_iter().enumerate() {
+            let incomplete = material.has_missing_texture(&textures);
             let handle = self.materials.insert(
                 format!("{file}#mat{idx}").parse()?,
                 material.with_handles(&textures),
             )?;
+            if incomplete {
+                self.incomplete_materials.insert(handle);
+            }
             inserted.materials.push(handle);
         }
         let meshes = data
@@ -456,6 +472,9 @@ impl AssetServer {
         self.meshes.clear_non_builtin();
         self.textures.clear_non_builtin();
         self.materials.clear_non_builtin();
+        self.incomplete_materials.clear();
+        self.terrains.clear();
+        self.terrain_poll_after = None;
         self.environments.clear_non_builtin();
         self.gltf_scenes.clear_non_builtin();
         self.gltf_models.clear_non_builtin();

@@ -21,7 +21,8 @@ use hecs::{Component, Ref, World};
 use crate::{
     CameraComponent, Children, ComponentRegistry, DayCycle, DayCycleSample, Entity,
     EnvironmentComponent, GlobalTransform, LightComponent, MeshComponent, Parent, PostProcess,
-    RenderGlobalTransform, SceneError, ScriptComponent, Tag, Transform, TransformDirty, Uuid,
+    RenderGlobalTransform, SceneError, ScriptComponent, Tag, Terrain, Transform, TransformDirty,
+    Uuid,
 };
 use render_sources::RenderSourceOrder;
 use transform_propagation::TransformQueries;
@@ -142,6 +143,11 @@ impl Scene {
         entity: Entity,
         transform: Transform,
     ) -> Result<(), SceneError> {
+        if !crate::terrain::translation_only(transform)
+            && let Some(terrain) = self.terrain_in_subtree(entity)
+        {
+            return Err(SceneError::TerrainTransform(terrain));
+        }
         self.set_component(entity, transform)
     }
 
@@ -270,6 +276,12 @@ impl Scene {
             }
         }
 
+        if let Some(parent) = parent
+            && !self.translation_only_chain(parent)
+            && let Some(terrain) = self.terrain_in_subtree(child)
+        {
+            return Err(SceneError::TerrainTransform(terrain));
+        }
         let old_parent = self.parent(child);
         let destination_len = match parent {
             None => self.roots.len(),
@@ -348,6 +360,12 @@ impl Scene {
         }
         self.render_sources.take();
         Ok(())
+    }
+
+    pub(crate) fn visit_terrain_components(&self, mut visit: impl FnMut(Entity, &Terrain)) {
+        for (entity, terrain) in self.world.query::<(Entity, &Terrain)>().iter() {
+            visit(entity, terrain);
+        }
     }
 
     /// Visit renderable meshes without exposing mutable ECS storage. Rendering

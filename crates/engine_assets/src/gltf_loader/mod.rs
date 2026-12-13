@@ -102,6 +102,13 @@ struct IndexedSlot {
 }
 
 impl PendingMaterial {
+    pub(crate) fn has_missing_texture(&self, textures: &[Option<Handle<TextureData>>]) -> bool {
+        self.slots
+            .iter()
+            .flatten()
+            .any(|slot| textures.get(slot.index).copied().flatten().is_none())
+    }
+
     pub(crate) fn with_handles(mut self, textures: &[Option<Handle<TextureData>>]) -> MaterialData {
         let [base, metal_rough, normal, occlusion, emissive] = self.slots.map(|entry| {
             let entry = entry?;

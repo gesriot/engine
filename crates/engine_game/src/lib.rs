@@ -10,6 +10,9 @@ mod save_demo_tests;
 #[cfg(test)]
 mod script_tests;
 mod simulation;
+mod terrain_content;
+#[cfg(test)]
+mod terrain_tests;
 #[cfg(test)]
 mod village_tests;
 
@@ -20,3 +23,4 @@ pub use dialogue_content::{
 pub use navigation_content::validate_navigation_project;
 pub use prefab_watcher::PrefabWatcher;
 pub use simulation::{FIXED_DT, Simulation, SimulationError, SimulationTimings};
+pub use terrain_content::validate_terrain_project;

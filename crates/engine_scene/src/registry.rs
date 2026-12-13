@@ -8,7 +8,7 @@ use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
     ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Interactable,
     Interactor, LightComponent, MeshComponent, PostProcess, Resident, RigidBodyComponent, Scene,
-    SceneError, ScriptComponent, Tag, Transform, Waypoint,
+    SceneError, ScriptComponent, Tag, Terrain, Transform, Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -308,6 +308,37 @@ impl ComponentEntry {
         }
     }
 
+    fn transform() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_transform(entity, value.clone().into_rust::<Transform>()?)
+            },
+            ..Self::plain::<Transform>("Transform")
+        }
+    }
+
+    fn terrain() -> Self {
+        Self {
+            type_name: "Terrain",
+            serialize: |scene, entity, _| {
+                scene
+                    .component::<Terrain>(entity)
+                    .map(|value| to_value(&*value))
+                    .transpose()
+            },
+            deserialize: |scene, entity, value, context| {
+                let terrain: Terrain = value.clone().into_rust()?;
+                terrain.validate_path()?;
+                context.assets.load_terrain(&terrain.path)?;
+                scene.set_terrain(entity, terrain)
+            },
+            clone_component: clone_component::<Terrain>,
+            default: |_, _, _| Err(SceneError::TerrainPath),
+            remove_component: Scene::remove_component::<Terrain>,
+            has: has_component::<Terrain>,
+        }
+    }
+
     fn audio_source() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -339,7 +370,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 20],
+    entries: [ComponentEntry; 21],
 }
 
 impl Default for ComponentRegistry {
@@ -353,10 +384,11 @@ impl ComponentRegistry {
         Self {
             entries: [
                 ComponentEntry::plain::<Tag>("Tag"),
-                ComponentEntry::plain::<Transform>("Transform"),
+                ComponentEntry::transform(),
                 ComponentEntry::plain::<CameraComponent>("CameraComponent"),
                 ComponentEntry::post_process(),
                 ComponentEntry::mesh(),
+                ComponentEntry::terrain(),
                 ComponentEntry::plain::<LightComponent>("LightComponent"),
                 ComponentEntry::day_cycle(),
                 ComponentEntry::environment(),
@@ -665,6 +697,7 @@ mod tests {
                 "CameraComponent",
                 "PostProcess",
                 "MeshComponent",
+                "Terrain",
                 "LightComponent",
                 "DayCycle",
                 "EnvironmentComponent",
@@ -766,8 +799,35 @@ mod tests {
                 ..Default::default()
             },
         )?;
+        let terrain_src = scene.spawn()?;
+        let terrain_dst = scene.spawn()?;
+        let terrain = Terrain {
+            path: "terrains/registry.terrain.ron".parse()?,
+        };
+        let data = engine_assets::TerrainData::blank(
+            engine_assets::TerrainFile {
+                version: 1,
+                size: 3,
+                step: 1.0,
+                min_height: -1.0,
+                max_height: 1.0,
+                layers: vec![engine_assets::TerrainLayer {
+                    material: material_path,
+                    tiling: 1.0,
+                }],
+            },
+            0.0,
+        )?;
+        assets.insert_terrain(terrain.path.clone(), data)?;
+        scene.set_terrain(terrain_src, terrain)?;
         scene.propagate_transforms();
         for entry in registry.entries() {
+            // The common fixture intentionally has a rotated, scaled pose.
+            let (src, dst) = if entry.type_name() == "Terrain" {
+                (terrain_src, terrain_dst)
+            } else {
+                (src, dst)
+            };
             let value = entry
                 .serialize_entity(&scene, src, &SerializeContext { assets: &assets })?
                 .expect("the fixture has all registered components");
@@ -953,6 +1013,14 @@ mod tests {
         let entity = scene.spawn()?;
         scene.propagate_transforms();
         for entry in registry.entries() {
+            if entry.type_name() == "Terrain" {
+                assert!(matches!(
+                    entry.insert_default(&mut scene, entity, &assets),
+                    Err(SceneError::TerrainPath)
+                ));
+                assert!(!entry.has_component(&scene, entity));
+                continue;
+            }
             entry.insert_default(&mut scene, entity, &assets)?;
             assert!(entry.has_component(&scene, entity));
             if entry.type_name() == "Transform" {

@@ -205,6 +205,7 @@ impl Simulation {
         {
             project.revision = project.revision.wrapping_add(1);
         }
+        assets.poll_terrain_changes();
         self.presentation_mut().refresh_catalogs();
         self.tick_with_assets_and_input(raw_dt, TickAssets::Project(assets), input)?;
         let revision = self.scene_revision();
@@ -582,6 +583,7 @@ fn prepare(
         }
     }
     let mut context = ScriptContext::new(scene);
+    context.refresh_terrain_assets(assets);
     context.physics.sync_in(&mut context.scene, assets)?;
     for (uuid, body) in snapshot.velocities {
         if !context.scene.entity_by_uuid(uuid).is_some_and(|entity| {

@@ -189,7 +189,9 @@ impl Simulation {
             self.context_mut().enable_prefabs(assets);
         }
         {
-            let dialogue = &mut self.context_mut().dialogue;
+            let context = self.context_mut();
+            context.refresh_terrain_assets(assets.read());
+            let dialogue = &mut context.dialogue;
             dialogue.set_assets(assets.read().root());
             dialogue.begin_frame();
         }

@@ -1,9 +1,11 @@
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use engine_assets::{AssetPath, AssetServer};
+use engine_assets::{AssetPath, AssetServer, TerrainData};
 use engine_core::{ActionMap, InputState, Key};
 use engine_physics::{PhysicsWorld, RayHit};
-use engine_scene::{PrefabAsset, RenderGlobalTransform, Scene, SceneError, Transform, Uuid};
+use engine_scene::{
+    Entity, PrefabAsset, RenderGlobalTransform, Scene, SceneError, TerrainSample, Transform, Uuid,
+};
 use glam::{EulerRot, Vec2, Vec3};
 use mlua::{
     AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
@@ -32,6 +34,7 @@ pub struct ScriptContext {
     pub interaction: Option<crate::InteractionTarget>,
     pub residents: crate::ResidentSystem,
     prefab_root: Option<PathBuf>,
+    terrains: Vec<(Entity, Arc<TerrainData>)>,
     commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
 }
@@ -54,6 +57,7 @@ impl ScriptContext {
             interaction: None,
             residents: crate::ResidentSystem::default(),
             prefab_root: None,
+            terrains: Vec::new(),
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
         }
@@ -96,6 +100,26 @@ impl ScriptContext {
         }
         self.input.reset();
         true
+    }
+
+    /// Keep CPU data alive across the synchronous VM call without giving Lua a
+    /// filesystem capability. After warming, Arc clones reuse this storage.
+    pub fn refresh_terrain_assets(&mut self, assets: &AssetServer) {
+        self.terrains.clear();
+        self.scene.visit_terrains(|entity, terrain, _| {
+            if let Some(data) = assets.terrain_arc(&terrain.path) {
+                self.terrains.push((entity, Arc::clone(data)));
+            }
+        });
+    }
+
+    fn terrain_at(&self, x: f32, z: f32) -> Option<TerrainSample> {
+        self.scene.terrain_at_with(x, z, |entity, _| {
+            self.terrains
+                .iter()
+                .find(|(candidate, _)| *candidate == entity)
+                .map(|(_, data)| data.as_ref())
+        })
     }
 
     pub fn flush_commands(&mut self) -> Result<(), SceneError> {
@@ -414,9 +438,37 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     globals.set("Scene", scene)?;
     globals.set("Input", input)?;
     globals.set("Log", log)?;
+    install_terrain_api(lua)?;
     crate::interaction::install_interaction_api(lua)?;
     crate::audio_api::install_audio_api(lua)?;
     Ok(())
+}
+
+fn install_terrain_api(lua: &Lua) -> mlua::Result<()> {
+    let terrain = lua.create_table()?;
+    terrain.set(
+        "height_at",
+        lua.create_function(|lua, (x, z): (f32, f32)| {
+            read_context(lua, |ctx| Ok(ctx.terrain_at(x, z).map(|v| v.height)))
+        })?,
+    )?;
+    terrain.set(
+        "normal_at",
+        lua.create_function(|lua, (x, z): (f32, f32)| {
+            let normal = read_context(lua, |ctx| Ok(ctx.terrain_at(x, z).map(|v| v.normal)))?;
+            coordinates(lua, normal)
+        })?,
+    )?;
+    terrain.set(
+        "layer_at",
+        lua.create_function(|lua, (x, z): (f32, f32)| {
+            read_context(lua, |ctx| {
+                Ok(ctx.terrain_at(x, z).map(|v| (v.layer + 1) as u32))
+            })
+        })?,
+    )?;
+    terrain.set_readonly(true);
+    lua.globals().set("Terrain", terrain)
 }
 
 type RayArguments = (f32, f32, f32, f32, f32, f32, f32);

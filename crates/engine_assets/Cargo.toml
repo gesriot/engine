@@ -13,6 +13,9 @@ mikktspace.workspace = true
 glam.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+ron.workspace = true
+serde.workspace = true
+png = "=0.18.1"
 image = { workspace = true, features = ["hdr", "jpeg"] }
 
 [dev-dependencies]

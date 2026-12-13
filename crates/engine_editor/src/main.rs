@@ -286,6 +286,31 @@ impl EditorWindow {
         self.navigation_pivot = None;
     }
 
+    fn pick_scene_hit(
+        &self,
+        state: &EditorState,
+        ray: PickingRay,
+        has_mesh_frame: bool,
+    ) -> Option<(engine_scene::Entity, f32)> {
+        let mesh = has_mesh_frame
+            .then(|| self.renderer.pick_last_frame_hit(ray, &state.assets))
+            .flatten();
+        let limit = mesh.map_or(ray.max_distance(), |(_, distance)| distance);
+        let terrain = state.scene().raycast_terrain(
+            &state.assets,
+            ray.point_at(0.0),
+            ray.direction(),
+            limit,
+            |_| true,
+        );
+        if let Some(hit) = terrain
+            && mesh.is_none_or(|(_, distance)| hit.distance < distance - 1e-5)
+        {
+            return Some((hit.entity, hit.distance));
+        }
+        mesh
+    }
+
     fn pick_navigation_pivot(&self, state: &EditorState, aspect: f32, uv: Vec2) -> Option<Vec3> {
         let frame = self.last_pick_frame.filter(|frame| {
             frame.mode == state.mode() && frame.scene_revision == state.scene_revision()
@@ -299,15 +324,13 @@ impl EditorWindow {
                 |frame| frame.view_projection,
             );
         let ray = PickingRay::from_viewport(view_projection, uv)?;
-        let mesh = frame.and_then(|_| {
-            self.renderer
-                .pick_last_frame_hit(ray, &state.assets)
-                .map(|(_, distance)| ray.point_at(distance))
-        });
+        let surface = self
+            .pick_scene_hit(state, ray, frame.is_some())
+            .map(|(_, distance)| ray.point_at(distance));
         Some(camera::choose_pivot(
             self.camera.position,
             ray.direction(),
-            mesh,
+            surface,
             self.last_pivot_distance,
         ))
     }
@@ -506,9 +529,8 @@ impl EditorWindow {
             && let Some(ray) = PickingRay::from_viewport(frame.view_projection, uv)
         {
             let selection = self
-                .renderer
-                .pick_last_frame(ray, &state.assets)
-                .and_then(|entity| state.scene().uuid(entity));
+                .pick_scene_hit(state, ray, true)
+                .and_then(|(entity, _)| state.scene().uuid(entity));
             if let Err(error) = state.select_viewport(selection, interaction.pick_toggle) {
                 tracing::error!(error = %format_args!("{error:#}"), "Could not change selection");
             }
@@ -523,7 +545,7 @@ impl EditorWindow {
                 |frame| frame.view_projection,
             );
             let position = PickingRay::from_viewport(view_projection, uv).and_then(|ray| {
-                let hit = frame.and_then(|_| self.renderer.pick_last_frame_hit(ray, &state.assets));
+                let hit = self.pick_scene_hit(state, ray, frame.is_some());
                 prefab_editor::drop_position(ray, hit.map(|(_, distance)| distance))
             });
             if let Some(position) = position {
@@ -558,6 +580,9 @@ impl EditorWindow {
             }
         }
 
+        if state.mode() != EditorMode::Play {
+            state.assets.poll_terrain_changes();
+        }
         let simulation_timings = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input)
             .unwrap_or_else(|error| {
                 tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
@@ -1124,6 +1149,9 @@ fn run() -> Result<()> {
         project.default_language(),
     );
     game_ui::log_report(&ui_report);
+    for problem in engine_game::validate_terrain_project(&project) {
+        tracing::error!(%problem, "Terrain validation");
+    }
     let (ui_theme, ui_fonts, _) = engine_localization::load_theme(project.root());
     let mut state = EditorState::open_project(project, log_buffer)?;
     state.enable_audio();

@@ -11,6 +11,7 @@ mod hdr;
 mod path;
 mod server;
 mod storage;
+mod terrain;
 
 pub use animation::{
     AnimationClip, AnimationNode, GltfModel, GltfSkinBinding, JointTransform, MAX_SKIN_JOINTS,
@@ -25,3 +26,7 @@ pub use gltf_loader::{GltfNode, GltfPrimitive, GltfSceneBlueprint};
 pub use path::AssetPath;
 pub use server::AssetServer;
 pub use storage::{AssetStorage, Handle};
+pub use terrain::{
+    TERRAIN_CHUNK_QUADS, TERRAIN_MAX_SIZE, TerrainBytes, TerrainChunk, TerrainData, TerrainError,
+    TerrainFile, TerrainLayer, TerrainPaths, TerrainRect,
+};

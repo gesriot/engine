@@ -44,6 +44,10 @@ impl PickingRay {
         self.direction
     }
 
+    pub fn max_distance(self) -> f32 {
+        self.max_distance
+    }
+
     /// Sample a world-space distance from the near-plane origin of the ray.
     pub fn point_at(self, distance: f32) -> Vec3 {
         self.origin + self.direction * distance

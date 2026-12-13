@@ -16,6 +16,7 @@ mod registry;
 mod scene;
 mod scene_file;
 mod script_props;
+mod terrain;
 
 pub use animation::{AnimationPlayback, Animator, BoneAttachment, RenderSkinPose};
 pub use audio::{AudioListener, AudioSource};
@@ -39,4 +40,5 @@ pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, Serial
 pub use scene::{RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};
 pub use script_props::{ScriptComponent, ScriptPropValue};
+pub use terrain::{Terrain, TerrainHit, TerrainSample};
 pub use uuid::Uuid;

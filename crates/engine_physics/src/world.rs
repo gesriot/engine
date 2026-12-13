@@ -19,6 +19,7 @@ use rapier3d::{
 use crate::conversion::{from_pose, from_vector, point, pose, vector};
 
 mod character;
+mod terrain;
 
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -103,6 +104,7 @@ pub struct PhysicsWorld {
     body_states: HashMap<Entity, BodyState>,
     body_entities: HashMap<RigidBodyHandle, Entity>,
     collider_states: HashMap<Entity, ColliderState>,
+    terrain_colliders: HashMap<Entity, terrain::TerrainCollider>,
     collider_entities: HashMap<ColliderHandle, ColliderIdentity>,
     retired_colliders: Vec<ColliderHandle>,
     warnings: HashMap<Entity, u16>,
@@ -139,6 +141,7 @@ impl PhysicsWorld {
             body_states: HashMap::new(),
             body_entities: HashMap::new(),
             collider_states: HashMap::new(),
+            terrain_colliders: HashMap::new(),
             collider_entities: HashMap::new(),
             retired_colliders: Vec::new(),
             warnings: HashMap::new(),
@@ -156,6 +159,7 @@ impl PhysicsWorld {
         // Authored character capsules own movement even when a scene also has
         // a legacy rigid-body or collider entry attached to that entity.
         self.sync_characters(scene);
+        self.sync_terrains(scene, assets);
         scene.visit_physics_bodies_mut(
             |entity, config, transform, previous, teleport, _dirty, has_parent| {
                 if has_parent {

@@ -81,6 +81,15 @@ fn copies_project_schema_only_and_skips_user_state_and_temporary_files() -> Resu
         fs::write(path, b"not for export")?;
     }
     fs::write(project.join("CREDITS.md"), "project credits")?;
+    let terrain_files = [
+        "assets/terrains/view.terrain.ron",
+        "assets/terrains/view.height.png",
+        "assets/terrains/view.splat.png",
+    ];
+    fs::create_dir(project.join("assets/terrains"))?;
+    for relative in terrain_files {
+        fs::write(project.join(relative), relative.as_bytes())?;
+    }
     let output = fixture.package(false)?;
     let (contents, launcher) = fixture.contents_and_launcher(&output);
     assert_eq!(fs::read(launcher)?, b"fixture-runtime");
@@ -94,6 +103,9 @@ fn copies_project_schema_only_and_skips_user_state_and_temporary_files() -> Resu
     );
     let copied = contents.join("project");
     assert_eq!(Project::open(&copied)?.id(), "village");
+    for relative in terrain_files {
+        assert_eq!(fs::read(copied.join(relative))?, relative.as_bytes());
+    }
     for relative in [
         "project.ron",
         "facts.ron",

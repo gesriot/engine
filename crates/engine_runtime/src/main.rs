@@ -886,6 +886,10 @@ fn run() -> Result<()> {
         for problem in &navigation_problems {
             tracing::error!(%problem, "Navigation validation");
         }
+        let terrain_problems = engine_game::validate_terrain_project(&project);
+        for problem in &terrain_problems {
+            tracing::error!(%problem, "Terrain validation");
+        }
         anyhow::ensure!(report.is_ok(), "Project UI validation failed");
         anyhow::ensure!(
             dialogue_problems.is_empty(),
@@ -894,6 +898,10 @@ fn run() -> Result<()> {
         anyhow::ensure!(
             navigation_problems.is_empty(),
             "Project navigation validation failed"
+        );
+        anyhow::ensure!(
+            terrain_problems.is_empty(),
+            "Project terrain validation failed"
         );
         if package::EXPORTED {
             tracing::info!("Project check passed: {}", project.name());

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use anyhow::{Context, Result};
 use engine_core::Aabb;
-use engine_scene::{Entity, MeshComponent, Scene, Transform, Uuid};
+use engine_scene::{Entity, MeshComponent, Scene, Terrain, Transform, Uuid};
 use glam::Vec3;
 
 use crate::{
@@ -34,10 +34,22 @@ impl EditorState {
         let mut todo = vec![(root, root_world)];
         let mut bounds = None;
         while let Some((entity, world)) = todo.pop() {
-            let own = scene
+            let mesh = scene
                 .component::<MeshComponent>(entity)
                 .and_then(|mesh| self.assets.mesh(mesh.mesh))
                 .and_then(|mesh| mesh.bounds().transformed(world));
+            let terrain = scene
+                .component::<Terrain>(entity)
+                .and_then(|terrain| self.assets.terrain(&terrain.path))
+                .and_then(|data| {
+                    let half = data.info.step * (data.info.size - 1) as f32 * 0.5;
+                    Aabb::new(
+                        Vec3::new(-half, data.info.min_height, -half),
+                        Vec3::new(half, data.info.max_height, half),
+                    )?
+                    .transformed(world)
+                });
+            let own = union(mesh, terrain);
             bounds = union(bounds, own);
             if let Some(children) = scene.children(entity) {
                 for &child in &children.0 {
@@ -67,7 +79,12 @@ impl EditorState {
                 continue;
             };
             let origin = Vec3::new(bounds.center().x, bounds.min().y, bounds.center().z);
-            let mut hit: Option<f32> = None;
+            let mut hit = self
+                .scene()
+                .raycast_terrain(&self.assets, origin, -Vec3::Y, f32::MAX, |entity| {
+                    !ignored.contains(&entity)
+                })
+                .map(|hit| hit.position.y);
             self.scene()
                 .visit_indexed_render_meshes(|entity, pose, mesh| {
                     if ignored.contains(&entity) {

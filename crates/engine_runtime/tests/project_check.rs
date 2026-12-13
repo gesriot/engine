@@ -8,6 +8,9 @@ use anyhow::Result;
 use engine_localization::Localization;
 use engine_project::Project;
 
+#[path = "../../shared/terrain_fixtures/mod.rs"]
+mod terrain_fixture;
+
 fn check(project: &Path) -> Result<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_engine_runtime"))
         .args(["--check", "--project"])
@@ -189,5 +192,71 @@ fn check_navigation_catches_graph_edges_and_unknown_schedule_points() -> Result<
     assert_eq!(result.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(stdout.contains("town.schedule.ron:2"), "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn check_terrain_assets_and_translation_only_scene_instances() -> Result<()> {
+    use engine_assets::AssetServer;
+    use engine_scene::{ComponentRegistry, Scene, SceneFile, SerializeContext, Terrain};
+
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path().join("terrain"), "Terrain Check", None)?;
+    terrain_fixture::write_to(project.assets_root())?;
+    let mut assets = AssetServer::with_root(project.assets_root())?;
+    let address = terrain_fixture::PATH.parse()?;
+    assets.load_terrain(&address)?;
+    let mut scene = Scene::new();
+    let entity = scene.spawn()?;
+    scene.set_terrain(entity, Terrain { path: address })?;
+    let registry = ComponentRegistry::new();
+    let path = project.assets_root().join("scenes/probe.ron");
+    let file = SceneFile::from_scene(&scene, &SerializeContext { assets: &assets }, &registry)?;
+    file.write_atomic(&path)?;
+    let valid = check(project.root())?;
+    assert!(valid.status.success(), "{valid:?}");
+
+    let mut rotated = Scene::new();
+    let entity = rotated.spawn()?;
+    rotated.set_transform(
+        entity,
+        engine_scene::Transform {
+            scale: glam::Vec3::new(2.0, 1.0, 1.0),
+            ..Default::default()
+        },
+    )?;
+    let mut invalid_file =
+        SceneFile::from_scene(&rotated, &SerializeContext { assets: &assets }, &registry)?;
+    invalid_file.entities[0].components.insert(
+        "Terrain".into(),
+        file.entities[0].components["Terrain"].clone(),
+    );
+    invalid_file.write_atomic(&path)?;
+    let invalid = check(project.root())?;
+    assert_eq!(invalid.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&invalid.stdout);
+    assert!(
+        stdout.contains("probe.ron") && stdout.contains("terrain requires a finite translation"),
+        "{stdout}"
+    );
+    fs::remove_file(path)?;
+
+    let manifest = project.assets_root().join(terrain_fixture::PATH);
+    let text = fs::read_to_string(&manifest)?;
+    fs::write(&manifest, text.replace("size: 3", "size: 4"))?;
+    let invalid = check(project.root())?;
+    assert_eq!(invalid.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&invalid.stdout);
+    assert!(
+        stdout.contains("probe.terrain.ron") && stdout.contains("must be 2^k+1"),
+        "{stdout}"
+    );
+
+    fs::write(&manifest, text)?;
+    fs::remove_file(project.assets_root().join("terrains/probe.splat.png"))?;
+    let invalid = check(project.root())?;
+    assert_eq!(invalid.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&invalid.stdout);
+    assert!(stdout.contains("probe.splat.png"), "{stdout}");
     Ok(())
 }

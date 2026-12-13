@@ -1,0 +1,11 @@
+(
+    version: 1,
+    size: 3,
+    step: 2.0,
+    min_height: 0.0,
+    max_height: 10.0,
+    layers: [
+        (material: "builtin://default_material", tiling: 1.0),
+        (material: "builtin://default_material", tiling: 2.0),
+    ],
+)

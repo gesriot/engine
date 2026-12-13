@@ -26,6 +26,14 @@ pub enum SceneError {
         min: f32,
         max: f32,
     },
+    #[error(
+        "terrain requires a finite translation, with no rotation or scale on it or its parents (entity {0:?})"
+    )]
+    TerrainTransform(Entity),
+    #[error("choose a .terrain.ron asset under terrains/")]
+    TerrainPath,
+    #[error(transparent)]
+    TerrainAsset(#[from] engine_assets::TerrainError),
     #[error("invalid DayCycle: {0}")]
     InvalidDayCycle(&'static str),
     #[error("invalid DayCycle.keys[{index}]: {reason}")]

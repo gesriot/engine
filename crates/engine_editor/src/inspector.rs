@@ -269,6 +269,10 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         let mut add = None;
         ui.menu_button("Add Component", |ui| {
             for &name in &names {
+                if name == "Terrain" {
+                    // New Terrain chooses the required asset and its grid settings.
+                    continue;
+                }
                 if name == "PostProcess" && state.scene().component::<CameraComponent>(entity).is_none() {
                     continue;
                 }
