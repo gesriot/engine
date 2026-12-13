@@ -5,7 +5,7 @@ use engine_scene::{
     Animator, AudioSource, BoneAttachment, CameraComponent, CharacterController, ColliderComponent,
     ColliderShape, DayCycle, EnvironmentComponent, Interactable, Interactor, LightComponent,
     LightKind, MeshComponent, PostProcess, Resident, RigidBodyComponent, RigidBodyKind,
-    ScriptComponent, Tag, Transform, Uuid, Waypoint,
+    ScriptComponent, Tag, Terrain, Transform, Uuid, Waypoint,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -24,7 +24,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 20],
+    entries: [InspectorEntry; 21],
 }
 
 impl Default for InspectorRegistry {
@@ -50,6 +50,10 @@ impl Default for InspectorRegistry {
                 InspectorEntry {
                     name: "MeshComponent",
                     draw: draw_mesh,
+                },
+                InspectorEntry {
+                    name: "Terrain",
+                    draw: draw_terrain,
                 },
                 InspectorEntry {
                     name: "LightComponent",
@@ -537,11 +541,15 @@ fn draw_transform(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Ed
         .angles(uuid, transform.rotation);
     let mut edit = Edit::default();
     let mut changed = drag_vec3(ui, "Position (m)", &mut transform.position, 0.05, &mut edit);
-    if drag_vec3(ui, "Rotation (°)", &mut angles, 0.5, &mut edit) {
-        transform.rotation = state.inspector_session.euler.set_angles(uuid, angles);
-        changed = true;
+    if state.scene().component::<Terrain>(entity).is_none() {
+        if drag_vec3(ui, "Rotation (°)", &mut angles, 0.5, &mut edit) {
+            transform.rotation = state.inspector_session.euler.set_angles(uuid, angles);
+            changed = true;
+        }
+        changed |= drag_vec3(ui, "Scale", &mut transform.scale, 0.01, &mut edit);
+    } else {
+        ui.weak("Terrain supports translation only.");
     }
-    changed |= drag_vec3(ui, "Scale", &mut transform.scale, 0.01, &mut edit);
     if changed {
         edit.update = Some(Update::Transform(transform));
     }
@@ -554,6 +562,22 @@ fn drag_float(ui: &mut Ui, label: &str, value: &mut f32, speed: f32, edit: &mut 
         edit.drag(&ui.add(DragValue::new(value).speed(speed)))
     })
     .inner
+}
+
+fn draw_terrain(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    let terrain = state
+        .scene()
+        .component::<Terrain>(state.resolve(uuid)?)
+        .context("registered Terrain is present")?;
+    ui.label(terrain.path.to_string());
+    if let Some(data) = state.assets.terrain(&terrain.path) {
+        ui.label(format!(
+            "{} × {} samples · {} m spacing",
+            data.info.size, data.info.size, data.info.step
+        ));
+        ui.weak("Use Terrain in the Viewport toolbar to sculpt and paint.");
+    }
+    Ok(Edit::default())
 }
 
 fn draw_camera(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {

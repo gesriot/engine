@@ -6,6 +6,7 @@ mod camera;
 mod console;
 mod dialogue;
 mod dock;
+mod document_files;
 #[path = "../../shared/game_camera.rs"]
 mod game_camera;
 #[path = "../../shared/game_input.rs"]
@@ -21,6 +22,7 @@ mod placement;
 mod prefab_editor;
 mod state;
 mod stats;
+mod terrain;
 mod toolbar;
 mod undo;
 mod waypoints;

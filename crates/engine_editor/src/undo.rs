@@ -2,7 +2,7 @@
 //! stores already-applied commands as portable component values, never handles.
 
 use anyhow::{Context, Result, ensure};
-use engine_assets::AssetServer;
+use engine_assets::{AssetPath, AssetServer};
 use engine_scene::{
     ComponentEntry, ComponentRegistry, DeserializeContext, Entity, Scene, SerializeContext,
     Transform, Uuid,
@@ -239,6 +239,9 @@ fn entry_for<'a>(registry: &'a ComponentRegistry, name: &str) -> Result<&'a Comp
 
 #[derive(Debug)]
 pub(crate) enum EditorCommand {
+    TerrainStroke {
+        change: crate::terrain::StrokeUndo,
+    },
     Document {
         change: Box<crate::prefab_editor::DocumentUndo>,
     },
@@ -293,6 +296,9 @@ impl EditorCommand {
     ) -> Result<()> {
         use Direction::{Redo, Undo};
         match (self, direction) {
+            (Self::TerrainStroke { change }, direction) => {
+                change.apply(assets, matches!(direction, Redo))
+            }
             (Self::WaypointLinks { changes }, direction) => {
                 crate::waypoints::apply_links(scene, changes, matches!(direction, Redo))
             }
@@ -395,6 +401,18 @@ impl UndoStack {
 
     pub(crate) fn can_redo(&self) -> bool {
         self.cursor < self.history.len()
+    }
+
+    pub(crate) fn terrain_path(&self, redo: bool) -> Option<&AssetPath> {
+        let index = if redo {
+            self.cursor
+        } else {
+            self.cursor.checked_sub(1)?
+        };
+        match self.history.get(index)? {
+            EditorCommand::TerrainStroke { change } => Some(&change.path),
+            _ => None,
+        }
     }
 
     pub(crate) fn undo(

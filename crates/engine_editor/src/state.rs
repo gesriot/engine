@@ -82,6 +82,7 @@ pub(crate) struct EditorState {
     pub(crate) console: Console,
     pub(crate) logs: LogBuffer,
     pub(crate) selected: Option<Uuid>,
+    pub(crate) terrain_tools: crate::terrain::TerrainTools,
     pub(crate) placement: crate::placement::PlacementTools,
     undo: UndoStack,
     editing: Option<(Uuid, &'static str)>,
@@ -107,7 +108,7 @@ impl EditorState {
         Self::with_root(Path::new("assets"), logs)
     }
 
-    fn with_root(root: &Path, logs: LogBuffer) -> Result<Self> {
+    pub(crate) fn with_root(root: &Path, logs: LogBuffer) -> Result<Self> {
         let asset_browser = AssetBrowser::new(root.to_path_buf());
         let assets = AssetServer::with_root(root)?;
         Ok(Self {
@@ -128,6 +129,7 @@ impl EditorState {
             console: Console::default(),
             logs,
             selected: None,
+            terrain_tools: crate::terrain::TerrainTools::default(),
             placement: crate::placement::PlacementTools::default(),
             undo: UndoStack::default(),
             editing: None,
@@ -221,6 +223,7 @@ impl EditorState {
     }
 
     pub(crate) fn play(&mut self) -> Result<()> {
+        self.finish_terrain_stroke();
         self.finish_edit()?;
         if let Some(session) = &mut self.runtime {
             session.paused = false;
@@ -265,7 +268,7 @@ impl EditorState {
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.terrain_tools.brushing()
     }
 
     pub(crate) fn scene_path(&self) -> Option<&AssetPath> {
@@ -273,7 +276,7 @@ impl EditorState {
     }
 
     pub(crate) fn title(&self) -> String {
-        let prefix = if self.dirty { "*" } else { "" };
+        let prefix = if self.is_dirty() { "*" } else { "" };
         let project_name = self
             .simulation()
             .and_then(|sim| sim.presentation().game_title())
@@ -301,6 +304,7 @@ impl EditorState {
 
     pub(crate) fn save_scene(&mut self, address: AssetPath, target: &Path) -> Result<()> {
         self.require_edit()?;
+        self.finish_terrain_stroke();
         self.finish_edit()?;
         let file = SceneFile::from_scene(
             &self.editor_scene,
@@ -309,11 +313,16 @@ impl EditorState {
             },
             &self.components,
         )?;
-        if crate::prefab_editor::is_prefab(&address) {
-            engine_scene::PrefabAsset::try_from_scene_file(file)?.write_atomic(target)?;
+        let source = if crate::prefab_editor::is_prefab(&address) {
+            engine_scene::PrefabAsset::try_from_scene_file(file)?.to_ron()?
         } else {
-            file.write_atomic(target)?;
-        }
+            file.to_ron()?
+        };
+        let mut outputs = Vec::new();
+        let paths = self.stage_terrain_saves(&mut outputs)?;
+        outputs.push((target.to_owned(), source.into_bytes()));
+        crate::document_files::write_set(outputs)?;
+        self.terrain_saves_published(paths);
         self.scene_path = Some(address);
         self.dirty = false;
         self.asset_browser.refresh();
@@ -323,6 +332,7 @@ impl EditorState {
     /// Persist the unsaved Edit scene after a fatal GPU error. Play is a
     /// disposable copy; neither recovering nor reporting its path needs a GPU.
     pub(crate) fn recover_scene(&mut self, root: &Path) -> Result<Option<PathBuf>> {
+        self.finish_terrain_stroke();
         if !self.dirty && self.runtime.is_none() {
             // A drag can change the live scene before it reaches undo history.
             self.finish_edit()?;
@@ -364,6 +374,7 @@ impl EditorState {
         self.editor_scene = scene;
         self.scene_path = path;
         self.selected = None;
+        self.terrain_tools = crate::terrain::TerrainTools::default();
         self.day_cycle_preview = None;
         self.placement.group.clear();
         self.placement.range_anchor = None;
@@ -478,8 +489,10 @@ impl EditorState {
         if self.runtime.is_some() {
             return Ok(());
         }
+        self.finish_terrain_stroke();
         self.finish_edit()
             .inspect_err(|error| tracing::error!(%error, "Could not finish inspector edit"))?;
+        let terrain_path = self.undo.terrain_path(redo).cloned();
         let changed = if redo {
             self.undo
                 .redo(&mut self.editor_scene, &mut self.assets, &self.components)?
@@ -490,6 +503,9 @@ impl EditorState {
         // An undo after Save can itself create unsaved edits.
         self.dirty |= changed;
         if changed {
+            if let Some(path) = terrain_path {
+                self.terrain_tools.changed(path);
+            }
             self.advance_scene_revision();
             self.reset_inspector();
             self.asset_browser.refresh();

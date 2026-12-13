@@ -19,6 +19,7 @@ use crate::{
     inspector,
     state::{EditorMode, EditorState},
     stats::StatsPanel,
+    terrain::{self, BrushViewport},
     toolbar::Toolbar,
     waypoints,
 };
@@ -409,7 +410,7 @@ impl EditorDock {
         // The dock may visit Hierarchy before Viewport. Apply the tree's
         // pointer actions only after the viewport has claimed this frame's
         // navigation gesture, so a second button can't change selection.
-        if !flying && !viewer.input.navigation.blocked {
+        if !flying && !viewer.input.navigation.blocked && !viewer.editor.terrain_tools.brushing() {
             viewer
                 .hierarchy
                 .apply(viewer.editor, std::mem::take(&mut viewer.hierarchy_actions));
@@ -432,6 +433,7 @@ impl EditorDock {
             tracing::error!(%error, "Could not finish inspector edit");
         }
         if viewer.input.pixels.contains(&0) {
+            viewer.editor.finish_terrain_stroke();
             viewer.navigation.cancel();
             if let Err(error) = viewer.gizmo.suspend(viewer.editor) {
                 tracing::error!(%error, "Could not finish hidden gizmo edit");
@@ -467,6 +469,7 @@ impl EditorDock {
         }
         self.toolbar.show_dialogs(ui.ctx(), viewer.editor, action);
         if self.toolbar.modal_open() {
+            viewer.editor.finish_terrain_stroke();
             viewer.navigation.cancel();
             viewer.input.navigation = NavigationFrame::default();
             viewer.input.game_focus = false;
@@ -480,6 +483,7 @@ impl EditorDock {
         } else if ui.ctx().current_pass_index() == 0
             && viewer.editor.mode() == EditorMode::Edit
             && !viewer.gizmo.dragging()
+            && !viewer.editor.terrain_tools.brushing()
             && !viewer.dialogue_visible
             && let Some(redo) =
                 history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
@@ -493,7 +497,8 @@ impl EditorDock {
                 || !viewer.input_allowed
                 || flying
                 || viewer.input.navigation.blocked
-                || viewer.gizmo.dragging();
+                || viewer.gizmo.dragging()
+                || viewer.editor.terrain_tools.brushing();
             let viewport_visible = !viewer.input.pixels.contains(&0);
             let (shortcut, placement) =
                 crate::placement::shortcuts(ui.ctx(), viewport_visible, blocked);
@@ -632,7 +637,7 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        viewport_header(ui, self.settings, self.stats, self.gizmo);
+        let brush_mode = viewport_header(ui, self.settings, self.stats, self.gizmo, self.editor);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.rect = Some(rect);
@@ -720,26 +725,46 @@ impl TabViewer for Viewer<'_> {
             response.request_focus();
         }
         let secondary_down = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
-        let blocked =
-            if self.input_allowed && !reserved && (!secondary_down || self.gizmo.dragging()) {
-                let viewport = HandleViewport {
+        if brush_mode || self.editor.terrain_tools.brushing() {
+            terrain::viewport(
+                ui,
+                self.editor,
+                BrushViewport {
                     rect,
+                    camera: self.camera,
                     aspect: target_aspect(self.input.pixels, self.max_target_dimension),
                     hovered,
-                    focused: response.has_focus(),
-                };
-                self.gizmo
-                    .show(ui, self.editor, viewport, self.camera)
-                    .unwrap_or_else(|error| {
-                        tracing::error!(%error, "Viewport gizmo edit failed");
-                        true
-                    })
-            } else {
-                if let Err(error) = self.gizmo.suspend(self.editor) {
-                    tracing::error!(%error, "Could not finish gizmo edit");
-                }
-                false
+                    enabled: brush_mode
+                        && self.input_allowed
+                        && !reserved
+                        && !secondary_down
+                        && !self.flying,
+                },
+            );
+        }
+        let blocked = if self.input_allowed
+            && !brush_mode
+            && !reserved
+            && (!secondary_down || self.gizmo.dragging())
+        {
+            let viewport = HandleViewport {
+                rect,
+                aspect: target_aspect(self.input.pixels, self.max_target_dimension),
+                hovered,
+                focused: response.has_focus(),
             };
+            self.gizmo
+                .show(ui, self.editor, viewport, self.camera)
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "Viewport gizmo edit failed");
+                    true
+                })
+        } else {
+            if let Err(error) = self.gizmo.suspend(self.editor) {
+                tracing::error!(%error, "Could not finish gizmo edit");
+            }
+            false
+        };
         self.input.game_focus =
             response.has_focus() && !self.gizmo.dragging() && !self.input.navigation.blocked;
         self.input.capture_requested = clicked
@@ -750,6 +775,7 @@ impl TabViewer for Viewer<'_> {
             && self.editor.mode() == EditorMode::Play;
         if clicked
             && self.input_allowed
+            && !brush_mode
             && !blocked
             && !reserved
             && !secondary_down
@@ -768,9 +794,13 @@ fn viewport_header(
     settings: &mut ViewportSettings,
     stats: RenderStats,
     gizmo: &mut ViewportGizmo,
-) {
+    state: &mut EditorState,
+) -> bool {
     ui.horizontal_wrapped(|ui| {
-        gizmo.controls(ui);
+        let brush_mode = terrain::controls(ui, state);
+        if !brush_mode {
+            gizmo.controls(ui);
+        }
         ui.separator();
         ui.label("?").on_hover_text(
             "Right mouse + mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nPlay: Shift+F1 returns control to the editor",
@@ -812,7 +842,9 @@ fn viewport_header(
         .on_hover_text(
             "Scene mesh entities and indexed scene/shadow draws; excludes sky and editor grid.",
         );
-    });
+        brush_mode
+    })
+    .inner
 }
 
 fn save_shortcut(ctx: &egui::Context) -> bool {
@@ -883,6 +915,7 @@ mod tests {
             ..Default::default()
         };
         let mut gizmo = ViewportGizmo::default();
+        let mut editor = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
         let mut draw_header = |events| {
             let full = ctx.run_ui(
                 egui::RawInput {
@@ -893,7 +926,15 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| viewport_header(ui, &mut settings, RenderStats::default(), &mut gizmo),
+                |ui| {
+                    viewport_header(
+                        ui,
+                        &mut settings,
+                        RenderStats::default(),
+                        &mut gizmo,
+                        &mut editor,
+                    );
+                },
             );
             let position = full.shapes.iter().find_map(|paint| match &paint.shape {
                 Shape::Text(text) if text.galley.text() == "Cascade colors" => {
@@ -1151,6 +1192,114 @@ mod tests {
                 .navigation
                 .start_flight
         );
+        Ok(())
+    }
+
+    #[test]
+    fn terrain_stroke_reserves_the_viewport_and_command_save_publishes_heightmap()
+    -> anyhow::Result<()> {
+        use anyhow::Context;
+        use egui::{Key, Modifiers};
+        use engine_assets::{AssetPath, TerrainPaths};
+        use engine_core::logging::LogBuffer;
+        use std::{fs, time::Duration};
+
+        let temp = tempfile::tempdir()?;
+        let mut state = EditorState::with_root(temp.path(), LogBuffer::new(8))?;
+        let scene: AssetPath = "scenes/example.ron".parse()?;
+        let path: AssetPath = "terrains/landscape.terrain.ron".parse()?;
+        let target = temp.path().join(scene.to_string());
+        fs::create_dir(temp.path().join("scenes"))?;
+        state.save_scene(scene, &target)?;
+        state.create_terrain(&terrain::NewTerrain::default())?;
+        state.update_scene(Duration::ZERO, &mut Default::default())?;
+        let mut dock = EditorDock::default();
+        let ctx = egui::Context::default();
+        let mut step = |state: &mut EditorState, events| {
+            let mut viewport = ViewportInput::default();
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 720.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    viewport = dock.show(
+                        ui,
+                        TextureId::User(3),
+                        state,
+                        false,
+                        EditorCamera::default(),
+                        8192,
+                    )
+                },
+            )
+            .drop_without_applying_deltas();
+            viewport
+        };
+        let original = state
+            .assets
+            .terrain(&path)
+            .context("created terrain")?
+            .encode()?;
+        let center = step(&mut state, Vec::new())
+            .rect
+            .context("viewport")?
+            .center();
+        let button = |pressed| Event::PointerButton {
+            pos: center,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        step(&mut state, vec![Event::PointerMoved(center)]);
+        assert!(step(&mut state, vec![button(true)]).pick_uv.is_none());
+        assert!(state.terrain_tools.brushing());
+        assert!(step(&mut state, vec![button(false)]).pick_uv.is_none());
+        assert!(!state.terrain_tools.brushing());
+        assert_ne!(
+            state
+                .assets
+                .terrain(&path)
+                .context("painted terrain")?
+                .encode()?,
+            original
+        );
+
+        state.undo_or_redo(false)?;
+        assert_eq!(
+            state
+                .assets
+                .terrain(&path)
+                .context("paint undone")?
+                .encode()?,
+            original
+        );
+        state.undo_or_redo(true)?;
+        step(
+            &mut state,
+            vec![Event::Key {
+                key: Key::S,
+                physical_key: Some(Key::S),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+        );
+        let heightmap = temp.path().join(TerrainPaths::new(&path)?.height);
+        assert_eq!(
+            fs::read(heightmap)?,
+            state
+                .assets
+                .terrain(&path)
+                .context("saved terrain")?
+                .encode()?
+                .height
+        );
+        assert!(!state.is_dirty());
         Ok(())
     }
 

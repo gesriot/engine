@@ -24,6 +24,7 @@ pub(crate) enum Action {
     SaveAs,
     Load(AssetPath),
     CreatePrefab(Uuid),
+    CreateTerrain,
     WaypointLink { a: Uuid, b: Uuid, linked: bool },
     Play,
     Pause,
@@ -37,6 +38,10 @@ enum Replacement {
 
 enum Dialog {
     ConfirmDiscard(Replacement),
+    CreateTerrain {
+        terrain: crate::terrain::NewTerrain,
+        error: Option<String>,
+    },
     SaveAs {
         input: String,
         error: Option<String>,
@@ -77,6 +82,7 @@ impl Toolbar {
                 ("New", Action::New),
                 ("Save", Action::Save),
                 ("Save As", Action::SaveAs),
+                ("New Terrain", Action::CreateTerrain),
             ] {
                 if ui
                     .add_enabled(edit && available, Button::new(label))
@@ -207,6 +213,35 @@ impl Toolbar {
                 }
                 self.dialog = Some(Dialog::SaveAs { input, error });
             }
+            Dialog::CreateTerrain {
+                mut terrain,
+                mut error,
+            } => {
+                let response = Modal::new(Id::new("create-terrain")).show(ctx, |ui| {
+                    ui.heading("New Terrain");
+                    terrain.show(ui);
+                    if let Some(error) = &error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    ui.horizontal(|ui| {
+                        (ui.button("Cancel").clicked(), ui.button("Create").clicked())
+                    })
+                    .inner
+                });
+                let (cancel, create) = response.inner;
+                if create {
+                    match state.create_terrain(&terrain) {
+                        Ok(()) => return,
+                        Err(failure) => {
+                            tracing::error!(error = %failure, "Could not create terrain");
+                            error = Some(format!("{failure:#}"));
+                        }
+                    }
+                } else if cancel || response.should_close() {
+                    return;
+                }
+                self.dialog = Some(Dialog::CreateTerrain { terrain, error });
+            }
             Dialog::CreatePrefab {
                 entity,
                 mut input,
@@ -258,6 +293,15 @@ impl Toolbar {
         match action {
             Action::New => self.confirm_or_replace(state, Replacement::New),
             Action::Load(address) => self.confirm_or_replace(state, Replacement::Load(address)),
+            Action::CreateTerrain => {
+                state.finish_terrain_stroke();
+                state.finish_edit()?;
+                self.dialog = Some(Dialog::CreateTerrain {
+                    terrain: crate::terrain::NewTerrain::default(),
+                    error: None,
+                });
+                Ok(())
+            }
             Action::CreatePrefab(entity) => {
                 state.finish_edit()?;
                 self.dialog = Some(Dialog::CreatePrefab {
@@ -346,6 +390,7 @@ fn validate_address(address: &AssetPath) -> Result<PathBuf> {
         !lowercase.ends_with(".dialogue.ron")
             && !lowercase.ends_with(".bp.ron")
             && !lowercase.ends_with(".props.ron")
+            && !lowercase.ends_with(".terrain.ron")
             && path
                 .extension()
                 .and_then(|part| part.to_str())

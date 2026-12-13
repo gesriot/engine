@@ -1,16 +1,15 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::{self, Write},
-    path::{Path, PathBuf},
+    fs, io,
+    path::PathBuf,
 };
 
+use crate::document_files::{contained_file, write_set};
 use anyhow::{Context, Result, bail, ensure};
 use engine_assets::AssetPath;
 use engine_gameplay::DialogueGraph;
 use engine_project::Project;
 use fluent_syntax::{ast, parser, serializer};
-use tempfile::NamedTempFile;
 
 pub(super) type Translations = BTreeMap<String, BTreeMap<String, String>>;
 
@@ -122,46 +121,6 @@ fn locale_file(
     )
 }
 
-/// Walk actual project directories so both reads and writes stay confined.
-fn contained_file(root: &Path, relative: &Path, create: bool) -> Result<PathBuf> {
-    let root = root
-        .canonicalize()
-        .with_context(|| format!("opening {}", root.display()))?;
-    let mut out = root.clone();
-    for part in relative.parent().context("missing file directory")? {
-        let dir = out.join(part);
-        match fs::symlink_metadata(&dir) {
-            Ok(_) => {
-                let canonical = dir.canonicalize()?;
-                ensure!(
-                    canonical.is_dir() && canonical.starts_with(&root),
-                    "directory escapes project: {}",
-                    dir.display()
-                );
-                out = canonical;
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if create {
-                    fs::create_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
-                }
-                out = dir;
-            }
-            Err(err) => return Err(err).with_context(|| format!("reading {}", dir.display())),
-        }
-    }
-    let file = out.join(relative.file_name().context("missing filename")?);
-    match fs::symlink_metadata(&file) {
-        Ok(meta) => ensure!(
-            meta.file_type().is_file(),
-            "not a regular project file: {}",
-            file.display()
-        ),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err).with_context(|| format!("reading {}", file.display())),
-    }
-    Ok(file)
-}
-
 pub(super) fn save(
     project: &Project,
     address: &AssetPath,
@@ -181,10 +140,16 @@ pub(super) fn save(
         values.retain(|key, _| keys.contains(key));
         let source = format_ftl(&values);
         parse_ftl(&source).with_context(|| format!("invalid {lang} dialogue text"))?;
-        outputs.push((locale_file(project, address, &lang, true)?, source));
+        outputs.push((
+            locale_file(project, address, &lang, true)?,
+            source.into_bytes(),
+        ));
     }
     // A watcher only sees the published graph once its locale files exist.
-    outputs.push((dialogue_file(project, address, true)?, graph.to_ron()?));
+    outputs.push((
+        dialogue_file(project, address, true)?,
+        graph.to_ron()?.into_bytes(),
+    ));
     if is_new {
         for (path, _) in &outputs {
             ensure!(
@@ -269,90 +234,6 @@ fn format_ftl(values: &BTreeMap<String, String>) -> String {
         result.push('\n');
     }
     result
-}
-
-struct Staged {
-    path: PathBuf,
-    replacement: NamedTempFile,
-    backup: Option<NamedTempFile>,
-}
-
-fn write_set(outputs: Vec<(PathBuf, String)>) -> Result<()> {
-    publish_set(stage_set(outputs)?)
-}
-
-fn stage_set(outputs: Vec<(PathBuf, String)>) -> Result<Vec<Staged>> {
-    let mut staged = Vec::with_capacity(outputs.len());
-    for (path, source) in outputs {
-        let parent = path.parent().context("document file has no parent")?;
-        let temp =
-            || NamedTempFile::new_in(parent).with_context(|| format!("staging {}", path.display()));
-        let mut replacement = temp()?;
-        replacement.write_all(source.as_bytes())?;
-        replacement.as_file().sync_all()?;
-        let backup = match File::open(&path) {
-            Ok(mut original) => {
-                let mut backup = temp()?;
-                io::copy(&mut original, &mut backup)?;
-                backup.as_file().sync_all()?;
-                Some(backup)
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            Err(err) => return Err(err).with_context(|| format!("backing up {}", path.display())),
-        };
-        staged.push(Staged {
-            path,
-            replacement,
-            backup,
-        });
-    }
-    Ok(staged)
-}
-
-fn publish_set(staged: Vec<Staged>) -> Result<()> {
-    let mut published = Vec::<(PathBuf, Option<NamedTempFile>)>::new();
-    for Staged {
-        path,
-        replacement,
-        backup,
-    } in staged
-    {
-        if let Err(failure) = replacement.persist(&path) {
-            let mut rollback_errors = Vec::new();
-            for (written, backup) in published.into_iter().rev() {
-                let result = if let Some(original) = backup {
-                    match original.persist(&written) {
-                        Ok(_) => Ok(()),
-                        Err(err) => {
-                            // Retain original on disk if the destination
-                            // has become unwritable even during rollback.
-                            let (error, file) = (err.error, err.file);
-                            let retained = match file.keep() {
-                                Ok((_, retained)) => {
-                                    format!("; original retained at {}", retained.display())
-                                }
-                                Err(_) => "; could not retain original".to_owned(),
-                            };
-                            Err(format!("{error}{retained}"))
-                        }
-                    }
-                } else {
-                    fs::remove_file(&written).map_err(|err| err.to_string())
-                };
-                if let Err(err) = result {
-                    rollback_errors.push(format!("{}: {err}", written.display()));
-                }
-            }
-            let mut error =
-                anyhow::Error::new(failure.error).context(format!("replacing {}", path.display()));
-            if !rollback_errors.is_empty() {
-                error = error.context(format!("rollback failed: {}", rollback_errors.join("; ")));
-            }
-            return Err(error);
-        }
-        published.push((path, backup));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -450,25 +331,6 @@ mod tests {
         assert_eq!(open(&project, &address)?.1, translations);
         Ok(())
     }
-    #[test]
-    fn failing_to_publish_a_later_file_restores_the_originals() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let first = temp.path().join("first.ftl");
-        let later = temp.path().join("later.ron");
-        fs::write(&first, "original")?;
-        let staged = stage_set(vec![
-            (first.clone(), "replacement".into()),
-            (later.clone(), "new graph".into()),
-        ])?;
-        // Simulate another process making the destination unusable after all
-        // bytes and backups were staged, but before publication ran.
-        fs::create_dir(&later)?;
-        assert!(publish_set(staged).is_err());
-        assert_eq!(fs::read_to_string(&first)?, "original");
-        assert!(later.is_dir());
-        Ok(())
-    }
-
     #[test]
     fn nested_fluent_patterns_survive_editor_text_roundtrip() -> Result<()> {
         let raw = "test =
