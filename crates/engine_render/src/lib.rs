@@ -49,6 +49,9 @@ mod shadow_tests;
 #[cfg(test)]
 mod skinning_tests;
 mod staging;
+mod terrain;
+#[cfg(test)]
+mod terrain_tests;
 mod texture;
 mod timestamp;
 mod viewport;

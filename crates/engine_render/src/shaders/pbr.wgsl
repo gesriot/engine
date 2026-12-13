@@ -319,7 +319,7 @@ fn cascade_debug_color(layer: u32) -> vec3<f32> {
     }
 }
 
-fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> DirectionalShadow {
+fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>, unlit: bool) -> DirectionalShadow {
     let cascade_count = frame.shadow_options.x;
     let unshadowed = DirectionalShadow(1.0, vec3<f32>(0.0), 0.0);
     if cascade_count == 0u {
@@ -361,7 +361,7 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> Directi
     }
 
     var visibility = 1.0;
-    if material.roughness_unlit.y <= 0.5 {
+    if !unlit {
         // The rasterized triangle plane is independent of smooth normals
         // and normal maps. Degenerate derivatives fall back to the mesh normal.
         let area_squared = dot(receiver_plane, receiver_plane);
@@ -391,9 +391,9 @@ fn directional_shadow(fragment: VertexOut, receiver_plane: vec3<f32>) -> Directi
     return DirectionalShadow(visibility, debug_tint, debug_weight);
 }
 
-fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32) -> vec3<f32> {
+fn shade(fragment: VertexOut, surface: SurfaceSample, sun_visibility: f32, unlit: bool) -> vec3<f32> {
     let base_color = surface.color.rgb;
-    if material.roughness_unlit.y > 0.5 {
+    if unlit {
         // Unlit colors skip lighting and exposure, not the common display pass.
         return base_color;
     }
@@ -457,8 +457,9 @@ fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
 fn fs_opaque(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let surface = surface_sample(fragment, front_facing);
     let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
-    let shadow = directional_shadow(fragment, receiver_plane);
-    let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
+    let unlit = material.roughness_unlit.y > 0.5;
+    let shadow = directional_shadow(fragment, receiver_plane, unlit);
+    let color = mix(shade(fragment, surface, shadow.visibility, unlit), shadow.debug_tint, shadow.debug_weight);
     return vec4<f32>(fogged(color, fragment.world_position), 1.0);
 }
 
@@ -470,8 +471,9 @@ fn fs_mask(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @l
     if surface.color.a < material.normal_occlusion_alpha.z {
         discard;
     }
-    let shadow = directional_shadow(fragment, receiver_plane);
-    let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
+    let unlit = material.roughness_unlit.y > 0.5;
+    let shadow = directional_shadow(fragment, receiver_plane, unlit);
+    let color = mix(shade(fragment, surface, shadow.visibility, unlit), shadow.debug_tint, shadow.debug_weight);
     return vec4<f32>(fogged(color, fragment.world_position), 1.0);
 }
 
@@ -479,8 +481,9 @@ fn fs_mask(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @l
 fn fs_blend(fragment: VertexOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let surface = surface_sample(fragment, front_facing);
     let receiver_plane = cross(dpdx(fragment.world_position), dpdy(fragment.world_position));
-    let shadow = directional_shadow(fragment, receiver_plane);
-    let color = mix(shade(fragment, surface, shadow.visibility), shadow.debug_tint, shadow.debug_weight);
+    let unlit = material.roughness_unlit.y > 0.5;
+    let shadow = directional_shadow(fragment, receiver_plane, unlit);
+    let color = mix(shade(fragment, surface, shadow.visibility, unlit), shadow.debug_tint, shadow.debug_weight);
     // Fog each layer at its own distance before coverage or alpha blending.
     return vec4<f32>(fogged(color, fragment.world_position), surface.color.a);
 }

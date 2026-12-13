@@ -6,6 +6,7 @@ use crate::{
     cache::{GpuAssetCache, MeshVertex, SkinVertexGpu},
     frame_packing::DrawList,
     pbr::{Frame, ObjectData, SceneBuffers},
+    terrain::{self, TerrainRender},
 };
 
 pub(crate) const RESOLUTION: u32 = 2048;
@@ -33,6 +34,7 @@ pub(crate) struct ShadowMap {
     caster_groups: [wgpu::BindGroup; CASCADE_COUNT],
     opaque: [wgpu::RenderPipeline; 2],
     masked: [wgpu::RenderPipeline; 2],
+    terrain: wgpu::RenderPipeline,
 }
 
 impl ShadowMap {
@@ -135,17 +137,25 @@ impl ShadowMap {
             label: Some("directional shadow casters"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let opaque = [false, true]
-            .map(|skinned| pipeline(device, &shader, &[Some(&caster_layout)], false, skinned));
-        let masked = [false, true].map(|skinned| {
+        let kinds = [CasterGeometry::Rigid, CasterGeometry::Skinned];
+        let opaque =
+            kinds.map(|kind| pipeline(device, &shader, &[Some(&caster_layout)], false, kind));
+        let masked = kinds.map(|kind| {
             pipeline(
                 device,
                 &shader,
                 &[Some(&caster_layout), Some(material)],
                 true,
-                skinned,
+                kind,
             )
         });
+        let terrain = pipeline(
+            device,
+            &shader,
+            &[Some(&caster_layout)],
+            false,
+            CasterGeometry::Terrain,
+        );
         Self {
             view,
             comparison,
@@ -155,6 +165,7 @@ impl ShadowMap {
             caster_groups,
             opaque,
             masked,
+            terrain,
         }
     }
 
@@ -168,6 +179,7 @@ impl ShadowMap {
         encoder: &mut wgpu::CommandEncoder,
         draws: ShadowLayerDraws<'_>,
         cache: &GpuAssetCache,
+        terrain: &TerrainRender,
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) -> usize {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -223,6 +235,12 @@ impl ShadowMap {
             }
         }
         calls
+            + terrain.draw_shadow(
+                &mut pass,
+                &self.terrain,
+                &self.caster_groups[draws.layer],
+                draws.layer,
+            )
     }
 }
 
@@ -262,25 +280,37 @@ fn caster_groups(
     })
 }
 
+#[derive(Clone, Copy)]
+enum CasterGeometry {
+    Rigid,
+    Skinned,
+    Terrain,
+}
+
 fn pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     bindings: &[Option<&wgpu::BindGroupLayout>],
     masked: bool,
-    skinned: bool,
+    kind: CasterGeometry,
 ) -> wgpu::RenderPipeline {
-    let label = if masked {
-        "masked shadow casters"
-    } else {
-        "opaque shadow casters"
+    let label = match (kind, masked) {
+        (CasterGeometry::Terrain, _) => "terrain shadow casters",
+        (_, true) => "masked shadow casters",
+        (_, false) => "opaque shadow casters",
     };
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts: bindings,
         immediate_size: 0,
     });
-    let vertex = if skinned { "vs_skinned" } else { "vs_main" };
-    let geometry = [Some(MeshVertex::layout()), Some(SkinVertexGpu::layout())];
+    let mesh = [Some(MeshVertex::layout()), Some(SkinVertexGpu::layout())];
+    let terrain = terrain::vertices();
+    let (vertex, buffers) = match kind {
+        CasterGeometry::Rigid => ("vs_main", &mesh[..1]),
+        CasterGeometry::Skinned => ("vs_skinned", &mesh[..]),
+        CasterGeometry::Terrain => ("vs_terrain", &terrain[..]),
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&layout),
@@ -288,7 +318,7 @@ fn pipeline(
             module: shader,
             entry_point: Some(vertex),
             compilation_options: Default::default(),
-            buffers: &geometry[..1 + usize::from(skinned)],
+            buffers,
         },
         primitive: wgpu::PrimitiveState {
             cull_mode: None,

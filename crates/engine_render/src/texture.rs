@@ -115,14 +115,73 @@ impl MipGenerator {
             size,
         );
 
+        self.generate_mips(encoder, device, &texture, pipeline, 0);
+        texture
+    }
+
+    /// Build a tiled terrain texture array; every layer has the same extent.
+    /// Input bytes are layer-major, with tightly packed RGBA8 rows.
+    pub(crate) fn upload_array(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        size: wgpu::Extent3d,
+        rgba: &[u8],
+        srgb: bool,
+    ) -> wgpu::Texture {
+        let (format, pipeline) = if srgb {
+            (wgpu::TextureFormat::Rgba8UnormSrgb, &self.srgb_pipeline)
+        } else {
+            (wgpu::TextureFormat::Rgba8Unorm, &self.linear_pipeline)
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain layer texture array"),
+            size,
+            mip_level_count: mip_count([size.width, size.height]),
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width * 4),
+                rows_per_image: Some(size.height),
+            },
+            size,
+        );
+        for layer in 0..size.depth_or_array_layers {
+            self.generate_mips(encoder, device, &texture, pipeline, layer);
+        }
+        texture
+    }
+
+    fn generate_mips(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        pipeline: &wgpu::RenderPipeline,
+        layer: u32,
+    ) {
         let level_view = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
                 base_mip_level: level,
                 mip_level_count: Some(1),
                 ..Default::default()
             })
         };
-        for level in 1..mip_level_count {
+        for level in 1..texture.mip_level_count() {
             let source = level_view(level - 1);
             let target = level_view(level);
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -150,7 +209,6 @@ impl MipGenerator {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
-        texture
     }
 }
 

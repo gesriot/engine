@@ -95,7 +95,7 @@ pub(crate) struct GpuMesh {
 }
 
 impl GpuMesh {
-    fn upload(
+    pub(crate) fn upload(
         device: &wgpu::Device,
         mesh: &MeshData,
         skin: Option<&[SkinVertex]>,

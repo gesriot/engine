@@ -26,6 +26,7 @@ use crate::{
     post_plan::PostPlan,
     shadow::{self, CASCADE_COUNT, ShadowLayerDraws, ShadowMap},
     shadow_math::{DEFAULT_CASCADE_SPLIT_LAMBDA, fit_directional_cascades},
+    terrain::{self, TerrainRender},
 };
 
 pub(crate) const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -35,7 +36,9 @@ const PBR_SHADER: &str = concat!(
     "\n",
     include_str!("shaders/fog.wgsl"),
     "\n",
-    include_str!("shaders/pbr.wgsl")
+    include_str!("shaders/pbr.wgsl"),
+    "\n",
+    include_str!("shaders/terrain.wgsl")
 );
 const SKY_SHADER: &str = concat!(
     include_str!("shaders/fog.wgsl"),
@@ -425,6 +428,7 @@ struct ScenePipelines {
     opaque: [wgpu::RenderPipeline; 8],
     mask: [wgpu::RenderPipeline; 8],
     blend: [wgpu::RenderPipeline; 8],
+    terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
     wire: wgpu::RenderPipeline,
@@ -439,8 +443,10 @@ struct Shaders {
 struct Layouts {
     frame: wgpu::BindGroupLayout,
     material: wgpu::BindGroupLayout,
+    terrain: wgpu::BindGroupLayout,
     tone: wgpu::BindGroupLayout,
     scene_pipeline: wgpu::PipelineLayout,
+    terrain_pipeline: wgpu::PipelineLayout,
     sky_pipeline: wgpu::PipelineLayout,
     grid_pipeline: wgpu::PipelineLayout,
 }
@@ -510,6 +516,12 @@ impl Layouts {
             bind_group_layouts: &[Some(&frame), Some(&material), Some(ibl)],
             immediate_size: 0,
         });
+        let terrain = terrain::material_layout(device);
+        let terrain_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("terrain PBR pipeline layout"),
+            bind_group_layouts: &[Some(&frame), Some(&terrain), Some(ibl)],
+            immediate_size: 0,
+        });
         let sky_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HDR skybox pipeline layout"),
             // A hole at group 1 can leave group 2 bound under the mesh layout
@@ -525,8 +537,10 @@ impl Layouts {
         Self {
             frame,
             material,
+            terrain,
             tone,
             scene_pipeline,
+            terrain_pipeline,
             sky_pipeline,
             grid_pipeline,
         }
@@ -604,6 +618,18 @@ impl ScenePipelines {
                 )
             })
         };
+        let terrain = make(
+            ("vs_terrain", "fs_terrain"),
+            &layouts.terrain_pipeline,
+            &shaders.pbr,
+            &terrain::vertices(),
+            wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth(true, wgpu::CompareFunction::Less),
+            None,
+        );
         let sky = make(
             ("vs_main", "fs_main"),
             &layouts.sky_pipeline,
@@ -660,6 +686,7 @@ impl ScenePipelines {
             opaque: mesh_pipelines("fs_opaque", None),
             mask: mesh_pipelines("fs_mask", None),
             blend: mesh_pipelines("fs_blend", Some(wgpu::BlendState::ALPHA_BLENDING)),
+            terrain,
             sky,
             grid,
             wire,
@@ -889,6 +916,7 @@ pub struct PbrRenderer {
     cache: GpuAssetCache,
     candidates: CandidateBuffer,
     world_bounds: WorldBounds,
+    terrain: TerrainRender,
     has_encoded_frame: bool,
     visibility: Visibility,
     shadow_visibility: ShadowVisibility,
@@ -991,6 +1019,7 @@ impl PbrRenderer {
             cache: GpuAssetCache::new(device),
             candidates: CandidateBuffer::default(),
             world_bounds: WorldBounds::default(),
+            terrain: TerrainRender::default(),
             has_encoded_frame: false,
             visibility: Visibility::default(),
             shadow_visibility: ShadowVisibility::default(),
@@ -1007,6 +1036,7 @@ impl PbrRenderer {
     pub fn clear_non_builtin(&mut self) {
         self.has_encoded_frame = false;
         self.cache.clear_non_builtin();
+        self.terrain.clear();
         if self
             .environment
             .as_ref()
@@ -1091,6 +1121,11 @@ impl PbrRenderer {
         self.single_cascade_reference = enabled;
     }
 
+    #[cfg(test)]
+    pub(crate) fn terrain_chunk_uploads_for_test(&self) -> usize {
+        self.terrain.chunk_uploads
+    }
+
     /// Read linear lighting before the tone map when measuring shadow visibility.
     #[cfg(test)]
     pub(crate) fn resolved_hdr_for_test(&self) -> Option<&wgpu::Texture> {
@@ -1158,17 +1193,33 @@ impl PbrRenderer {
         let candidate_start = Instant::now();
         let light_and_environment = candidate_start - prep_start;
         self.collect_candidates(frame.scene, frame.assets, frame.settings.parallel_culling);
+        let terrain_bounds = self.terrain.collect(
+            frame.scene,
+            frame.assets,
+            device,
+            queue,
+            encoder,
+            &self.layouts.terrain,
+        )?;
         let culling_start = Instant::now();
         let candidates = culling_start - candidate_start;
         let frustum = Frustum::from_view_projection(frame.camera.view_projection);
         let scene_bounds = self
             .world_bounds
             .prepare(&self.candidates.items, frame.settings.parallel_culling);
+        let scene_bounds = match (scene_bounds, terrain_bounds) {
+            (Some(meshes), Some(terrain)) => Aabb::new(
+                meshes.min().min(terrain.min()),
+                meshes.max().max(terrain.max()),
+            ),
+            (meshes, terrain) => meshes.or(terrain),
+        };
         self.visibility.cull(
             self.world_bounds.as_slice(),
             frustum.as_ref(),
             frame.settings.parallel_culling,
         );
+        let visible_terrain = self.terrain.camera_cull(frustum.as_ref());
         let camera_culling = culling_start.elapsed();
         let packing_start = Instant::now();
 
@@ -1209,10 +1260,10 @@ impl PbrRenderer {
 
         // Both independent passes refer to a common object slot by a compact
         // u32 index; the overlapping camera/shadow set is packed only once.
-        let visible_objects = drawable;
-        let shadow_culling =
+        let visible_objects = drawable + visible_terrain;
+        let (shadow_culling, terrain_casters) =
             self.prepare_shadows(device, queue, encoder, &frame, &mut uniforms, scene_bounds)?;
-        let shadow_casters = self.packing.unique_shadow_casters;
+        let shadow_casters = self.packing.unique_shadow_casters + terrain_casters;
         let packing = packing_start.elapsed().saturating_sub(shadow_culling);
         let sorting_start = Instant::now();
         if !self.packing.uses_staging() {
@@ -1318,6 +1369,7 @@ impl PbrRenderer {
             crate::staging::StageFillTimings::default()
         };
 
+        self.terrain.upload_positions(device, queue)?;
         let wire = self.collider_wire.prepare(device, queue, &frame)?;
         let buffer_stages = BufferPreparationTimings {
             light_and_environment,
@@ -1329,7 +1381,7 @@ impl PbrRenderer {
                 .saturating_sub(staged.packing + staged.sorting),
         };
 
-        let mask = self.packing.shadow_map_mask();
+        let mask = self.packing.shadow_map_mask() | self.terrain.shadow_mask();
         let shadow_draw_calls = if mask == 0 {
             0
         } else {
@@ -1351,6 +1403,7 @@ impl PbrRenderer {
                             masked: &draws.masked,
                         },
                         &self.cache,
+                        &self.terrain,
                         timestamps
                             .and_then(|frame| frame.shadow_boundary(layer == first, layer == last)),
                     )
@@ -1407,6 +1460,12 @@ impl PbrRenderer {
                 &environment.baked.bind_group,
                 self.packing.masked.runs(masked_start),
             );
+            let terrain_calls = self.terrain.draw_color(
+                &mut pass,
+                &self.pipelines.terrain,
+                &self.frame_group,
+                &environment.baked.bind_group,
+            );
             pass.set_pipeline(&self.pipelines.sky);
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(1, &environment.baked.bind_group, &[]);
@@ -1442,7 +1501,7 @@ impl PbrRenderer {
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..count, 0..1);
             }
-            opaque_calls + mask_calls + blend_calls
+            opaque_calls + mask_calls + terrain_calls + blend_calls
         };
         if post.styled_output() {
             let hdr = self
@@ -1496,7 +1555,7 @@ impl PbrRenderer {
         frame: &PbrFrame<'_>,
         uniforms: &mut Frame,
         bounds: Option<Aabb>,
-    ) -> Result<Duration, RenderError> {
+    ) -> Result<(Duration, usize), RenderError> {
         let distance = frame.settings.shadow_distance;
         let sun_direction = Vec4::from_array(uniforms.sun_direction).truncate();
         let illuminance = Vec4::from_array(uniforms.sun_illuminance).truncate();
@@ -1505,7 +1564,7 @@ impl PbrRenderer {
             || illuminance.max_element() <= 0.0
             || uniforms.sun_direction[3] <= 0.0
         {
-            return Ok(Duration::ZERO);
+            return Ok((Duration::ZERO, 0));
         }
         let culling_start = Instant::now();
         let cascades = || {
@@ -1536,7 +1595,7 @@ impl PbrRenderer {
         #[cfg(not(test))]
         let (fit, active_layers) = (cascades(), CASCADE_COUNT);
         let Some(fit) = fit else {
-            return Ok(culling_start.elapsed());
+            return Ok((culling_start.elapsed(), 0));
         };
 
         // Query every cascade from the full render candidate list. The mask
@@ -1547,6 +1606,7 @@ impl PbrRenderer {
             &frusta[..active_layers],
             frame.settings.parallel_culling,
         );
+        let terrain_casters = self.terrain.shadow_cull(&frusta[..active_layers]);
         let shadow_culling = culling_start.elapsed();
         let mut upload = UploadContext {
             device,
@@ -1587,10 +1647,10 @@ impl PbrRenderer {
         uniforms.shadow_options = [
             active_layers as u32,
             u32::from(frame.settings.shadow_debug_cascades),
-            u32::from(self.packing.shadow_map_mask()),
+            u32::from(self.packing.shadow_map_mask() | self.terrain.shadow_mask()),
             0,
         ];
-        Ok(shadow_culling)
+        Ok((shadow_culling, terrain_casters))
     }
 
     fn draw_meshes(

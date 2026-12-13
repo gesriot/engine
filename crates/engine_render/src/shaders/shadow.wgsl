@@ -77,3 +77,14 @@ fn fs_mask(fragment: CasterVertex) {
         discard;
     }
 }
+
+@vertex
+fn vs_terrain(
+    @location(0) position: vec3<f32>,
+    @location(4) translation: vec3<f32>,
+) -> CasterVertex {
+    return CasterVertex(
+        frame.shadow_view_projections[cascade_index.x] * vec4<f32>(position + translation, 1.0),
+        vec2<f32>(0.0),
+    );
+}
