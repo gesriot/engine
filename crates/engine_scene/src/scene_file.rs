@@ -60,6 +60,9 @@ impl SceneFile {
             .collect();
 
         while let Some((entity, parent)) = todo.pop() {
+            if scene.equipment_visual_owner(entity).is_some() {
+                continue;
+            }
             let record = Self::serialize_record(scene, entity, parent, context, registry)?;
             let uuid = record.uuid;
             entities.push(record);

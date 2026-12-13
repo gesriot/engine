@@ -6,7 +6,7 @@ mod parse;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine_scene::Inventory;
+use engine_scene::{EquipmentSlots, Inventory};
 
 use crate::{
     Clock, Fact, FactType, Facts, FactsCatalog, FactsError, ItemCatalog, JournalStatus,
@@ -77,6 +77,7 @@ enum Lookup {
     Memory(String),
     Visits(String),
     Item(String),
+    Equipped(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +148,7 @@ pub struct EvalContext<'a> {
     pub catalog: &'a FactsCatalog,
     pub items: &'a ItemCatalog,
     pub player: Option<&'a Inventory>,
+    pub player_equipment: Option<&'a EquipmentSlots>,
     pub clock: &'a Clock,
     pub speaker: &'a BTreeMap<String, Fact>,
     pub memory: &'a BTreeMap<String, Fact>,
@@ -581,6 +583,10 @@ impl Lookup {
                 require_item(env.items, id)?;
                 Ok(TypeTerm::Fixed(FactType::Number))
             }
+            Self::Equipped(id) => {
+                require_item(env.items, id)?;
+                Ok(TypeTerm::Fixed(FactType::Bool))
+            }
             Self::Visits(node) => {
                 env.require_node(node)?;
                 Ok(TypeTerm::Fixed(FactType::Number))
@@ -612,6 +618,12 @@ impl Lookup {
                     context.player.map_or(0, |player| player.count(id)) as f64,
                 ))
             }
+            Self::Equipped(id) => {
+                require_item(Some(context.items), id)?;
+                Ok(Fact::Bool(context.player_equipment.is_some_and(|slots| {
+                    slots.values().any(|worn| worn.id == *id)
+                })))
+            }
             Self::Visits(name) => Ok(Fact::Number(
                 context.visits.get(name).copied().unwrap_or(0) as f64
             )),
@@ -624,7 +636,7 @@ impl Lookup {
             Self::Speaker(name) => Reference::Speaker(name),
             Self::Memory(name) => Reference::Memory(name),
             Self::Visits(name) => Reference::Visits(name),
-            Self::Item(id) => Reference::Item(id),
+            Self::Item(id) | Self::Equipped(id) => Reference::Item(id),
         }
     }
 }

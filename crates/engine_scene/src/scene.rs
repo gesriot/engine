@@ -1,5 +1,6 @@
 mod animation;
 mod audio;
+mod equipment_visual;
 mod interaction;
 mod inventory;
 mod navigation;
@@ -434,6 +435,9 @@ impl Scene {
         let mut cloned = Self::new();
         let mut entities = HashMap::with_capacity(self.by_uuid.len());
         for (original, &uuid) in self.world.query::<(Entity, &Uuid)>().iter() {
+            if self.equipment_visual_owner(original).is_some() {
+                continue;
+            }
             let new = cloned.spawn_with_uuid(uuid)?;
             entities.insert(original, new);
             for entry in registry.entries() {
@@ -443,10 +447,23 @@ impl Scene {
 
         // This graph was validated by this Scene when each edge was set.
         // Copy the ordered lists directly; the new world uses only new IDs.
-        cloned.roots = self.roots.iter().map(|root| entities[root]).collect();
+        cloned.roots = self
+            .roots
+            .iter()
+            .filter_map(|root| entities.get(root).copied())
+            .collect();
         for (original, children) in self.world.query::<(Entity, &Children)>().iter() {
-            let parent = entities[&original];
-            let children: Vec<_> = children.0.iter().map(|child| entities[child]).collect();
+            let Some(&parent) = entities.get(&original) else {
+                continue;
+            };
+            let children: Vec<_> = children
+                .0
+                .iter()
+                .filter_map(|child| entities.get(child).copied())
+                .collect();
+            if children.is_empty() {
+                continue;
+            }
             for &child in &children {
                 cloned
                     .world

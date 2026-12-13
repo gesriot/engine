@@ -23,6 +23,7 @@ pub use facts::{Fact, Facts};
 pub use facts_catalog::{FACTS_FILE, FactType, FactsCatalog, FactsError, JournalGroupDefinition};
 pub use items::{
     ITEM_DIRECTORY, ITEM_SUFFIX, ItemCatalog, ItemCatalogError, ItemCatalogWatcher, ItemDefinition,
+    ItemEquip,
 };
 pub use journal::{Journal, JournalContent, JournalEntry, JournalError, JournalStatus};
 pub use navigation::{
@@ -30,8 +31,8 @@ pub use navigation::{
 };
 pub use slots::{SaveInfo, SlotStore, validate_slot};
 pub use snapshot::{
-    BodyVelocity, GameSnapshot, PLAYER_INVENTORY, ResidentSave, SceneSnapshot, ScriptState,
-    new_game_inventories,
+    BodyVelocity, GameSnapshot, PLAYER_EQUIPMENT, PLAYER_INVENTORY, ResidentSave, SceneSnapshot,
+    ScriptState, new_game_equipment, new_game_inventories,
 };
 
 pub use engine_scene::StateValue;

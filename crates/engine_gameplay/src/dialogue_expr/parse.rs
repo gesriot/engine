@@ -203,9 +203,9 @@ impl<'a> Parser<'a> {
             Some(Token::Text(value)) => Node::Literal(Fact::String(value)),
             Some(Token::Name("true")) => Node::Literal(Fact::Bool(true)),
             Some(Token::Name("false")) => Node::Literal(Fact::Bool(false)),
-            Some(Token::Name(name @ ("fact" | "item" | "visits" | "speaker" | "mem"))) => {
-                Node::Lookup(self.lookup(name)?)
-            }
+            Some(Token::Name(
+                name @ ("fact" | "item" | "equipped" | "visits" | "speaker" | "mem"),
+            )) => Node::Lookup(self.lookup(name)?),
             Some(Token::Open) => {
                 let node = self.or()?;
                 self.expect(Token::Close, "expected ')' after expression")?;
@@ -227,6 +227,9 @@ impl<'a> Parser<'a> {
         }
         if name == "item" {
             return Ok(Lookup::Item(self.call_argument()?));
+        }
+        if name == "equipped" {
+            return Ok(Lookup::Equipped(self.call_argument()?));
         }
         if name == "visits" {
             return Ok(Lookup::Visits(self.call_argument()?));

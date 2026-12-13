@@ -666,6 +666,7 @@ fn eval_context<'a>(
         catalog: &game.catalog,
         items: &game.items,
         player: game.inventories.get("player"),
+        player_equipment: game.equipment.get("player"),
         speaker,
         memory: memory.map_or(&NO_VALUES, |memory| &memory.values),
         visits: memory

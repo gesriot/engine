@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use engine_assets::AssetPath;
 use engine_gameplay::{
-    Clock, Fact, Facts, FactsCatalog, ItemCatalog, Journal, SlotStore, new_game_inventories,
-    validate_slot,
+    Clock, Fact, Facts, FactsCatalog, ItemCatalog, Journal, SlotStore, new_game_equipment,
+    new_game_inventories, validate_slot,
 };
-use engine_scene::Inventory;
+use engine_scene::{EquipmentSlots, Inventory};
 use mlua::{Lua, Table, Value};
 
 use crate::api::{read_context, with_context};
@@ -29,6 +29,9 @@ pub struct GameApi {
     pub store: Option<SlotStore>,
     pub items: ItemCatalog,
     pub inventories: BTreeMap<String, Inventory>,
+    pub equipment: BTreeMap<String, EquipmentSlots>,
+    pub equipment_slots: Vec<String>,
+    pub(crate) equipment_changes: Vec<crate::equipment::EquipmentChange>,
 }
 
 impl Default for GameApi {
@@ -42,7 +45,16 @@ impl Default for GameApi {
             store: None,
             items: ItemCatalog::default(),
             inventories: new_game_inventories(),
+            equipment: new_game_equipment(),
+            equipment_slots: Vec::new(),
+            equipment_changes: Vec::new(),
         }
+    }
+}
+
+impl GameApi {
+    pub fn pending_equipment_changes(&self) -> bool {
+        !self.equipment_changes.is_empty()
     }
 }
 
@@ -279,6 +291,7 @@ mod tests {
             facts: Facts::default(),
             game_state: StateValue::Table(Vec::new()),
             inventories: new_game_inventories(),
+            equipment: new_game_equipment(),
         };
         store.save("quick", Some("Деревня"), &snapshot)?;
 

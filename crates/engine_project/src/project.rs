@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     env, fs, io,
     path::{Path, PathBuf},
 };
@@ -67,6 +68,12 @@ pub enum ProjectError {
     ExpectedFile(PathBuf),
     #[error("invalid dialogue_rules path {0:?}: expected a relative .luau asset path")]
     DialogueRulesPath(String),
+    #[error(
+        "invalid equipment slot {0:?}; expected 1–64 ASCII letters, digits, underscores or hyphens"
+    )]
+    EquipmentSlot(String),
+    #[error("duplicate equipment slot {0:?} in project manifest")]
+    DuplicateEquipmentSlot(String),
     #[error("project clock day must be at least one")]
     ClockDay,
     #[error("invalid project clock time {0:?}; expected HH:MM (00:00–23:59)")]
@@ -96,6 +103,8 @@ pub(crate) struct Manifest {
     pub(crate) dialogue_rules: Option<String>,
     #[serde(default, skip_serializing_if = "ClockManifest::is_default")]
     pub(crate) clock: ClockManifest,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) equipment_slots: Vec<String>,
 }
 
 pub(crate) fn default_assets() -> String {
@@ -118,6 +127,7 @@ pub struct Project {
     actions: ActionMap,
     dialogue_rules: Option<AssetPath>,
     clock: ClockConfig,
+    equipment_slots: Vec<String>,
 }
 
 impl Project {
@@ -145,6 +155,7 @@ impl Project {
         let (languages, default_language) = language_settings(&manifest)?;
         let actions = manifest.actions.compile()?;
         let clock = manifest.clock.compile()?;
+        validate_equipment_slots(&manifest.equipment_slots)?;
         let dialogue_rules = manifest
             .dialogue_rules
             .as_deref()
@@ -188,6 +199,7 @@ impl Project {
             actions,
             dialogue_rules,
             clock,
+            equipment_slots: manifest.equipment_slots,
         })
     }
 
@@ -272,9 +284,31 @@ impl Project {
         self.clock
     }
 
+    /// Ordered equipment slots, also used to lay out the game's slot grid.
+    pub fn equipment_slots(&self) -> &[String] {
+        &self.equipment_slots
+    }
+
     pub fn actions(&self) -> &ActionMap {
         &self.actions
     }
+}
+
+fn validate_equipment_slots(slots: &[String]) -> Result<(), ProjectError> {
+    let mut seen = HashSet::with_capacity(slots.len());
+    for slot in slots {
+        if !(1..=64).contains(&slot.len())
+            || !slot
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err(ProjectError::EquipmentSlot(slot.clone()));
+        }
+        if !seen.insert(slot) {
+            return Err(ProjectError::DuplicateEquipmentSlot(slot.clone()));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn system_dirs(id: &str) -> Result<ProjectDirs, ProjectError> {

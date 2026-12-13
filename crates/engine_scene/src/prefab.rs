@@ -234,6 +234,9 @@ impl PrefabAsset {
         let mut entities = Vec::new();
         let mut todo = vec![(root, None)];
         while let Some((entity, parent)) = todo.pop() {
+            if scene.equipment_visual_owner(entity).is_some() {
+                continue;
+            }
             if scene.prefab_node(entity).is_some() {
                 return Err(invalid(
                     "nested prefab instances are not supported; Unpack first",
@@ -876,6 +879,9 @@ impl Scene {
             })?;
             if let Some(children) = self.children(entity) {
                 for child in &children.0 {
+                    if self.equipment_visual_owner(*child).is_some() {
+                        continue;
+                    }
                     let child_uuid = self.uuid(*child).ok_or(SceneError::NoSuchEntity(*child))?;
                     if !inverse.contains_key(&child_uuid) {
                         captured.attached.insert(child_uuid, uuid);

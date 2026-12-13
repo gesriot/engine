@@ -5,6 +5,7 @@ mod audio;
 mod character_controller;
 mod components;
 mod day_cycle;
+mod equipment;
 mod error;
 mod gltf_scene;
 mod interaction;
@@ -27,6 +28,7 @@ pub use components::{
     MeshComponent, Parent, RenderGlobalTransform, Tag, Transform, TransformDirty,
 };
 pub use day_cycle::{DayCycle, DayCycleKey, DayCycleSample};
+pub use equipment::{Equipment, EquipmentError, EquipmentSlots, EquippedItem};
 pub use error::SceneError;
 pub use hecs::Entity;
 pub use interaction::{Interactable, Interactor};

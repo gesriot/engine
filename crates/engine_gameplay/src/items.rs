@@ -8,7 +8,10 @@ use std::{
 };
 
 use engine_assets::AssetPath;
-use engine_scene::{Inventory, InventoryError, ItemStack, ScriptPropValue, valid_item_id};
+use engine_scene::{
+    Equipment, EquipmentError, EquipmentSlots, EquippedItem, Inventory, InventoryError, ItemStack,
+    ScriptPropValue, Transform, valid_inventory_name, valid_item_id,
+};
 use serde::{Deserialize, Serialize};
 
 pub const ITEM_DIRECTORY: &str = "items";
@@ -16,8 +19,8 @@ pub const ITEM_SUFFIX: &str = ".item.ron";
 const WATCH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Item gameplay attributes are project-defined properties; the engine only
-/// interprets the stack limit and the asset/localization references.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// interprets the stack limit, equipment and the asset/localization references.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDefinition {
     pub name: String,
@@ -29,6 +32,19 @@ pub struct ItemDefinition {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub props: BTreeMap<String, ScriptPropValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equip: Option<ItemEquip>,
+}
+
+/// Visual attachment used when this item occupies its equipment slot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemEquip {
+    pub slot: String,
+    pub model: String,
+    pub bone: String,
+    #[serde(default)]
+    pub offset: Transform,
 }
 
 impl ItemDefinition {
@@ -38,6 +54,9 @@ impl ItemDefinition {
         item.validate()?;
         item.icon = asset_file("icon", &item.icon)?.to_string();
         item.world = asset_file("world", &item.world)?.to_string();
+        if let Some(equip) = &mut item.equip {
+            equip.model = asset_file("equip.model", &equip.model)?.to_string();
+        }
         Ok(item)
     }
 
@@ -93,6 +112,29 @@ impl ItemDefinition {
                 field: "world",
                 value: self.world.clone(),
             });
+        }
+        if let Some(equip) = &self.equip {
+            if !valid_inventory_name(&equip.slot) {
+                return Err(EquipmentError::Slot(equip.slot.clone()).into());
+            }
+            if !asset_file("equip.model", &equip.model)?
+                .to_string()
+                .ends_with(".prefab.ron")
+            {
+                return Err(ItemCatalogError::InvalidAsset {
+                    field: "equip.model",
+                    value: equip.model.clone(),
+                });
+            }
+            if equip.bone.trim().is_empty() || equip.bone.chars().any(char::is_control) {
+                return Err(ItemCatalogError::InvalidEquipBone(equip.bone.clone()));
+            }
+            if !equip.offset.position.is_finite()
+                || !equip.offset.rotation.is_normalized()
+                || !equip.offset.scale.is_finite()
+            {
+                return Err(ItemCatalogError::InvalidEquipOffset);
+            }
         }
         if self.stack == 0 {
             return Err(InventoryError::StackLimit.into());
@@ -171,10 +213,28 @@ pub enum ItemCatalogError {
     InvalidProperty(String),
     #[error("item {0:?} is not in the project catalog")]
     UnknownItem(String),
+    #[error("item {0:?} cannot be equipped")]
+    NotEquippable(String),
+    #[error("equipment slot {0:?} is not listed in project.ron")]
+    UnknownEquipmentSlot(String),
+    #[error("item {id:?} cannot occupy slot {slot:?}; its equip slot is {expected:?}")]
+    EquipmentSlotMismatch {
+        id: String,
+        slot: String,
+        expected: String,
+    },
+    #[error(
+        "invalid item equip.bone name {0:?}; expected non-empty text without control characters"
+    )]
+    InvalidEquipBone(String),
+    #[error("item equip.offset must have finite position, normalized rotation, and finite scale")]
+    InvalidEquipOffset,
     #[error("item {id:?} stack has {count} items, over the maximum of {limit}")]
     StackCount { id: String, count: u32, limit: u32 },
     #[error(transparent)]
     Inventory(#[from] InventoryError),
+    #[error(transparent)]
+    Equipment(#[from] EquipmentError),
 }
 
 impl ItemCatalogError {
@@ -191,7 +251,7 @@ impl ItemCatalogError {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemCatalog {
     definitions: BTreeMap<String, ItemDefinition>,
 }
@@ -261,6 +321,116 @@ impl ItemCatalog {
             .stacks
             .iter()
             .try_for_each(|stack| self.validate_stack(stack))
+    }
+
+    pub fn validate_equipment(
+        &self,
+        slots: &EquipmentSlots,
+        allowed: &[String],
+    ) -> Result<(), ItemCatalogError> {
+        Equipment::validate_slots(slots)?;
+        for (slot, item) in slots {
+            if !allowed.contains(slot) {
+                return Err(ItemCatalogError::UnknownEquipmentSlot(slot.clone()));
+            }
+            self.equipped_definition(slot, &item.id)?;
+        }
+        Ok(())
+    }
+
+    /// Exchanges one item from the given stack for the item occupying its slot.
+    /// Missing capacity is an ordinary refusal, not an inventory error.
+    /// The caller validates the owner's skeleton and project slot beforehand.
+    pub fn equip(
+        &self,
+        inventory: &mut Inventory,
+        index: usize,
+        slots: &mut EquipmentSlots,
+    ) -> Result<Option<String>, ItemCatalogError> {
+        let stack = inventory
+            .stacks
+            .get(index)
+            .ok_or(InventoryError::StackIndex(index))?;
+        self.validate_stack(stack)?;
+        let (equip, _) = self.equipment_definition(&stack.id)?;
+        let slot = &equip.slot;
+        let returned = slots
+            .get(slot)
+            .map(|item| self.returnable_item(slot, item))
+            .transpose()?;
+        let withdrawn = match inventory.exchange_one(index, returned) {
+            Ok(withdrawn) => withdrawn,
+            Err(InventoryError::NoRoom { .. }) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        slots.insert(
+            slot.clone(),
+            EquippedItem {
+                id: withdrawn.id,
+                state: withdrawn.state,
+            },
+        );
+        Ok(Some(slot.clone()))
+    }
+
+    /// Removes equipped state only after successfully adding it to inventory.
+    pub fn unequip(
+        &self,
+        slots: &mut EquipmentSlots,
+        slot: &str,
+        inventory: &mut Inventory,
+    ) -> Result<bool, ItemCatalogError> {
+        let Some(item) = slots.get(slot) else {
+            return Ok(false);
+        };
+        let (returned, limit) = self.returnable_item(slot, item)?;
+        match inventory.add_exact(&returned, limit) {
+            Ok(()) => {
+                slots.remove(slot);
+                Ok(true)
+            }
+            Err(InventoryError::NoRoom { .. }) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn equipment_definition(&self, id: &str) -> Result<(&ItemEquip, u32), ItemCatalogError> {
+        let definition = self
+            .get(id)
+            .ok_or_else(|| ItemCatalogError::UnknownItem(id.to_owned()))?;
+        let equip = definition
+            .equip
+            .as_ref()
+            .ok_or_else(|| ItemCatalogError::NotEquippable(id.to_owned()))?;
+        Ok((equip, definition.stack))
+    }
+
+    fn equipped_definition(&self, slot: &str, id: &str) -> Result<u32, ItemCatalogError> {
+        let (equip, stack_limit) = self.equipment_definition(id)?;
+        if equip.slot != slot {
+            return Err(ItemCatalogError::EquipmentSlotMismatch {
+                id: id.to_owned(),
+                slot: slot.to_owned(),
+                expected: equip.slot.clone(),
+            });
+        }
+        Ok(stack_limit)
+    }
+
+    fn returnable_item(
+        &self,
+        slot: &str,
+        item: &EquippedItem,
+    ) -> Result<(ItemStack, u32), ItemCatalogError> {
+        let stack_limit = self.equipped_definition(slot, &item.id)?;
+        Ok((
+            ItemStack {
+                id: item.id.clone(),
+                count: 1,
+                state: item.state.clone(),
+            },
+            stack_limit,
+        ))
     }
 }
 
@@ -475,6 +645,156 @@ mod tests {
             let error = ItemDefinition::parse(&text).expect_err("definition must be invalid");
             assert!(cause(&error).contains(errors), "{error}");
         }
+        Ok(())
+    }
+
+    fn hat_fixture() -> Result<ItemDefinition> {
+        let text = ITEM.replacen(
+            '(',
+            r#"(equip: Some((
+                slot: "head",
+                model: "prefabs/worn-cap.prefab.ron",
+                bone: "head",
+            )),"#,
+            1,
+        );
+        Ok(ItemDefinition::parse(&text)?)
+    }
+
+    fn hats() -> Result<ItemCatalog> {
+        let hat = hat_fixture()?;
+        Ok(ItemCatalog {
+            definitions: BTreeMap::from([
+                ("straw_hat".into(), hat.clone()),
+                ("wool_cap".into(), ItemDefinition { stack: 1, ..hat }),
+            ]),
+        })
+    }
+
+    #[test]
+    fn equipment_definition_round_trips_validated_attachment() -> Result<()> {
+        let mut item = hat_fixture()?;
+        let equip = item.equip.as_mut().expect("fixture has equip");
+        assert_eq!(equip.offset, Transform::default());
+        equip.offset.position.y = 0.1;
+        let encoded = item.to_ron()?;
+        assert_eq!(item, ItemDefinition::parse(&encoded)?);
+        for (text, diagnostic) in [
+            (
+                encoded.replace("prefabs/worn-cap.prefab.ron", "../cap.prefab.ron"),
+                "equip.model",
+            ),
+            (
+                encoded.replace("prefabs/worn-cap.prefab.ron", "models/cap.glb"),
+                "equip.model",
+            ),
+            (
+                encoded.replace("bone: \"head\"", "bone: \"\""),
+                "equip.bone",
+            ),
+            (
+                encoded.replace("slot: \"head\"", "slot: \"head dress\""),
+                "slot",
+            ),
+        ] {
+            let error = ItemDefinition::parse(&text).expect_err("invalid equip field");
+            assert!(cause(&error).contains(diagnostic), "{error}");
+        }
+        Ok(())
+    }
+
+    fn item_state(condition: f64) -> Option<engine_scene::StateValue> {
+        use engine_scene::StateValue::{Number, String, Table};
+        Some(Table(vec![(String("condition".into()), Number(condition))]))
+    }
+
+    #[test]
+    fn replaces_equipment_and_unequips_without_losing_instance_state() -> Result<()> {
+        let catalog = hats()?;
+        let mut bag = Inventory::default();
+        let mut slots = EquipmentSlots::default();
+        bag.add("straw_hat", 2, item_state(0.5), 4)?;
+        bag.add("wool_cap", 1, item_state(0.9), 1)?;
+        assert_eq!(
+            catalog.equip(&mut bag, 0, &mut slots)?.as_deref(),
+            Some("head")
+        );
+        assert_eq!(bag.count("straw_hat"), 1);
+        assert_eq!(slots["head"].state, item_state(0.5));
+        assert_eq!(
+            catalog.equip(&mut bag, 1, &mut slots)?.as_deref(),
+            Some("head")
+        );
+        assert_eq!(bag.count("straw_hat"), 2);
+        assert_eq!(bag.stacks[0].state, item_state(0.5));
+        assert_eq!(bag.count("wool_cap"), 0);
+        assert_eq!(slots["head"].id, "wool_cap");
+        assert_eq!(slots["head"].state, item_state(0.9));
+        assert!(catalog.unequip(&mut slots, "head", &mut bag)?);
+        assert!(slots.is_empty());
+        assert_eq!(bag.stacks[1].state, item_state(0.9));
+        assert!(!catalog.unequip(&mut slots, "head", &mut bag)?);
+        Ok(())
+    }
+
+    #[test]
+    fn full_equipment_exchange_is_atomic_and_uses_a_freed_stack() -> Result<()> {
+        let catalog = hats()?;
+        let mut slots = EquipmentSlots::from([(
+            "head".into(),
+            EquippedItem {
+                id: "wool_cap".into(),
+                state: item_state(0.9),
+            },
+        )]);
+        let mut bag = Inventory {
+            stacks: vec![
+                ItemStack {
+                    id: "filler".into(),
+                    count: 1,
+                    state: None,
+                };
+                engine_scene::MAX_INVENTORY_STACKS
+            ],
+        };
+        bag.stacks[100] = ItemStack {
+            id: "straw_hat".into(),
+            count: 2,
+            state: item_state(0.5),
+        };
+        let original_bag = bag.clone();
+        let original_slots = slots.clone();
+        assert_eq!(catalog.equip(&mut bag, 100, &mut slots)?, None);
+        assert!(!catalog.unequip(&mut slots, "head", &mut bag)?);
+        assert_eq!(bag, original_bag);
+        assert_eq!(slots, original_slots);
+        bag.stacks[100].count = 1;
+        assert_eq!(
+            catalog.equip(&mut bag, 100, &mut slots)?.as_deref(),
+            Some("head")
+        );
+        assert_eq!(bag.stacks.len(), engine_scene::MAX_INVENTORY_STACKS);
+        assert_eq!(
+            bag.stacks.last().expect("returned cap").state,
+            item_state(0.9)
+        );
+        assert_eq!(slots["head"].id, "straw_hat");
+        assert_eq!(slots["head"].state, item_state(0.5));
+
+        // Returning an identical instance at full capacity can also reuse
+        // the room within the source stack after the one-item withdrawal.
+        bag.stacks[10] = ItemStack {
+            id: "straw_hat".into(),
+            count: 4,
+            state: item_state(0.5),
+        };
+        assert_eq!(
+            catalog.equip(&mut bag, 10, &mut slots)?.as_deref(),
+            Some("head")
+        );
+        assert_eq!(bag.stacks.len(), engine_scene::MAX_INVENTORY_STACKS);
+        assert_eq!(bag.stacks[10].count, 4);
+        assert_eq!(bag.stacks[10].state, slots["head"].state);
         Ok(())
     }
 

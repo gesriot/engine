@@ -510,6 +510,11 @@ impl Scene {
         self.set_component(entity, attachment)
     }
 
+    pub fn has_animation_bone(&self, entity: Entity, bone: &str) -> bool {
+        self.component::<Player>(self.animator_owner(entity))
+            .is_some_and(|player| player.bone(bone).is_some())
+    }
+
     pub fn attach_to_bone(
         &mut self,
         entity: Entity,

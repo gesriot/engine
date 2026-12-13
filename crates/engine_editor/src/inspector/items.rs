@@ -81,6 +81,7 @@ impl Draft {
                 stack: 1,
                 tags: Vec::new(),
                 props: Default::default(),
+                equip: None,
             },
         }
     }

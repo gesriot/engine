@@ -219,7 +219,7 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
         .insert("scenes/broken-inactive.ron".into(), invalid);
     assert!(f.store.save("invalid-inactive", None, &bad_scene).is_err());
     let encoded = fs::read_to_string(&path)?;
-    let old_version = encoded.replacen("version: 4,", "version: 999,", 1);
+    let old_version = encoded.replacen("version: 5,", "version: 999,", 1);
     assert_ne!(
         old_version, encoded,
         "the fixture must alter the slot header"
@@ -1253,4 +1253,340 @@ end }
     );
     assert_eq!(game.scene().entity_count(), 1);
     Ok(())
+}
+
+fn equipment_fixture() -> Result<(Fixture, Scene, Entity)> {
+    let mut fixture = Fixture::new()?;
+    let manifest = fixture.project.root().join("project.ron");
+    let source = fs::read_to_string(&manifest)?;
+    fs::write(
+        &manifest,
+        source.replacen('(', r#" (equipment_slots: ["hand_right"], "#, 1),
+    )?;
+    fixture.project = Project::open(fixture.project.root())?;
+    write_item_fixture(&fixture, false)?;
+    let prefab_path = fixture.assets.root().join("prefabs/ribbon.prefab.ron");
+    let registry = ComponentRegistry::new();
+    let mut prop = SceneFile::read(&prefab_path)?
+        .into_scene(&mut DeserializeContext::new(&mut fixture.assets), &registry)?;
+    let mesh = fixture.assets.mesh_handle(&"builtin://cube".parse()?)?;
+    let material = fixture
+        .assets
+        .material_handle(&"builtin://default_material".parse()?)?;
+    let prop_root = prop.roots()[0];
+    prop.set_mesh(prop_root, engine_scene::MeshComponent::new(mesh, material))?;
+    SceneFile::from_scene(
+        &prop,
+        &SerializeContext {
+            assets: &fixture.assets,
+        },
+        &registry,
+    )?
+    .write_atomic(&prefab_path)?;
+    let root = fixture.assets.root();
+    let item = root.join("items/ribbon.item.ron");
+    let definition = fs::read_to_string(&item)?.replacen(
+        "stack: 4,",
+        r#"stack: 4, equip: Some((slot: "hand_right", model: "prefabs/ribbon.prefab.ron",
+                                bone: "Elbow", offset: (position: (1.0, 0.0, 0.0),
+                                rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0)))),"#,
+        1,
+    );
+    fs::write(&item, definition)?;
+    let (mut scene, owner) = animated_arm(&mut fixture)?;
+    scene.set_equipment(
+        owner,
+        Equipment {
+            game: Some("player".into()),
+            ..Default::default()
+        },
+    )?;
+    tagged(&mut scene, "Arrival")?;
+    Ok((fixture, scene, owner))
+}
+
+fn mounted_prop(scene: &Scene, owner: Entity) -> Option<Entity> {
+    let uuid = scene.uuid(owner)?;
+    scene
+        .children(owner)?
+        .0
+        .iter()
+        .copied()
+        .find(|&child| scene.equipment_visual_owner(child) == Some(uuid))
+}
+
+#[test]
+fn worn_item_follows_current_bone_and_hot_reload_then_disappears_on_unequip() -> Result<()> {
+    use engine_scene::{BoneAttachment, RenderGlobalTransform, ScriptComponent};
+
+    let (mut f, mut scene, owner) = equipment_fixture()?;
+    let scripts = f.assets.root().join("scripts");
+    fs::create_dir_all(&scripts)?;
+    fs::write(
+        scripts.join("equip.luau"),
+        r#"
+        return {
+            on_start = function(self)
+                local bag = Inventory.game("player")
+                bag:add("ribbon", 2, {durability = 0.5})
+                assert(self.entity:equip(bag, 1))
+                assert(self.entity:equipment().hand_right.state.durability == 0.5)
+                assert(bag:count("ribbon") == 1)
+                self.entity:play_animation("bend", 0, 1, false)
+            end,
+            on_update = function(self)
+                if Input.is_key_just_pressed("J") then
+                    local bag = Inventory.game("player")
+                    assert(self.entity:unequip("hand_right", bag))
+                    assert(bag:count("ribbon") == 2)
+                    assert(self.entity:equipment().hand_right == nil)
+                end
+            end,
+            on_equipment_changed = function(self, slot, id)
+                assert(slot == "hand_right")
+                State.set("worn", id or "none")
+            end,
+        }
+    "#,
+    )?;
+    scene.set_script(owner, ScriptComponent::new("scripts/equip.luau"))?;
+    let owner_id = scene.uuid(owner).context("animated owner")?;
+    let mut sim = f.simulation(scene);
+    let mut input = InputState::default();
+    let dt = Duration::from_millis(80);
+    sim.tick_project_with_input(dt, &mut f.assets, &mut input)?;
+    let prop = mounted_prop(sim.scene(), owner).context("derived prop this frame")?;
+    let actual = sim
+        .scene()
+        .component::<RenderGlobalTransform>(prop)
+        .context("render transform")?
+        .0
+        .w_axis
+        .truncate();
+    let angle = std::f32::consts::FRAC_PI_2 * 0.08;
+    let expected = Vec3::new(1.0 + angle.cos(), angle.sin(), 0.0);
+    assert!(
+        actual.abs_diff_eq(expected, 1e-5),
+        "{actual:?} vs {expected:?}"
+    );
+    assert_eq!(
+        sim.facts().get("worn")?,
+        Some(&Fact::String("ribbon".into()))
+    );
+
+    let scene = sim.scene();
+    let mut visible_meshes = 0;
+    scene.visit_indexed_render_meshes(|entity, pose, _| {
+        if scene.equipment_visual_owner(entity) == Some(owner_id) {
+            visible_meshes += 1;
+            assert!(pose.0.w_axis.truncate().abs_diff_eq(expected, 1e-5));
+        }
+    });
+    assert_eq!(visible_meshes, 1);
+    let registry = ComponentRegistry::new();
+    let file =
+        SceneFile::from_scene_flattened(scene, &SerializeContext { assets: &f.assets }, &registry)?;
+    assert!(
+        !file
+            .entities
+            .iter()
+            .any(|entry| entry.components.contains_key("BoneAttachment"))
+    );
+    assert_eq!(
+        scene.clone_scene(&registry)?.entity_count(),
+        file.entities.len()
+    );
+    assert!(
+        scene.find_by_name("World ribbon").is_none(),
+        "visual template does not add script-visible tags"
+    );
+
+    let item = f.assets.root().join("items/ribbon.item.ron");
+    let source = fs::read_to_string(&item)?;
+    fs::write(
+        &item,
+        source.replace("position: (1.0, 0.0, 0.0)", "position: (2.0, 0.0, 0.0)"),
+    )?;
+    // The catalog polls at 250 ms, not on the render hot path.
+    std::thread::sleep(Duration::from_millis(275));
+    sim.tick_project_with_input(dt, &mut f.assets, &mut input)?;
+    let reloaded = mounted_prop(sim.scene(), owner).context("hot-reloaded prop")?;
+    assert_eq!(
+        sim.scene()
+            .component::<BoneAttachment>(reloaded)
+            .context("reloaded offset")?
+            .offset
+            .position,
+        Vec3::X * 2.0
+    );
+
+    input.press(Key::J);
+    sim.tick_project_with_input(dt, &mut f.assets, &mut input)?;
+    assert!(mounted_prop(sim.scene(), owner).is_none());
+    assert!(sim.scene().equipment_visual_owner(reloaded).is_none());
+    assert_eq!(sim.facts().get("worn")?, Some(&Fact::String("none".into())));
+    assert!(!sim.is_script_faulted(owner_id));
+    Ok(())
+}
+
+#[test]
+fn player_equipment_survives_scene_changes_and_roundtrips_slot_v5() -> Result<()> {
+    use engine_scene::EquippedItem;
+
+    let (mut f, street, owner) = equipment_fixture()?;
+    let owner_id = street.uuid(owner).context("street owner")?;
+    f.write_scene("scenes/main.ron", &street)?;
+    let (mut house, house_owner) = animated_arm(&mut f)?;
+    house.set_equipment(
+        house_owner,
+        Equipment {
+            game: Some("player".into()),
+            ..Default::default()
+        },
+    )?;
+    let house_id = house.uuid(house_owner).context("house owner")?;
+    tagged(&mut house, "Arrival")?;
+    f.write_scene("scenes/house.ron", &house)?;
+    let worn = EquippedItem {
+        id: "ribbon".into(),
+        state: Some(StateValue::Table(vec![(
+            StateValue::String("wear".into()),
+            StateValue::Number(0.75),
+        )])),
+    };
+    let mut sim = f.simulation(street);
+    sim.context_mut()
+        .game
+        .equipment
+        .get_mut("player")
+        .context("player binding")?
+        .insert("hand_right".into(), worn.clone());
+    sim.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    sim.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    let house_owner = sim
+        .scene()
+        .entity_by_uuid(house_id)
+        .context("house owner")?;
+    assert!(mounted_prop(sim.scene(), house_owner).is_some());
+    sim.apply_game_command(save("equipment"), &mut f.assets)?;
+    let persisted = f.store.load("equipment")?;
+    assert_eq!(persisted.equipment["player"]["hand_right"], worn);
+    let house = &persisted.scenes["scenes/house.ron"].scene;
+    assert!(
+        !house
+            .entities
+            .iter()
+            .any(|row| row.components.contains_key("BoneAttachment"))
+    );
+
+    let mut loaded = f.simulation(Scene::new());
+    loaded.apply_game_command(load("equipment"), &mut f.assets)?;
+    assert_eq!(
+        loaded
+            .game_equipment("player")
+            .context("restored equipment")?["hand_right"],
+        worn
+    );
+    loaded.apply_game_command(change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
+    loaded.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    let street_owner = loaded
+        .scene()
+        .entity_by_uuid(owner_id)
+        .context("street owner")?;
+    assert!(mounted_prop(loaded.scene(), street_owner).is_some());
+    loaded.apply_game_command(GameCommand::NewGame, &mut f.assets)?;
+    assert!(
+        loaded
+            .game_equipment("player")
+            .context("default equipment")?
+            .is_empty()
+    );
+    Ok(())
+}
+
+mod equipment_allocations {
+    use std::{
+        alloc::{GlobalAlloc, Layout, System},
+        cell::Cell,
+    };
+
+    use super::*;
+    use engine_scene::EquippedItem;
+
+    thread_local! {
+        static CALLS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    struct LocalCounter;
+    #[global_allocator]
+    static ALLOCATOR: LocalCounter = LocalCounter;
+
+    fn count() {
+        let _ = CALLS.try_with(|calls| {
+            if let Some(value) = calls.get() {
+                calls.set(Some(value + 1));
+            }
+        });
+    }
+
+    // SAFETY: this test allocator forwards the same pointer and layout to
+    // System and stores only an allocation count in a caller-local cell.
+    unsafe impl GlobalAlloc for LocalCounter {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            count();
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            count();
+            unsafe { System.alloc_zeroed(layout) }
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            count();
+            unsafe { System.realloc(ptr, layout, size) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[test]
+    fn warmed_equipment_reconciliation_and_animated_visual_pose_do_not_allocate() -> Result<()> {
+        let (mut f, mut scene, owner) = equipment_fixture()?;
+        scene.set_equipment(
+            owner,
+            Equipment {
+                game: None,
+                slots: [(
+                    "hand_right".into(),
+                    EquippedItem {
+                        id: "ribbon".into(),
+                        state: None,
+                    },
+                )]
+                .into(),
+            },
+        )?;
+        let catalog = ItemCatalog::read(f.assets.root())?;
+        let mut visuals = crate::EquipmentVisuals::default();
+        let mut frame = || {
+            scene.propagate_transforms();
+            scene.update_animation_poses(&f.assets, 0.016, true);
+            visuals.refresh_edit(&mut scene, &mut f.assets, &catalog);
+            scene.apply_bone_attachments();
+        };
+        for _ in 0..24 {
+            frame();
+        }
+        CALLS.set(Some(0));
+        for _ in 0..64 {
+            frame();
+        }
+        let count = CALLS.replace(None);
+        assert_eq!(count, Some(0), "warm per-frame equipment work");
+        assert!(mounted_prop(&scene, owner).is_some());
+        Ok(())
+    }
 }

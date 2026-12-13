@@ -68,6 +68,11 @@ impl Animator {
         self.model
     }
 
+    /// Asset address preserved on an Animator decoded from a scene file.
+    pub fn model_asset_path(&self) -> Option<&str> {
+        self.model_path.as_deref()
+    }
+
     pub fn skin_index(&self) -> usize {
         self.skin
     }

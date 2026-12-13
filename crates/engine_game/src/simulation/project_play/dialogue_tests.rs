@@ -630,3 +630,53 @@ fn dialogue_player_inventory_conditions_and_transfers_use_live_quantities() -> R
     );
     Ok(())
 }
+
+#[test]
+fn dialogue_equipped_condition_uses_live_player_slots() -> Result<()> {
+    let graph = r#"
+    (version: 1, start: "hub", nodes: {
+        "hub": Say(next: Choices([
+            (id: "remark", text: "remark", condition: Some("equipped(\"hat\")"), target: "end"),
+            (id: "leave", text: "leave", target: "end"),
+        ])),
+    })
+    "#;
+    let mut fixture = DialogueFixture::with_graph(graph, GOOD_RULES)?;
+    let root = fixture.files.assets.root();
+    fs::create_dir_all(root.join("items"))?;
+    fs::write(
+        root.join("items/hat.item.ron"),
+        r#"(name: "hat-name", description: "hat-description", icon: "items/hat.png", world: "prefabs/hat.prefab.ron", stack: 1)"#,
+    )?;
+    let game = &mut fixture.game.context_mut().game;
+    game.items = engine_gameplay::ItemCatalog::read(root)?;
+    game.inventories
+        .get_mut("player")
+        .context("player inventory")?
+        .add("hat", 1, None, 1)?;
+    fixture.step("guard")?;
+    fixture.node("hub");
+    fixture.step("")?;
+    fixture.fact("visible", Fact::String("leave".into()))?;
+
+    let equipped = engine_scene::EquippedItem {
+        id: "hat".into(),
+        state: None,
+    };
+    let game = &mut fixture.game.context_mut().game;
+    game.equipment
+        .entry("npc".into())
+        .or_default()
+        .insert("head".into(), equipped.clone());
+    fixture.step("")?;
+    fixture.fact("visible", Fact::String("leave".into()))?;
+
+    let game = &mut fixture.game.context_mut().game;
+    game.equipment
+        .entry("player".into())
+        .or_default()
+        .insert("head".into(), equipped);
+    fixture.step("")?;
+    fixture.fact("visible", Fact::String("remark,leave".into()))?;
+    Ok(())
+}

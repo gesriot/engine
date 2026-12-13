@@ -1,4 +1,6 @@
-//! Shared headless checks for item definitions and authored stack references.
+//! Shared headless checks for item definitions, authored stacks and equipment.
+
+mod equipment;
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -12,9 +14,11 @@ use engine_scene::{
 use crate::dialogue_content::{
     ProjectProblem, error_with_causes, has_suffix, issue, project_files,
 };
+use equipment::EquipmentChecker;
 
 const EXTENSION: &str = ".item.ron";
 const COMPONENTS: [&str; 2] = ["Inventory", "ItemPickup"];
+const EQUIPMENT_COMPONENTS: [&str; 2] = ["Equipment", "Animator"];
 
 /// The same report is available to `engine_runtime --check` and editor tools
 /// without initializing Lua, rendering, or physics.
@@ -31,6 +35,7 @@ pub fn validate_item_project(project: &Project) -> Vec<ProjectProblem> {
     let mut checker = Checker {
         assets,
         items: &items,
+        equipment: EquipmentChecker::new(assets, &items, project.equipment_slots()),
         prefabs: BTreeMap::new(),
         problems,
     };
@@ -76,6 +81,28 @@ pub fn validate_item_project(project: &Project) -> Vec<ProjectProblem> {
                 format!("world prefab {:?}: {error}", item.world),
             )),
         }
+        if let Some(equip) = &item.equip {
+            if !project.equipment_slots().contains(&equip.slot) {
+                checker.problems.push(issue(
+                    &file,
+                    format!(
+                        "unknown equipment slot {:?}; declare it in project.ron",
+                        equip.slot
+                    ),
+                ));
+            }
+            let model = equip
+                .model
+                .parse::<AssetPath>()
+                .map_err(|error| error.to_string());
+            let result = model.and_then(|path| checker.prefab(&path).map(|_| ()));
+            if let Err(error) = result {
+                checker.problems.push(issue(
+                    &file,
+                    format!("equip model prefab {:?}: {error}", equip.model),
+                ));
+            }
+        }
     }
 
     for file in files {
@@ -117,6 +144,7 @@ fn item_error(item_dir: &Path, error: &ItemCatalogError) -> ProjectProblem {
 struct Checker<'a> {
     assets: &'a Path,
     items: &'a ItemCatalog,
+    equipment: EquipmentChecker<'a>,
     prefabs: BTreeMap<AssetPath, Result<SceneFile, String>>,
     problems: Vec<ProjectProblem>,
 }
@@ -132,13 +160,10 @@ impl Checker<'_> {
             if let Ok(scene) = &result {
                 let file = self.assets.join(path.to_string());
                 for record in &scene.entities {
-                    check_record(
-                        self.items,
-                        &file,
-                        &format!("entity {}", record.uuid),
-                        record,
-                        &mut self.problems,
-                    );
+                    let owner = format!("entity {}", record.uuid);
+                    check_record(self.items, &file, &owner, record, &mut self.problems);
+                    self.equipment
+                        .check_record(&file, &owner, record, &mut self.problems);
                 }
             }
             self.prefabs.insert(path.clone(), result);
@@ -150,6 +175,8 @@ impl Checker<'_> {
         for record in &scene.entities {
             let who = format!("entity {}", record.uuid);
             check_record(self.items, file, &who, record, &mut self.problems);
+            self.equipment
+                .check_record(file, &who, record, &mut self.problems);
             let Some(value) = record.components.get("PrefabInstance") else {
                 continue;
             };
@@ -160,22 +187,24 @@ impl Checker<'_> {
             // Keep already-loaded prefab data borrowed while writing the
             // instance-specific diagnostics to a separate list.
             let items = self.items;
-            let template =
-                match self.prefab(&instance.path) {
-                    Ok(template) => template,
-                    Err(error) => {
-                        if instance.overrides.values().any(|overrides| {
-                            COMPONENTS.iter().any(|key| overrides.contains_key(*key))
-                        }) {
-                            self.problems.push(issue(
-                                file,
-                                format!("{who}: cannot validate item overrides: {error}"),
-                            ));
-                        }
-                        continue;
-                    }
-                };
-            let problems = check_overrides(items, file, &instance, template);
+            if let Err(error) = self.prefab(&instance.path) {
+                if instance.overrides.values().any(|overrides| {
+                    COMPONENTS
+                        .iter()
+                        .chain(&EQUIPMENT_COMPONENTS)
+                        .any(|key| overrides.contains_key(*key))
+                }) {
+                    self.problems.push(issue(
+                        file,
+                        format!("{who}: cannot validate item overrides: {error}"),
+                    ));
+                }
+                continue;
+            }
+            let template = self.prefabs[&instance.path]
+                .as_ref()
+                .expect("checked successfully loaded prefab is cached");
+            let problems = check_overrides(items, &mut self.equipment, file, &instance, template);
             self.problems.extend(problems);
         }
     }
@@ -183,6 +212,7 @@ impl Checker<'_> {
 
 fn check_overrides(
     items: &ItemCatalog,
+    equipment: &mut EquipmentChecker<'_>,
     file: &Path,
     instance: &PrefabInstance,
     template: &SceneFile,
@@ -219,6 +249,34 @@ fn check_overrides(
             }
         }
         check_record(items, file, &owner, &effective, &mut problems);
+        if EQUIPMENT_COMPONENTS
+            .iter()
+            .any(|name| overrides.contains_key(*name))
+        {
+            for name in EQUIPMENT_COMPONENTS {
+                let base = source.and_then(|record| record.components.get(name));
+                let value = match overrides.get(name) {
+                    Some(patch) => {
+                        if source.is_none() {
+                            problems.push(issue(
+                                file,
+                                format!("{owner}: {name} source node is missing"),
+                            ));
+                        }
+                        patch.resolved_value(base)
+                    }
+                    None => Ok(base.cloned()),
+                };
+                match value {
+                    Ok(Some(value)) => {
+                        effective.components.insert(name.to_owned(), value);
+                    }
+                    Ok(None) => {}
+                    Err(error) => problems.push(issue(file, format!("{owner}: {name}: {error}"))),
+                }
+            }
+            equipment.check_record(file, &owner, &effective, &mut problems);
+        }
     }
     problems
 }

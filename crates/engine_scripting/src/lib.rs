@@ -8,6 +8,7 @@ mod budget;
 mod clock;
 mod commands;
 mod dialogue;
+mod equipment;
 mod game;
 mod input_actions;
 mod interaction;

@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use engine_scene::{CharacterMotion, Inventory, SceneFile, StateValue, Uuid, valid_inventory_name};
+use engine_scene::{
+    CharacterMotion, Equipment, EquipmentSlots, Inventory, SceneFile, StateValue, Uuid,
+    valid_inventory_name,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{Clock, ClockSnapshot, DialogueSave, Facts, GameplayError, Journal};
@@ -62,6 +65,13 @@ pub fn new_game_inventories() -> BTreeMap<String, Inventory> {
     BTreeMap::from([(PLAYER_INVENTORY.to_owned(), Inventory::default())])
 }
 
+/// Shared equipment carried by the player across scene changes.
+pub const PLAYER_EQUIPMENT: &str = "player";
+
+pub fn new_game_equipment() -> BTreeMap<String, EquipmentSlots> {
+    BTreeMap::from([(PLAYER_EQUIPMENT.to_owned(), EquipmentSlots::default())])
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameSnapshot {
@@ -71,6 +81,8 @@ pub struct GameSnapshot {
     pub game_state: StateValue,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inventories: BTreeMap<String, Inventory>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub equipment: BTreeMap<String, EquipmentSlots>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<String>,
     #[serde(default, skip_serializing_if = "DialogueSave::is_empty")]
@@ -97,6 +109,15 @@ impl GameSnapshot {
                     name: name.clone(),
                     source,
                 })?;
+        }
+        for (name, slots) in &self.equipment {
+            if !valid_inventory_name(name) {
+                return Err(GameplayError::InvalidEquipmentName(name.clone()));
+            }
+            Equipment::validate_slots(slots).map_err(|source| GameplayError::InvalidEquipment {
+                name: name.clone(),
+                source,
+            })?;
         }
         self.dialogue.validate()?;
         self.journal.validate()?;

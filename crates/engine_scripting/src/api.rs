@@ -191,6 +191,7 @@ impl EntityHandle {
 impl UserData for EntityHandle {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         crate::inventory_api::install_entity(methods);
+        crate::equipment::install(methods);
         methods.add_meta_method(MetaMethod::Eq, |_, a, b: AnyUserData| {
             Ok(b.borrow::<Self>().is_ok_and(|b| a == &*b))
         });

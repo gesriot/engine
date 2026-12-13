@@ -22,6 +22,32 @@ const TARGETS: [&str; 12] = [
 ];
 
 #[test]
+fn equipment_slots_default_to_empty_and_preserve_unique_manifest_order() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path(), "Equipment Test", None)?;
+    assert!(project.equipment_slots().is_empty());
+    let path = dir.path().join("project.ron");
+    let text = fs::read_to_string(&path)?;
+    let replace_slots = |slots: &str| text.replacen("(", &format!("(equipment_slots: {slots},"), 1);
+    fs::write(&path, replace_slots(r#"["head", "hand_right", "back"]"#))?;
+    assert_eq!(
+        Project::open(dir.path())?.equipment_slots(),
+        &["head", "hand_right", "back"]
+    );
+    fs::write(&path, replace_slots(r#"["head", "head"]"#))?;
+    assert!(matches!(
+        Project::open(dir.path()),
+        Err(ProjectError::DuplicateEquipmentSlot(slot)) if slot == "head"
+    ));
+    fs::write(&path, replace_slots(r#"["../bad"]"#))?;
+    assert!(matches!(
+        Project::open(dir.path()),
+        Err(ProjectError::EquipmentSlot(slot)) if slot == "../bad"
+    ));
+    Ok(())
+}
+
+#[test]
 fn creates_and_reopens_project_with_spaces_and_cyrillic_in_path() -> Result<()> {
     // Simulate a player's install path or Windows user profile, not a naming
     // convention for the project itself.

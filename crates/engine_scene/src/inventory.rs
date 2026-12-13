@@ -78,13 +78,7 @@ impl ItemStack {
         if self.count == 0 {
             return Err(InventoryError::EmptyStack);
         }
-        if let Some(state) = &self.state {
-            if !matches!(state, StateValue::Table(_)) {
-                return Err(InventoryError::State("expected a table"));
-            }
-            validate_state(state, 0)?;
-        }
-        Ok(())
+        validate_instance_state(self.state.as_ref())
     }
 
     pub(crate) fn canonicalize(&mut self) -> Result<(), InventoryError> {
@@ -165,20 +159,8 @@ impl Inventory {
         stack_limit: u32,
         exact: bool,
     ) -> Result<u32, InventoryError> {
-        if stack_limit == 0 {
-            return Err(InventoryError::StackLimit);
-        }
-        stack.canonicalize()?;
-        let matches =
-            |existing: &ItemStack| existing.id == stack.id && existing.state == stack.state;
-        let partial: u64 = self
-            .stacks
-            .iter()
-            .filter(|existing| matches(existing))
-            .map(|existing| u64::from(stack_limit.saturating_sub(existing.count)))
-            .sum();
-        let free = MAX_INVENTORY_STACKS.saturating_sub(self.stacks.len()) as u64;
-        let available = partial + free * u64::from(stack_limit);
+        prepare_addition(&mut stack, stack_limit)?;
+        let available = self.capacity_for(&stack, stack_limit, None);
         if exact && u64::from(stack.count) > available {
             return Err(InventoryError::NoRoom {
                 requested: stack.count,
@@ -186,8 +168,41 @@ impl Inventory {
             });
         }
         let added = u64::from(stack.count).min(available) as u32;
+        self.add_prepared(stack, added, stack_limit);
+        Ok(added)
+    }
+
+    fn capacity_for(
+        &self,
+        stack: &ItemStack,
+        stack_limit: u32,
+        withdraw_one: Option<usize>,
+    ) -> u64 {
+        let mut occupied = self.stacks.len();
+        let mut partial = 0u64;
+        for (index, existing) in self.stacks.iter().enumerate() {
+            let count = if withdraw_one == Some(index) {
+                existing.count - 1
+            } else {
+                existing.count
+            };
+            if count == 0 && withdraw_one == Some(index) {
+                occupied -= 1;
+            } else if same_instance_kind(existing, stack) {
+                partial += u64::from(stack_limit.saturating_sub(count));
+            }
+        }
+        let free = MAX_INVENTORY_STACKS.saturating_sub(occupied) as u64;
+        partial + free * u64::from(stack_limit)
+    }
+
+    fn add_prepared(&mut self, stack: ItemStack, added: u32, stack_limit: u32) {
         let mut left = added;
-        for existing in self.stacks.iter_mut().filter(|existing| matches(existing)) {
+        for existing in self
+            .stacks
+            .iter_mut()
+            .filter(|existing| same_instance_kind(existing, &stack))
+        {
             let fill = left.min(stack_limit.saturating_sub(existing.count));
             existing.count += fill;
             left -= fill;
@@ -208,7 +223,6 @@ impl Inventory {
                 ..stack
             });
         }
-        Ok(added)
     }
 
     /// Removes up to `count` items, consuming the earliest stacks first.
@@ -252,6 +266,33 @@ impl Inventory {
         Ok(stack)
     }
 
+    /// Withdraw one instance, optionally returning another stack to the same
+    /// inventory. Preflight includes any space freed by the withdrawal.
+    pub fn exchange_one(
+        &mut self,
+        index: usize,
+        returned: Option<(ItemStack, u32)>,
+    ) -> Result<ItemStack, InventoryError> {
+        let mut withdrawn = self.stack_for(index, 1)?;
+        withdrawn.canonicalize()?;
+        if let Some((mut stack, limit)) = returned {
+            prepare_addition(&mut stack, limit)?;
+            let available = self.capacity_for(&stack, limit, Some(index));
+            let count = stack.count;
+            if u64::from(count) > available {
+                return Err(InventoryError::NoRoom {
+                    requested: count,
+                    available,
+                });
+            }
+            self.consume_at(index, 1);
+            self.add_prepared(stack, count, limit);
+        } else {
+            self.consume_at(index, 1);
+        }
+        Ok(withdrawn)
+    }
+
     /// Moves an exact count from one stack. Validation precedes mutation of
     /// the destination; the source is only changed after the addition succeeds.
     pub fn move_to(
@@ -281,6 +322,27 @@ impl Inventory {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ItemPickup(pub ItemStack);
+
+fn same_instance_kind(left: &ItemStack, right: &ItemStack) -> bool {
+    left.id == right.id && left.state == right.state
+}
+
+fn prepare_addition(stack: &mut ItemStack, stack_limit: u32) -> Result<(), InventoryError> {
+    if stack_limit == 0 {
+        return Err(InventoryError::StackLimit);
+    }
+    stack.canonicalize()
+}
+
+pub(crate) fn validate_instance_state(state: Option<&StateValue>) -> Result<(), InventoryError> {
+    if let Some(state) = state {
+        if !matches!(state, StateValue::Table(_)) {
+            return Err(InventoryError::State("expected a table"));
+        }
+        validate_state(state, 0)?;
+    }
+    Ok(())
+}
 
 #[derive(Eq, Hash, PartialEq)]
 enum TableKey<'a> {
@@ -319,7 +381,7 @@ fn validate_state(value: &StateValue, depth: usize) -> Result<(), InventoryError
     }
 }
 
-fn sort_state(value: &mut StateValue) {
+pub(crate) fn sort_state(value: &mut StateValue) {
     if let StateValue::Table(entries) = value {
         for (key, value) in &mut *entries {
             if let StateValue::Number(n) = key
@@ -344,7 +406,7 @@ fn compare_keys(left: &StateValue, right: &StateValue) -> Ordering {
     }
 }
 
-mod scene_state {
+pub(crate) mod scene_state {
     use serde::{Deserializer, Serializer, de::Error};
 
     use super::*;
@@ -401,14 +463,14 @@ mod scene_state {
         }
     }
 
-    pub(super) fn serialize<S: Serializer>(
+    pub(crate) fn serialize<S: Serializer>(
         state: &Option<StateValue>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         state.as_ref().map(Wire::from).serialize(serializer)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<StateValue>, D::Error> {
         let mut state = Option::<Wire>::deserialize(deserializer)?.map(StateValue::from);

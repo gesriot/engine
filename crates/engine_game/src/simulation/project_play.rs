@@ -13,12 +13,12 @@ use engine_core::{InputState, Key};
 use engine_gameplay::{
     BodyVelocity, Clock, ClockSnapshot, DialogueActive, DialogueMemory, Facts, FactsCatalog,
     GameSnapshot, ItemCatalog, ItemCatalogWatcher, Journal, SceneSnapshot, SlotStore, StateValue,
-    new_game_inventories,
+    new_game_equipment, new_game_inventories,
 };
 use engine_project::Project;
 use engine_scene::{
-    ComponentRegistry, DeserializeContext, Inventory, ItemPickup, Scene, SceneFile,
-    SerializeContext, Uuid,
+    ComponentRegistry, DeserializeContext, Equipment, EquipmentSlots, Inventory, ItemPickup, Scene,
+    SceneFile, SerializeContext, Uuid,
 };
 use engine_scripting::{GameCommand, ScriptContext, ScriptRuntime};
 use glam::Vec3;
@@ -94,6 +94,7 @@ impl Simulation {
         });
         let context = simulation.context_mut();
         context.game.catalog = catalog;
+        context.game.equipment_slots = project.equipment_slots().to_vec();
         context.game.items = ItemCatalog::read(project.assets_root()).unwrap_or_else(|error| {
             tracing::error!(%error, detail = ?error, "Cannot read project item catalog");
             ItemCatalog::default()
@@ -168,6 +169,10 @@ impl Simulation {
         self.context().game.inventories.get(name)
     }
 
+    pub fn game_equipment(&self, name: &str) -> Option<&EquipmentSlots> {
+        self.context().game.equipment.get(name)
+    }
+
     pub fn journal(&self) -> &Journal {
         &self.context().game.journal
     }
@@ -218,14 +223,17 @@ impl Simulation {
             }
             let scene = &context.scene;
             let inventories = &context.game.inventories;
+            let equipment = &context.game.equipment;
+            let slots = &context.game.equipment_slots;
             let visited = &project.visited;
             project
                 .item_watcher
                 .refresh_with(assets.root(), &mut context.game.items, |catalog| {
                     validate_named_inventories(catalog, inventories)?;
-                    validate_scene_items(catalog, scene)?;
+                    validate_named_equipment(catalog, equipment, slots)?;
+                    validate_scene_items(catalog, scene, slots)?;
                     for (path, snapshot) in visited {
-                        validate_snapshot_items(catalog, &snapshot.scene)
+                        validate_snapshot_items(catalog, &snapshot.scene, slots)
                             .map_err(|error| format!("{path}: {error}"))?;
                     }
                     Ok::<(), String>(())
@@ -237,9 +245,9 @@ impl Simulation {
         let revision = self.scene_revision();
         self.finish_project_tick(assets);
         if self.scene_revision() != revision {
-            let scene = self.scene_mut();
-            scene.update_animation_poses(assets, 0.0, true);
-            scene.apply_bone_attachments();
+            self.scene_mut().update_animation_poses(assets, 0.0, true);
+            self.refresh_equipment_visuals(assets);
+            self.scene_mut().apply_bone_attachments();
             self.sync_audio();
         }
         Ok(())
@@ -302,13 +310,18 @@ impl Simulation {
                 let scene = read_scene(&start, assets.root())?;
                 let prepared = prepare(authored_snapshot(scene), &empty_state(), assets, false)?;
                 self.check_runtime_camera(&prepared)?;
-                validate_scene_items(&self.context().game.items, &prepared.context.scene)
-                    .map_err(SimulationError::InvalidSnapshot)?;
+                validate_scene_items(
+                    &self.context().game.items,
+                    &prepared.context.scene,
+                    &self.context().game.equipment_slots,
+                )
+                .map_err(SimulationError::InvalidSnapshot)?;
                 self.stop_audio();
                 self.context_mut().audio.music = None;
                 self.context_mut().dialogue.new_game();
                 self.context_mut().game.journal = Journal::default();
                 self.context_mut().game.inventories = new_game_inventories();
+                self.context_mut().game.equipment = new_game_equipment();
                 self.context_mut().game.clock = self.project()?.initial_clock;
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
@@ -342,8 +355,18 @@ impl Simulation {
         let project = self.project()?;
         validate_named_inventories(&self.context().game.items, &self.context().game.inventories)
             .map_err(SimulationError::InvalidSnapshot)?;
-        validate_scene_items(&self.context().game.items, self.scene())
-            .map_err(SimulationError::InvalidSnapshot)?;
+        validate_named_equipment(
+            &self.context().game.items,
+            &self.context().game.equipment,
+            &self.context().game.equipment_slots,
+        )
+        .map_err(SimulationError::InvalidSnapshot)?;
+        validate_scene_items(
+            &self.context().game.items,
+            self.scene(),
+            &self.context().game.equipment_slots,
+        )
+        .map_err(SimulationError::InvalidSnapshot)?;
         let mut scenes = project
             .visited
             .iter()
@@ -357,6 +380,7 @@ impl Simulation {
             facts: self.facts().clone(),
             game_state: self.game_state_snapshot()?,
             inventories: self.context().game.inventories.clone(),
+            equipment: self.context().game.equipment.clone(),
             music: self.current_music().map(ToString::to_string),
             dialogue: self.context().dialogue.snapshot(),
             journal: self.journal().clone(),
@@ -430,8 +454,12 @@ impl Simulation {
         let game_state = self.game_state_snapshot()?;
         let prepared = prepare(next, &game_state, assets, true)?;
         self.check_runtime_camera(&prepared)?;
-        validate_scene_items(&self.context().game.items, &prepared.context.scene)
-            .map_err(SimulationError::InvalidSnapshot)?;
+        validate_scene_items(
+            &self.context().game.items,
+            &prepared.context.scene,
+            &self.context().game.equipment_slots,
+        )
+        .map_err(SimulationError::InvalidSnapshot)?;
         let arrival = prepared
             .context
             .scene
@@ -459,6 +487,12 @@ impl Simulation {
     ) -> Result<(), SimulationError> {
         validate_named_inventories(&self.context().game.items, &snapshot.inventories)
             .map_err(SimulationError::InvalidSnapshot)?;
+        validate_named_equipment(
+            &self.context().game.items,
+            &snapshot.equipment,
+            &self.context().game.equipment_slots,
+        )
+        .map_err(SimulationError::InvalidSnapshot)?;
         let initial_clock = self.project()?.initial_clock;
         let clock = snapshot
             .clock
@@ -487,8 +521,12 @@ impl Simulation {
         for (path, scene) in snapshot.scenes {
             let address = parse_scene_path(&path)?;
             let prepared = prepare(scene.clone(), &snapshot.game_state, assets, true)?;
-            validate_scene_items(&self.context().game.items, &prepared.context.scene)
-                .map_err(|error| SimulationError::InvalidSnapshot(format!("{address}: {error}")))?;
+            validate_scene_items(
+                &self.context().game.items,
+                &prepared.context.scene,
+                &self.context().game.equipment_slots,
+            )
+            .map_err(|error| SimulationError::InvalidSnapshot(format!("{address}: {error}")))?;
             if address == active {
                 if visible.replace(prepared).is_some() {
                     return Err(SimulationError::InvalidSnapshot(format!(
@@ -518,6 +556,7 @@ impl Simulation {
         context.game.clock = clock;
         context.game.journal = snapshot.journal;
         context.game.inventories = snapshot.inventories;
+        context.game.equipment = snapshot.equipment;
         context.dialogue.set_assets(assets.root());
         context.dialogue.restore(
             snapshot.dialogue,
@@ -556,6 +595,10 @@ impl Simulation {
         prepared.context.game.items = std::mem::take(&mut self.context_mut().game.items);
         prepared.context.game.inventories =
             std::mem::take(&mut self.context_mut().game.inventories);
+        prepared.context.game.equipment = std::mem::take(&mut self.context_mut().game.equipment);
+        prepared.context.game.equipment_slots =
+            std::mem::take(&mut self.context_mut().game.equipment_slots);
+        self.equipment_visuals.reset();
         prepared.context.game.journal = std::mem::take(&mut self.context_mut().game.journal);
         prepared.context.game.clock = self.context().game.clock;
         prepared.context.dialogue = std::mem::take(&mut self.context_mut().dialogue);
@@ -588,7 +631,24 @@ fn validate_named_inventories(
     Ok(())
 }
 
-fn validate_scene_items(catalog: &ItemCatalog, scene: &Scene) -> Result<(), String> {
+fn validate_named_equipment(
+    catalog: &ItemCatalog,
+    equipment: &BTreeMap<String, EquipmentSlots>,
+    slots: &[String],
+) -> Result<(), String> {
+    for (name, worn) in equipment {
+        catalog
+            .validate_equipment(worn, slots)
+            .map_err(|error| format!("equipment {name:?}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn validate_scene_items(
+    catalog: &ItemCatalog,
+    scene: &Scene,
+    slots: &[String],
+) -> Result<(), String> {
     let mut result = Ok(());
     scene.visit_inventories(|entity, inventory| {
         if result.is_ok() {
@@ -604,10 +664,21 @@ fn validate_scene_items(catalog: &ItemCatalog, scene: &Scene) -> Result<(), Stri
                 .map_err(|error| format!("entity {entity:?}: {error}"));
         }
     });
+    scene.visit_equipment(|entity, equipment| {
+        if result.is_ok() {
+            result = catalog
+                .validate_equipment(&equipment.slots, slots)
+                .map_err(|error| format!("entity {entity:?}: {error}"));
+        }
+    });
     result
 }
 
-fn validate_snapshot_items(catalog: &ItemCatalog, file: &SceneFile) -> Result<(), String> {
+fn validate_snapshot_items(
+    catalog: &ItemCatalog,
+    file: &SceneFile,
+    slots: &[String],
+) -> Result<(), String> {
     // Visited snapshots have already flattened prefabs, so the authored
     // components are available without expanding a scene or loading assets.
     for record in &file.entities {
@@ -618,6 +689,15 @@ fn validate_snapshot_items(catalog: &ItemCatalog, file: &SceneFile) -> Result<()
                 .map_err(|error| format!("entity {} inventory: {error}", record.uuid))?;
             catalog
                 .validate_inventory(&inventory)
+                .map_err(|error| format!("entity {}: {error}", record.uuid))?;
+        }
+        if let Some(value) = record.components.get("Equipment") {
+            let equipment: Equipment = value
+                .clone()
+                .into_rust()
+                .map_err(|error| format!("entity {} equipment: {error}", record.uuid))?;
+            catalog
+                .validate_equipment(&equipment.slots, slots)
                 .map_err(|error| format!("entity {}: {error}", record.uuid))?;
         }
         if let Some(value) = record.components.get("ItemPickup") {

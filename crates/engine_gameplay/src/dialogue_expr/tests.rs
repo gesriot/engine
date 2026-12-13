@@ -4,6 +4,7 @@ struct Fixture {
     catalog: FactsCatalog,
     items: ItemCatalog,
     player: Inventory,
+    player_equipment: EquipmentSlots,
     nodes: BTreeSet<String>,
     facts: Facts,
     clock: Clock,
@@ -29,6 +30,7 @@ impl Fixture {
             },
             items: ItemCatalog::default(),
             player: Inventory::default(),
+            player_equipment: EquipmentSlots::default(),
             nodes: ["mill_info".to_owned(), "mill_topic".to_owned()].into(),
             facts: Facts::default(),
             clock: Clock::default(),
@@ -49,6 +51,7 @@ impl Fixture {
             catalog: &self.catalog,
             items: &self.items,
             player: Some(&self.player),
+            player_equipment: Some(&self.player_equipment),
             speaker: &self.speaker,
             memory: &self.memory,
             visits: &self.visits,
@@ -458,5 +461,42 @@ fn item_lookup_and_effects_use_known_ids_and_checked_counts() -> anyhow::Result<
             .check(&mut types)
             .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn equipped_is_a_boolean_lookup_not_an_inventory_count() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::create_dir(root.path().join("items"))?;
+    std::fs::write(
+        root.path().join("items/hat.item.ron"),
+        r#"(name: "hat-name", description: "hat-description", icon: "items/hat.png", world: "prefabs/hat.prefab.ron", stack: 2)"#,
+    )?;
+    let mut fixture = Fixture::new();
+    fixture.items = ItemCatalog::read(root.path())?;
+    fixture.player.add("hat", 1, None, 2)?;
+    let condition = Expr::parse(r#"equipped("hat")"#)?;
+    assert_eq!(condition.eval(&fixture.eval_context())?, Fact::Bool(false));
+    fixture.player_equipment.insert(
+        "head".into(),
+        engine_scene::EquippedItem {
+            id: "hat".into(),
+            state: None,
+        },
+    );
+    assert_eq!(condition.eval(&fixture.eval_context())?, Fact::Bool(true));
+
+    let mut types =
+        ExpressionTypes::new(&fixture.catalog, &fixture.nodes).with_items(&fixture.items);
+    assert_eq!(condition.check(&mut types, None)?, Some(FactType::Bool));
+    assert_eq!(condition.as_reference(), Some(Reference::Item("hat")));
+    assert!(matches!(
+        Expr::parse(r#"equipped("missing")"#)?.check(&mut types, None),
+        Err(ExpressionError::UnknownItem(id)) if id == "missing"
+    ));
+    assert!(matches!(
+        Expr::parse(r#"equipped("hat") > 0"#)?.check(&mut types, None),
+        Err(ExpressionError::Expected { .. })
+    ));
     Ok(())
 }

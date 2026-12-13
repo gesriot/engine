@@ -12,6 +12,14 @@ pub enum GameplayError {
         #[source]
         source: engine_scene::InventoryError,
     },
+    #[error("invalid game equipment name {0:?}")]
+    InvalidEquipmentName(String),
+    #[error("invalid game equipment {name:?}: {source}")]
+    InvalidEquipment {
+        name: String,
+        #[source]
+        source: engine_scene::EquipmentError,
+    },
     #[error("invalid saved clock: {0}")]
     InvalidClock(String),
     #[error(transparent)]

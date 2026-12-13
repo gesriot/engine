@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
-    ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Interactable,
-    Interactor, Inventory, InventoryError, ItemPickup, LightComponent, MeshComponent, PostProcess,
-    Resident, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Terrain, Transform,
-    Waypoint,
+    ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Equipment,
+    Interactable, Interactor, Inventory, InventoryError, ItemPickup, LightComponent, MeshComponent,
+    PostProcess, Resident, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Terrain,
+    Transform, Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -349,6 +349,15 @@ impl ComponentEntry {
         }
     }
 
+    fn equipment() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_equipment(entity, value.clone().into_rust::<Equipment>()?)
+            },
+            ..Self::plain::<Equipment>("Equipment")
+        }
+    }
+
     fn item_pickup() -> Self {
         Self {
             type_name: "ItemPickup",
@@ -399,7 +408,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 23],
+    entries: [ComponentEntry; 24],
 }
 
 impl Default for ComponentRegistry {
@@ -429,6 +438,7 @@ impl ComponentRegistry {
                 ComponentEntry::interactor(),
                 ComponentEntry::inventory(),
                 ComponentEntry::item_pickup(),
+                ComponentEntry::equipment(),
                 ComponentEntry::audio_source(),
                 ComponentEntry::plain::<AudioListener>("AudioListener"),
                 ComponentEntry::animator(),
@@ -740,6 +750,7 @@ mod tests {
                 "Interactor",
                 "Inventory",
                 "ItemPickup",
+                "Equipment",
                 "AudioSource",
                 "AudioListener",
                 "Animator",
@@ -826,6 +837,20 @@ mod tests {
             src,
             crate::Inventory {
                 stacks: vec![stack.clone()],
+            },
+        )?;
+        scene.set_equipment(
+            src,
+            Equipment {
+                game: None,
+                slots: [(
+                    "hand_right".into(),
+                    crate::EquippedItem {
+                        id: stack.id.clone(),
+                        state: stack.state.clone(),
+                    },
+                )]
+                .into(),
             },
         )?;
         scene.set_item_pickup(src, crate::ItemPickup(stack))?;

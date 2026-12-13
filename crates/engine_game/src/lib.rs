@@ -1,6 +1,7 @@
 //! Headless game simulation shared by the editor and standalone runtime.
 
 mod dialogue_content;
+mod equipment_visuals;
 mod item_content;
 mod navigation_content;
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub use dialogue_content::{
     ProjectProblem, ProjectProblem as DialogueProblem, dialogue_project_files,
     validate_dialogue_project,
 };
+pub use equipment_visuals::EquipmentVisuals;
 pub use item_content::validate_item_project;
 pub use navigation_content::validate_navigation_project;
 pub use prefab_watcher::PrefabWatcher;

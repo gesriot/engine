@@ -417,7 +417,7 @@ fn count(value: Value) -> mlua::Result<u32> {
     Ok(number as u32)
 }
 
-fn stack_index(value: Value) -> mlua::Result<usize> {
+pub(crate) fn stack_index(value: Value) -> mlua::Result<usize> {
     count(value)?
         .checked_sub(1)
         .map(|index| index as usize)
@@ -480,5 +480,12 @@ fn item_table(lua: &Lua, id: &str, definition: &ItemDefinition) -> mlua::Result<
         props.raw_set(name.as_str(), value)?;
     }
     item.raw_set("props", props)?;
+    if let Some(equip) = &definition.equip {
+        let worn = lua.create_table_with_capacity(0, 3)?;
+        worn.raw_set("slot", equip.slot.as_str())?;
+        worn.raw_set("model", equip.model.as_str())?;
+        worn.raw_set("bone", equip.bone.as_str())?;
+        item.raw_set("equip", worn)?;
+    }
     Ok(item)
 }

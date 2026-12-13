@@ -50,6 +50,8 @@ pub enum SceneError {
     BoneAttachmentCycle,
     #[error(transparent)]
     Inventory(#[from] crate::InventoryError),
+    #[error(transparent)]
+    Equipment(#[from] crate::EquipmentError),
     #[error("invalid audio parameter: {0}")]
     InvalidAudio(&'static str),
     #[error("invalid interaction parameter: {0}")]

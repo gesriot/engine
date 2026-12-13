@@ -73,6 +73,7 @@ impl Project {
                 actions: Default::default(),
                 dialogue_rules: None,
                 clock: Default::default(),
+                equipment_slots: Vec::new(),
             },
             ron::ser::PrettyConfig::default(),
         )? + "\n";

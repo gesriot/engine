@@ -66,6 +66,7 @@ pub struct Simulation {
     timings: SimulationTimings,
     project: Option<project_play::ProjectPlay>,
     audio_output: Option<audio::AudioOutput>,
+    equipment_visuals: crate::EquipmentVisuals,
 }
 
 enum TickAssets<'a> {
@@ -92,6 +93,7 @@ impl Simulation {
             timings: SimulationTimings::default(),
             project: None,
             audio_output: None,
+            equipment_visuals: crate::EquipmentVisuals::default(),
         }
     }
 
@@ -207,6 +209,9 @@ impl Simulation {
                         context.dialogue.leave_scene();
                     }
                 }
+                if self.context().game.pending_equipment_changes() {
+                    self.run_phase(ScriptPhase::EquipmentChanges, &mut assets)?;
+                }
                 if self.context_mut().game.clock.take_advanced() {
                     self.select_resident_schedules(true);
                     self.dispatch_arrivals(&mut assets)?;
@@ -221,9 +226,12 @@ impl Simulation {
             // Late scripts and UI can switch clips or move an attachment owner.
             // Sample changed players only, without advancing their clock again.
             let start = Instant::now();
-            let scene = self.scene_mut();
-            scene.update_animation_poses(assets.read(), 0.0, true);
-            scene.apply_bone_attachments();
+            self.scene_mut()
+                .update_animation_poses(assets.read(), 0.0, true);
+            if let TickAssets::Project(assets) = &mut assets {
+                self.refresh_equipment_visuals(assets);
+            }
+            self.scene_mut().apply_bone_attachments();
             self.timings.hierarchy += start.elapsed();
             self.sync_audio();
         }
@@ -342,6 +350,19 @@ impl Simulation {
         }
         self.refresh_interaction();
         self.tick_ui(assets)
+    }
+
+    fn refresh_equipment_visuals(&mut self, assets: &mut AssetServer) {
+        let context = self
+            .context
+            .as_mut()
+            .expect("the simulation owns the phase context");
+        self.equipment_visuals.refresh(
+            &mut context.scene,
+            assets,
+            &context.game.items,
+            Some(&context.game.equipment),
+        );
     }
 
     fn select_resident_schedules(&mut self, already_advanced: bool) {

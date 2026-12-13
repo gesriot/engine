@@ -62,6 +62,7 @@ pub enum ScriptPhase {
     /// Notify active scripts of a successful transition before their first update.
     SceneEnter(Uuid),
     Arrivals,
+    EquipmentChanges,
     Interact(crate::InteractionTarget),
     Update(f32),
     Fixed(f32),
@@ -87,6 +88,7 @@ enum Hook<'a> {
     Reload,
     DialogueEvent(&'a DialogueEvent),
     Arrive(&'a crate::resident::Arrival),
+    EquipmentChanged(&'a crate::equipment::EquipmentChange),
 }
 
 struct Hooks {
@@ -102,6 +104,7 @@ struct Hooks {
     reload: Option<Function>,
     dialogue_event: Option<Function>,
     arrive: Option<Function>,
+    equipment_changed: Option<Function>,
 }
 
 impl Hooks {
@@ -119,6 +122,7 @@ impl Hooks {
             reload: table.raw_get("on_reload")?,
             dialogue_event: table.raw_get("on_dialogue_event")?,
             arrive: table.raw_get("on_arrive")?,
+            equipment_changed: table.raw_get("on_equipment_changed")?,
         })
     }
 
@@ -136,6 +140,7 @@ impl Hooks {
             Hook::Reload => self.reload.as_ref(),
             Hook::DialogueEvent(_) => self.dialogue_event.as_ref(),
             Hook::Arrive(_) => self.arrive.as_ref(),
+            Hook::EquipmentChanged(_) => self.equipment_changed.as_ref(),
         }
     }
 }
@@ -488,6 +493,7 @@ impl ScriptRuntime {
             ScriptPhase::Ui => self.update_all(Hook::Ui),
             ScriptPhase::Dialogue => self.dispatch_dialogue(),
             ScriptPhase::Arrivals => self.dispatch_arrivals(),
+            ScriptPhase::EquipmentChanges => self.dispatch_equipment_changes(),
         }
         let mut context = self
             .lua
@@ -671,6 +677,32 @@ impl ScriptRuntime {
             Ok(())
         })
         .expect("arrival dispatch owns the phase context");
+    }
+
+    fn dispatch_equipment_changes(&mut self) {
+        use crate::api::with_context;
+        let mut changes = with_context(&self.lua, |ctx| {
+            Ok(std::mem::take(&mut ctx.game.equipment_changes))
+        })
+        .expect("equipment dispatch owns the phase context");
+        for event in changes.drain(..) {
+            dispatch(
+                &self.lua,
+                &self.budget,
+                &self.modules,
+                &mut self.instances,
+                event.owner,
+                Hook::EquipmentChanged(&event),
+            );
+        }
+        // Requests made by a handler are delivered next frame, never nested.
+        with_context(&self.lua, |ctx| {
+            if ctx.game.equipment_changes.is_empty() {
+                ctx.game.equipment_changes = changes;
+            }
+            Ok(())
+        })
+        .expect("equipment dispatch owns the phase context");
     }
 
     fn dispatch_dialogue(&mut self) {
@@ -857,6 +889,13 @@ fn invoke(
             budget
                 .run_hook(|| function.call::<()>((table.public.clone(), event.name.as_str(), info)))
         })(),
+        Hook::EquipmentChanged(event) => budget.run_hook(|| {
+            function.call::<()>((
+                table.public.clone(),
+                event.slot.as_str(),
+                event.id.as_deref(),
+            ))
+        }),
         Hook::Arrive(event) => budget.run_hook(|| {
             function.call::<()>((
                 table.public.clone(),
