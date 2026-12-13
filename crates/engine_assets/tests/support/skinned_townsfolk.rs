@@ -36,6 +36,17 @@ const CITIZEN: [[u8; 3]; 8] = [
     [28, 24, 28],
 ];
 
+const TRAVELER: [[u8; 3]; 8] = [
+    [156, 63, 53],
+    [54, 60, 87],
+    [215, 160, 120],
+    [54, 36, 34],
+    [81, 51, 36],
+    [236, 195, 129],
+    [235, 227, 215],
+    [28, 24, 28],
+];
+
 // sin(k * π / 48), k = 0..24. Fixed constants rather than the platform's libm
 // keep byte-equality tests portable. Every segment count divides a full turn.
 const QUARTER_SINE: [f32; 25] = [
@@ -353,7 +364,7 @@ fn image(geometry: &mut Geometry, colors: [[u8; 3]; 8]) -> Result<Value> {
     Ok(json!({"bufferView":geometry.view(&png, None),"mimeType":"image/png"}))
 }
 
-pub(super) fn skinned_townsfolk() -> Result<Vec<u8>> {
+pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
     let mut figure = Figure::default();
     let pelvis = figure.joint("pelvis", None, Vec3::new(0.0, 0.125, 0.0));
     let spine = figure.joint("spine", Some(pelvis), Vec3::new(0.0, 0.325, 0.0));
@@ -514,21 +525,35 @@ pub(super) fn skinned_townsfolk() -> Result<Vec<u8>> {
             (right.arm, Vec3::X, [-3, 0, 3, 0, -3]),
         ],
     );
-    let palette_guard = image(&mut geometry, GUARD)?;
-    let palette_citizen = image(&mut geometry, CITIZEN)?;
+    let mut scene_nodes = vec![0, 1];
+    let mut images = vec![image(&mut geometry, GUARD)?, image(&mut geometry, CITIZEN)?];
+    let mut textures = vec![
+        json!({"source":0,"sampler":0}),
+        json!({"source":1,"sampler":0}),
+    ];
+    let mut materials = vec![
+        json!({"name":"Guard palette","pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":0}}}),
+        json!({"name":"Citizen palette","pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":1}}}),
+    ];
+    if traveler {
+        // The inverse mesh bind lowers the skin and its attachment bones by
+        // 0.15 m when used on the origin of the taller player capsule.
+        scene_nodes.push(nodes.len());
+        nodes.push(json!({"name":"Traveler bind","mesh":0,"skin":0,"translation":[0,0.15,0]}));
+        images.push(image(&mut geometry, TRAVELER)?);
+        textures.push(json!({"source":2,"sampler":0}));
+        materials.push(json!({"name":"Traveler palette","pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":2}}}));
+    }
     geometry.into_glb(json!({
         "asset":{"version":"2.0","generator":"engine skinned townsfolk fixture","extras":{"license":"CC0-1.0"}},
-        "scene":0, "scenes":[{"nodes":[0,1]}], "nodes":nodes,
+        "scene":0, "scenes":[{"nodes":scene_nodes}], "nodes":nodes,
         "skins":[{"name":"Townsfolk rig","skeleton":1,
             "joints":(1..=figure.bones.len()).collect::<Vec<_>>(), "inverseBindMatrices":inverse_bind}],
         "animations":[idle,walk],
-        "images":[palette_guard,palette_citizen],
+        "images":images,
         "samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],
-        "textures":[{"source":0,"sampler":0},{"source":1,"sampler":0}],
-        "materials":[
-            {"name":"Guard palette","pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":0}}},
-            {"name":"Citizen palette","pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":1}}}
-        ],
+        "textures":textures,
+        "materials":materials,
         "meshes":[{"name":"Townsfolk","primitives":[{"mode":4,"indices":indices,"material":0,
             "attributes":{"POSITION":position,"NORMAL":normal,"TEXCOORD_0":uv,"TANGENT":tangent,
                 "JOINTS_0":joints,"WEIGHTS_0":weights}

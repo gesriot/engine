@@ -7,10 +7,10 @@ use engine_assets::{AssetServer, GltfModel, Handle};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
-    CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, DayCycle, Entity, Fog,
-    Interactable, Interactor, Inventory, ItemPickup, ItemStack, LightComponent, LightKind,
-    MeshComponent, PostProcess, Resident, Scene, SceneFile, ScriptComponent, ScriptPropValue,
-    SerializeContext, Tag, Terrain, Transform, Uuid, Waypoint,
+    CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, DayCycle, Entity,
+    Equipment, EquippedItem, Fog, Interactable, Interactor, Inventory, ItemPickup, ItemStack,
+    LightComponent, LightKind, MeshComponent, PostProcess, Resident, Scene, SceneFile,
+    ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform, Uuid, Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -46,6 +46,9 @@ enum DemoItem {
     Counterweight,
     Apple,
     Ribbon,
+    StrawHat,
+    Lantern,
+    Satchel,
 }
 
 impl DemoItem {
@@ -54,6 +57,9 @@ impl DemoItem {
             Self::Counterweight => "counterweight",
             Self::Apple => "apple",
             Self::Ribbon => "ribbon",
+            Self::StrawHat => "straw_hat",
+            Self::Lantern => "lantern",
+            Self::Satchel => "satchel",
         }
     }
 
@@ -62,6 +68,9 @@ impl DemoItem {
             Self::Counterweight => "Brass counterweight",
             Self::Apple => "Orchard apples",
             Self::Ribbon => "Spool of ribbon",
+            Self::StrawHat => "Straw hat",
+            Self::Lantern => "Traveler lantern",
+            Self::Satchel => "Canvas satchel",
         }
     }
 
@@ -244,6 +253,98 @@ impl<'a> Builder<'a> {
                 )?;
                 self.scene.set_parent(pin, Some(root))?;
             }
+            DemoItem::StrawHat => {
+                let brim = self.round(
+                    "Braided straw brim",
+                    [0.0, 0.0, 0.0],
+                    [0.49, 0.046, 0.44],
+                    Brass,
+                )?;
+                let crown =
+                    self.round("Straw crown", [0.0, 0.055, 0.0], [0.30, 0.19, 0.29], Linen)?;
+                let band = self.round(
+                    "Oxblood hatband",
+                    [0.0, 0.04, 0.0],
+                    [0.317, 0.064, 0.309],
+                    Tile,
+                )?;
+                for part in [brim, crown, band] {
+                    self.scene.set_parent(part, Some(root))?;
+                }
+            }
+            DemoItem::Lantern => {
+                let glass = self.trim(
+                    "Amber lantern glass",
+                    [0.0, -0.02, 0.0],
+                    [0.112, 0.16, 0.104],
+                    Lantern,
+                )?;
+                let base = self.trim(
+                    "Lantern foot",
+                    [0.0, -0.109, 0.0],
+                    [0.16, 0.04, 0.145],
+                    Slate,
+                )?;
+                let top = self.trim("Lantern cap", [0.0, 0.07, 0.0], [0.15, 0.04, 0.14], Slate)?;
+                let grip = self.trim(
+                    "Lantern handle",
+                    [0.0, 0.161, 0.0],
+                    [0.097, 0.023, 0.028],
+                    Brass,
+                )?;
+                for part in [glass, base, top, grip] {
+                    self.scene.set_parent(part, Some(root))?;
+                }
+                for x in [-0.059, 0.059] {
+                    for z in [-0.057, 0.057] {
+                        let corner = self.trim(
+                            "Lantern frame",
+                            [x, -0.017, z],
+                            [0.017, 0.177, 0.017],
+                            Brass,
+                        )?;
+                        self.scene.set_parent(corner, Some(root))?;
+                    }
+                }
+                for x in [-0.041, 0.041] {
+                    let support = self.trim(
+                        "Handle support",
+                        [x, 0.118, 0.0],
+                        [0.02, 0.084, 0.027],
+                        Brass,
+                    )?;
+                    self.scene.set_parent(support, Some(root))?;
+                }
+            }
+            DemoItem::Satchel => {
+                let pouch = self.trim(
+                    "Dyed canvas pouch",
+                    [0.0, -0.02, 0.0],
+                    [0.33, 0.31, 0.20],
+                    Teal,
+                )?;
+                let flap = self.round(
+                    "Canvas flap",
+                    [0.0, 0.105, -0.061],
+                    [0.35, 0.16, 0.16],
+                    Linen,
+                )?;
+                let strap = self.trim(
+                    "Leather fastening",
+                    [0.0, 0.016, -0.127],
+                    [0.052, 0.14, 0.028],
+                    Oak,
+                )?;
+                let buckle = self.trim(
+                    "Satchel buckle",
+                    [0.0, -0.043, -0.146],
+                    [0.071, 0.042, 0.018],
+                    Brass,
+                )?;
+                for part in [pouch, flap, strap, buckle] {
+                    self.scene.set_parent(part, Some(root))?;
+                }
+            }
         }
         Ok(())
     }
@@ -252,6 +353,7 @@ impl<'a> Builder<'a> {
         for (at, item, count) in [
             ([-3.45, 0.90, 3.45], DemoItem::Apple, 2),
             ([3.85, 0.90, 3.02], DemoItem::Ribbon, 1),
+            ([-0.95, 0.90, 3.55], DemoItem::Lantern, 1),
         ] {
             self.block(
                 "Roadside crate",
@@ -283,7 +385,12 @@ impl<'a> Builder<'a> {
         self.scene.set_inventory(
             chest,
             Inventory {
-                stacks: vec![DemoItem::Apple.stack(4), DemoItem::Ribbon.stack(2)],
+                stacks: vec![
+                    DemoItem::Apple.stack(4),
+                    DemoItem::Ribbon.stack(2),
+                    DemoItem::StrawHat.stack(1),
+                    DemoItem::Satchel.stack(1),
+                ],
             },
         )?;
         self.block(
@@ -305,7 +412,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    fn player(&mut self, start: Vec3, arrival: Vec3, mill: bool) -> Result<()> {
+    fn player(
+        &mut self,
+        model: Handle<GltfModel>,
+        start: Vec3,
+        arrival: Vec3,
+        mill: bool,
+    ) -> Result<()> {
         self.entity("Arrival", arrival)?;
         let player = self.entity("Player", start)?;
         self.scene
@@ -313,28 +426,37 @@ impl<'a> Builder<'a> {
         self.scene.set_interactor(player, Interactor::default())?;
         self.scene
             .set_script(player, ScriptComponent::new("scripts/player.luau"))?;
-        let body = self.round("Player coat", [0.0, -0.07, 0.0], [0.60, 1.42, 0.60], Teal)?;
-        let head = self.round(
-            "Player hood",
-            [0.0, 0.67, -0.015],
-            [0.39, 0.42, 0.39],
-            Linen,
+        let townsfolk = self
+            .assets
+            .gltf_model(model)
+            .context("village character model")?;
+        let (skin, node) = (1..townsfolk.nodes().len())
+            .find_map(|node| townsfolk.skin_for_node(node).map(|skin| (skin, node)))
+            .context("village traveler bind")?;
+        self.scene.set_mesh(
+            player,
+            MeshComponent::new(
+                self.assets
+                    .mesh_handle(&format!("{TOWNSFOLK}#mesh0.0").parse()?)?,
+                self.assets
+                    .material_handle(&format!("{TOWNSFOLK}#mat2").parse()?)?,
+            ),
         )?;
-        let backpack = self.trim(
-            "Traveler's pack",
-            [0.0, 0.075, 0.265],
-            [0.34, 0.40, 0.18],
-            Oak,
+        let mut animator = Animator::new(model, skin, node);
+        animator.clip = "idle".into();
+        self.scene.set_animator(player, animator)?;
+        self.scene.set_equipment(
+            player,
+            Equipment {
+                game: Some("player".into()),
+                slots: Default::default(),
+            },
         )?;
-        let bedroll = self.round(
-            "Traveler's bedroll",
-            [0.0, 0.30, 0.271],
-            [0.45, 0.14, 0.18],
-            Linen,
-        )?;
-        for part in [body, head, backpack, bedroll] {
-            self.scene.set_parent(part, Some(player))?;
-        }
+        // The glTF face points +Z; initially look down the lane along -Z.
+        self.rotate(player, Quat::from_xyzw(0.0, 1.0, 0.0, 0.0))?;
+        // Leave the previous coat, hood, pack and bedroll UUIDs unused;
+        // every later authored entity retains its identity in both scenes.
+        self.next += 4;
         let player_id = self.scene.uuid(player).context("village player UUID")?;
         let (mut pose, script) = chase_camera::chase_camera(player_id, start, mill.then_some(3.1));
         if mill {
@@ -606,6 +728,22 @@ impl<'a> Builder<'a> {
         animator.clip = "idle".into();
         animator.start_time = phase;
         self.scene.set_animator(visual, animator)?;
+        if !steward {
+            self.scene.set_equipment(
+                visual,
+                Equipment {
+                    game: None,
+                    slots: [(
+                        "head".into(),
+                        EquippedItem {
+                            id: DemoItem::StrawHat.id().into(),
+                            state: None,
+                        },
+                    )]
+                    .into(),
+                },
+            )?;
+        }
         if steward {
             let lantern = self.entity("Elin's brass lantern", Vec3::ZERO)?;
             self.scene.set_mesh(
@@ -892,6 +1030,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     b.inhabitant(townsfolk, true)?;
     b.inhabitant(townsfolk, false)?;
     b.player(
+        townsfolk,
         Vec3::new(0.0, 0.92, 4.9),
         Vec3::new(0.0, 0.92, -1.67),
         false,
@@ -937,7 +1076,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     b.file()
 }
 
-fn mill(assets: &AssetServer) -> Result<SceneFile> {
+fn mill(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile> {
     let mut b = Builder::new(assets, 0x9100);
     b.block("Mill floor", [0.0, -0.15, 0.0], [8.8, 0.3, 11.8], Oak)?;
     for i in 0..17 {
@@ -1019,7 +1158,7 @@ fn mill(assets: &AssetServer) -> Result<SceneFile> {
         )?;
     }
     let start = Vec3::new(0.0, 0.92, 3.63);
-    b.player(start, start, true)?;
+    b.player(townsfolk, start, start, true)?;
     b.sun_and_ui("house", None)?;
     b.item_geometry(weight, DemoItem::Counterweight)?;
     b.mill_chest()?;
@@ -1029,23 +1168,59 @@ fn mill(assets: &AssetServer) -> Result<SceneFile> {
 fn item_prefab(assets: &AssetServer, item: DemoItem, first: u128) -> Result<SceneFile> {
     let mut b = Builder::new(assets, first);
     let pickup = b.pickup(item, Vec3::ZERO, 1)?;
+    if matches!(item, DemoItem::Satchel) {
+        // Lay out the loose satchel with its buckle facing the icon camera.
+        b.rotate(pickup, Quat::from_xyzw(0.0, 1.0, 0.0, 0.0))?;
+    }
     b.item_geometry(pickup, item)?;
     b.file()
 }
 
-pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 5]> {
+fn worn_prefab(assets: &AssetServer, item: DemoItem, first: u128) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, first);
+    // Render-only prefab: never pick up or interact with worn equipment.
+    let visual = b.entity(item.tag(), Vec3::ZERO)?;
+    b.item_geometry(visual, item)?;
+    b.file()
+}
+
+pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 11]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
     assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
     let townsfolk = assets.load_gltf_model(&TOWNSFOLK.parse()?)?;
     Ok([
         (STREET, street(&assets, townsfolk)?),
-        (MILL, mill(&assets)?),
+        (MILL, mill(&assets, townsfolk)?),
         (
             COUNTERWEIGHT,
             item_prefab(&assets, DemoItem::Counterweight, 0xA100)?,
         ),
         (APPLE, item_prefab(&assets, DemoItem::Apple, 0xA200)?),
         (RIBBON, item_prefab(&assets, DemoItem::Ribbon, 0xA300)?),
+        (
+            "prefabs/straw_hat.prefab.ron",
+            item_prefab(&assets, DemoItem::StrawHat, 0xA400)?,
+        ),
+        (
+            "prefabs/lantern.prefab.ron",
+            item_prefab(&assets, DemoItem::Lantern, 0xA500)?,
+        ),
+        (
+            "prefabs/satchel.prefab.ron",
+            item_prefab(&assets, DemoItem::Satchel, 0xA600)?,
+        ),
+        (
+            "prefabs/worn_straw_hat.prefab.ron",
+            worn_prefab(&assets, DemoItem::StrawHat, 0xA700)?,
+        ),
+        (
+            "prefabs/worn_lantern.prefab.ron",
+            worn_prefab(&assets, DemoItem::Lantern, 0xA800)?,
+        ),
+        (
+            "prefabs/worn_satchel.prefab.ron",
+            worn_prefab(&assets, DemoItem::Satchel, 0xA900)?,
+        ),
     ])
 }

@@ -10,7 +10,7 @@ mod skinned_townsfolk;
 
 #[test]
 fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
-    let generated = skinned_townsfolk::skinned_townsfolk()?;
+    let generated = skinned_townsfolk::skinned_townsfolk(false)?;
     assert_eq!(
         generated.as_slice(),
         include_bytes!("../../../assets/models/skinned_townsfolk.glb")
@@ -89,5 +89,31 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
         }
         assert!(moves, "{name} must move at least one joint");
     }
+    Ok(())
+}
+
+#[test]
+fn village_traveler_reuses_the_rig_with_its_own_palette_and_bind() -> Result<()> {
+    let generated = skinned_townsfolk::skinned_townsfolk(true)?;
+    assert_eq!(
+        generated.as_slice(),
+        include_bytes!("../../../examples/village/assets/models/skinned_townsfolk.glb")
+    );
+    let model = gltf::Gltf::from_slice(&generated)?;
+    let traveler = model
+        .nodes()
+        .find(|node| node.name() == Some("Traveler bind"))
+        .context("missing traveler bind")?;
+    let (position, _, _) = traveler.transform().decomposed();
+    assert_eq!(position, [0.0, 0.15, 0.0]);
+    assert_eq!(traveler.mesh().map(|mesh| mesh.index()), Some(0));
+    let skin = traveler.skin().context("missing traveler skin")?;
+    for name in ["head", "right.hand", "chest"] {
+        assert!(skin.joints().any(|joint| joint.name() == Some(name)));
+    }
+    assert_eq!(
+        model.materials().nth(2).and_then(|mat| mat.name()),
+        Some("Traveler palette")
+    );
     Ok(())
 }

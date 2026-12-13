@@ -70,3 +70,14 @@ village-item-apple = Румяное яблоко
 village-item-apple-description = Кисловатое яблоко из деревенского сада.
 village-item-ribbon = Бирюзовая лента
 village-item-ribbon-description = Катушка тканой ленты цвета речной воды.
+
+village-equipment = Снаряжение
+village-slot-head = Голова
+village-slot-hand-right = Правая рука
+village-slot-back = Спина
+village-item-straw-hat = Соломенная шляпа
+village-item-straw-hat-description = Широкие плетёные поля и тёмно-красная лента.
+village-item-lantern = Дорожный фонарь
+village-item-lantern-description = Янтарные стёкла берегут свечу от ветра.
+village-item-satchel = Холщовая сумка
+village-item-satchel-description = Бирюзовая сумка с латунной пряжкой. Носится на спине.

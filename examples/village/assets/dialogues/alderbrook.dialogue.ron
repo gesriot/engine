@@ -3,11 +3,18 @@
     start: "arrival",
     nodes: {
         "arrival": Branch(
-            cases: [(condition: "mem.greetings > 0", target: "greet_again")],
+            cases: [
+                (condition: "speaker.role == \"steward\" and equipped(\"straw_hat\")", target: "greet_hat"),
+                (condition: "mem.greetings > 0", target: "greet_again"),
+            ],
             otherwise: "greet",
         ),
         "greet": Say(
             text: Some("village-dlg-greet"), args: {"speaker_name": "speaker.name"},
+            effects: ["mem.greetings += 1"], next: Next("hub"),
+        ),
+        "greet_hat": Say(
+            text: Some("village-dlg-greet-hat"), args: {"speaker_name": "speaker.name"},
             effects: ["mem.greetings += 1"], next: Next("hub"),
         ),
         "greet_again": Say(
@@ -100,6 +107,7 @@
         "arrival": (-930.0, -60.0),
         "greet": (-650.0, -280.0),
         "greet_again": (-650.0, 130.0),
+        "greet_hat": (-650.0, 450.0),
         "hub": (-350.0, -60.0),
         "bell_progress": (0.0, -400.0),
         "briefing": (320.0, -610.0),

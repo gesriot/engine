@@ -70,3 +70,14 @@ village-item-apple = Russet apple
 village-item-apple-description = A tart apple from the village orchard.
 village-item-ribbon = Teal ribbon
 village-item-ribbon-description = A spool of woven ribbon dyed river blue.
+
+village-equipment = Worn equipment
+village-slot-head = Head
+village-slot-hand-right = Right hand
+village-slot-back = Back
+village-item-straw-hat = Straw hat
+village-item-straw-hat-description = A wide brim of braided straw, bound with an oxblood ribbon.
+village-item-lantern = Traveler lantern
+village-item-lantern-description = Amber panes protect a candle from the wind.
+village-item-satchel = Canvas satchel
+village-item-satchel-description = A teal pouch with a brass buckle, worn on the back.

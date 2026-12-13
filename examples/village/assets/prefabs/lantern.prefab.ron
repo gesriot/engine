@@ -1,0 +1,338 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000a500",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "lantern",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "lantern",
+                        },
+                    },
+                },
+                "Tag": "Traveler lantern",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a501",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat12",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Amber lantern glass",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.02,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.112,
+                        0.16,
+                        0.104,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a502",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern foot",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.109,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.16,
+                        0.04,
+                        0.145,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a503",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern cap",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.15,
+                        0.04,
+                        0.14,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a504",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern handle",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.161,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.097,
+                        0.023,
+                        0.028,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a505",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern frame",
+                "Transform": {
+                    "position": [
+                        -0.059,
+                        -0.017,
+                        -0.057,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.017,
+                        0.177,
+                        0.017,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a506",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern frame",
+                "Transform": {
+                    "position": [
+                        -0.059,
+                        -0.017,
+                        0.057,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.017,
+                        0.177,
+                        0.017,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a507",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern frame",
+                "Transform": {
+                    "position": [
+                        0.059,
+                        -0.017,
+                        -0.057,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.017,
+                        0.177,
+                        0.017,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a508",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Lantern frame",
+                "Transform": {
+                    "position": [
+                        0.059,
+                        -0.017,
+                        0.057,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.017,
+                        0.177,
+                        0.017,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a509",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Handle support",
+                "Transform": {
+                    "position": [
+                        -0.041,
+                        0.118,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.02,
+                        0.084,
+                        0.027,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a50a",
+            parent: Some("00000000-0000-0000-0000-00000000a500"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Handle support",
+                "Transform": {
+                    "position": [
+                        0.041,
+                        0.118,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.02,
+                        0.084,
+                        0.027,
+                    ],
+                },
+            },
+        ),
+    ],
+)

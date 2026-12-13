@@ -1789,6 +1789,15 @@
             uuid: "00000000-0000-0000-0000-000000009137",
             parent: None,
             components: {
+                "Animator": {
+                    "autoplay": true,
+                    "clip": "idle",
+                    "looping": true,
+                    "model": Some("models/skinned_townsfolk.glb"),
+                    "node": 52,
+                    "skin": 0,
+                    "speed": 1.0,
+                },
                 "CharacterController": {
                     "gravity": 9.81,
                     "height": 1.8,
@@ -1798,9 +1807,17 @@
                     "snap_to_ground": 0.15,
                     "step_height": 0.3,
                 },
+                "Equipment": {
+                    "game": Some("player"),
+                    "slots": {},
+                },
                 "Interactor": {
                     "cone_degrees": 70.0,
                     "use_camera": true,
+                },
+                "MeshComponent": {
+                    "material": "models/skinned_townsfolk.glb#mat2",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
                 },
                 "ScriptComponent": {
                     "path": "scripts/player.luau",
@@ -1814,130 +1831,14 @@
                     ],
                     "rotation": [
                         0.0,
-                        0.0,
-                        0.0,
                         1.0,
+                        0.0,
+                        0.0,
                     ],
                     "scale": [
                         1.0,
                         1.0,
                         1.0,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000009138",
-            parent: Some("00000000-0000-0000-0000-000000009137"),
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat11",
-                    "mesh": "builtin://sphere",
-                },
-                "Tag": "Player coat",
-                "Transform": {
-                    "position": [
-                        0.0,
-                        -0.07,
-                        0.0,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.6,
-                        1.42,
-                        0.6,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-000000009139",
-            parent: Some("00000000-0000-0000-0000-000000009137"),
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat8",
-                    "mesh": "builtin://sphere",
-                },
-                "Tag": "Player hood",
-                "Transform": {
-                    "position": [
-                        0.0,
-                        0.67,
-                        -0.015,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.39,
-                        0.42,
-                        0.39,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-00000000913a",
-            parent: Some("00000000-0000-0000-0000-000000009137"),
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat2",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "Traveler\'s pack",
-                "Transform": {
-                    "position": [
-                        0.0,
-                        0.075,
-                        0.265,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.34,
-                        0.4,
-                        0.18,
-                    ],
-                },
-            },
-        ),
-        (
-            uuid: "00000000-0000-0000-0000-00000000913b",
-            parent: Some("00000000-0000-0000-0000-000000009137"),
-            components: {
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat8",
-                    "mesh": "builtin://sphere",
-                },
-                "Tag": "Traveler\'s bedroll",
-                "Transform": {
-                    "position": [
-                        0.0,
-                        0.3,
-                        0.271,
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0,
-                        1.0,
-                    ],
-                    "scale": [
-                        0.45,
-                        0.14,
-                        0.18,
                     ],
                 },
             },
@@ -2085,6 +1986,14 @@
                         {
                             "count": 2,
                             "id": "ribbon",
+                        },
+                        {
+                            "count": 1,
+                            "id": "straw_hat",
+                        },
+                        {
+                            "count": 1,
+                            "id": "satchel",
                         },
                     ],
                 },

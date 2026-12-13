@@ -1,0 +1,19 @@
+(
+    name: "village-item-satchel",
+    description: "village-item-satchel-description",
+    icon: "items/satchel.png",
+    world: "prefabs/satchel.prefab.ron",
+    stack: 1,
+    tags: ["equipment"],
+    props: {"weight": Number(0.65)},
+    equip: Some((
+        slot: "back",
+        model: "prefabs/worn_satchel.prefab.ron",
+        bone: "chest",
+        offset: (
+            position: (0.0, -0.23, -0.24),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+        ),
+    )),
+)

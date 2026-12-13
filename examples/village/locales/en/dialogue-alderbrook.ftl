@@ -24,3 +24,5 @@ journal-bell-title = The silent mill bell
 journal-bell-briefing = Elin asked me to recover the mill bell's counterweight from inside the mill.
 journal-bell-weight = I found the brass counterweight. Take it back to Elin.
 journal-bell-restored = I returned the counterweight to Elin. The mill bell can ring again.
+
+village-dlg-greet-hat = That is a good hat. Rowan says the mill dust washes right off the brim.

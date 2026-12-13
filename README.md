@@ -418,6 +418,40 @@ opening a v3 slot starts with an empty player inventory. Start a fresh
 Alderbrook game to see the new chest and pickups: old slots keep their
 saved scene snapshots.
 
+### Equipment and the player model
+
+List slot IDs in `equipment_slots` in `project.ron`. An item's optional
+`equip` section names its slot, worn prefab, bone, and bone-local TRS
+offset. A worn prefab contributes only its mesh and transform hierarchy;
+scripts and physics are not instantiated. Add **Equipment** to an entity
+with **Animator** and choose items in the Inspector to preview them in
+Edit. The generated bone attachments are not serialized. Use
+`game: Some("player")` on each scene's player to share equipment across
+scene changes; NPC equipment stays with the scene. The **Equipment**
+component and the item's **Equip** section both support Undo.
+
+Use `entity:equipment()` to read the current slots. Call
+`entity:equip(inventory, index)` (one-based item row) or
+`entity:unequip(slot, inventory)` to move one item. A replacement returns the
+old item to that inventory; a failed move changes neither side. Use
+`on_equipment_changed(self, slot, id)` for game rules. The hook runs at the
+frame boundary after UI and dialogue; removal passes `nil`. Changes from the
+hook itself are reported at the next boundary.
+Dialogue condition `equipped("straw_hat")` checks the player's worn items.
+Slot v5 saves game equipment; a v4 slot begins with empty equipment.
+
+`panel:equipment_slots(id, owner, options)` renders a slot grid. Use the same
+`columns`, `cell_size` and `tooltip` options as `item_grid`, and pass
+localized `labels` keyed by slot ID. Its transfer event arrives at the source
+widget on the next `on_ui`. A drop onto a matching slot transfers one item;
+from equipment, `index` is the one-based position in `equipment_slots`.
+
+Open **I** in a new Alderbrook game or press **E** on the mill supply chest.
+Drag the hat or satchel onto its slot and back to a grid to remove it.
+Pick up a lantern from the roadside crate for the right hand. Elin has a
+different greeting when you wear the straw hat. The player's cloak has
+its own material and the walk animation follows actual movement speed.
+
 ### Day and night
 
 Add **DayCycle** to the first directional light in hierarchy order. Set

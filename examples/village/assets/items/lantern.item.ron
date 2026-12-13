@@ -1,0 +1,19 @@
+(
+    name: "village-item-lantern",
+    description: "village-item-lantern-description",
+    icon: "items/lantern.png",
+    world: "prefabs/lantern.prefab.ron",
+    stack: 1,
+    tags: ["equipment"],
+    props: {"weight": Number(0.9)},
+    equip: Some((
+        slot: "hand_right",
+        model: "prefabs/worn_lantern.prefab.ron",
+        bone: "right.hand",
+        offset: (
+            position: (0.04, -0.17, 0.075),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+        ),
+    )),
+)

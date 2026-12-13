@@ -1,0 +1,164 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000a600",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "satchel",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "satchel",
+                        },
+                    },
+                },
+                "Tag": "Canvas satchel",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        1.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a601",
+            parent: Some("00000000-0000-0000-0000-00000000a600"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat11",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Dyed canvas pouch",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.02,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.33,
+                        0.31,
+                        0.2,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a602",
+            parent: Some("00000000-0000-0000-0000-00000000a600"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Canvas flap",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.105,
+                        -0.061,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.35,
+                        0.16,
+                        0.16,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a603",
+            parent: Some("00000000-0000-0000-0000-00000000a600"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Leather fastening",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.016,
+                        -0.127,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.052,
+                        0.14,
+                        0.028,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a604",
+            parent: Some("00000000-0000-0000-0000-00000000a600"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Satchel buckle",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.043,
+                        -0.146,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.071,
+                        0.042,
+                        0.018,
+                    ],
+                },
+            },
+        ),
+    ],
+)

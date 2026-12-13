@@ -254,8 +254,13 @@ local function stack_weight(stack)
     return ""
 end
 
+-- Keep the source index mapping aligned with project.ron. Luau, not the
+-- widget, decides which inventory is credited for a displaced item.
+local slot_order = { "head", "hand_right", "back" }
+
 local function inventory_menu(ui)
     local player = Inventory.game("player")
+    local owner = Scene.find_by_name("Player")
     local chest_entity = if Game.state.village_chest_open then Scene.find_by_name("Supply chest") else nil
     local chest = chest_entity and chest_entity:inventory()
     local options = { columns = 4, cell_size = 52, tooltip = stack_weight }
@@ -266,14 +271,45 @@ local function inventory_menu(ui)
         return
     end
     local moved = player_panel:item_grid("player", player, options)
+    local removed
+    if owner and owner:animation() then
+        player_panel:text(Loc.t("village-equipment"))
+        removed = player_panel:equipment_slots("equipment", owner, {
+            columns = 3,
+            cell_size = 78,
+            tooltip = stack_weight,
+            labels = {
+                head = Loc.t("village-slot-head"),
+                hand_right = Loc.t("village-slot-hand-right"),
+                back = Loc.t("village-slot-back"),
+            },
+        })
+    end
+
+    local returned
     if chest then
         local chest_panel = ui:panel("chest-inventory", "right", 275)
         chest_panel:text(Loc.t("village-chest-inventory"))
-        local returned = chest_panel:item_grid("chest", chest, options)
-        if moved and moved.from == "player" and moved.to == "chest" then
+        returned = chest_panel:item_grid("chest", chest, options)
+    end
+
+    if moved and moved.from == "player" then
+        if moved.to == "chest" and chest then
             player:move(moved.index, chest, moved.count)
-        elseif returned and returned.from == "chest" and returned.to == "player" then
+        elseif moved.to == "equipment" and owner then
+            owner:equip(player, moved.index)
+        end
+    elseif returned and returned.from == "chest" then
+        if returned.to == "player" then
             chest:move(returned.index, player, returned.count)
+        elseif returned.to == "equipment" and owner then
+            owner:equip(chest, returned.index)
+        end
+    elseif removed and removed.from == "equipment" and owner then
+        local slot = slot_order[removed.index]
+        local destination = if removed.to == "player" then player elseif removed.to == "chest" then chest else nil
+        if slot and destination then
+            owner:unequip(slot, destination)
         end
     end
 end

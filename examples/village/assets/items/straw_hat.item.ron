@@ -1,0 +1,19 @@
+(
+    name: "village-item-straw-hat",
+    description: "village-item-straw-hat-description",
+    icon: "items/straw_hat.png",
+    world: "prefabs/straw_hat.prefab.ron",
+    stack: 1,
+    tags: ["equipment"],
+    props: {"weight": Number(0.22)},
+    equip: Some((
+        slot: "head",
+        model: "prefabs/worn_straw_hat.prefab.ron",
+        bone: "head",
+        offset: (
+            position: (0.0, 0.17, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+        ),
+    )),
+)

@@ -1,0 +1,135 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000a400",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "straw_hat",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "straw_hat",
+                        },
+                    },
+                },
+                "Tag": "Straw hat",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a401",
+            parent: Some("00000000-0000-0000-0000-00000000a400"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Braided straw brim",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.49,
+                        0.046,
+                        0.44,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a402",
+            parent: Some("00000000-0000-0000-0000-00000000a400"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Straw crown",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.055,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.3,
+                        0.19,
+                        0.29,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000a403",
+            parent: Some("00000000-0000-0000-0000-00000000a400"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Oxblood hatband",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.04,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.317,
+                        0.064,
+                        0.309,
+                    ],
+                },
+            },
+        ),
+    ],
+)

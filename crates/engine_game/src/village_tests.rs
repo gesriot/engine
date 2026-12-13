@@ -11,9 +11,10 @@ use engine_core::{InputState, Key};
 use engine_gameplay::{Fact, JournalContent, JournalStatus, SlotStore};
 use engine_project::Project;
 use engine_scene::{
-    ComponentRegistry, DeserializeContext, Entity, Inventory, Scene, SceneFile, Transform,
+    BoneAttachment, ComponentRegistry, DeserializeContext, Entity, Inventory, Scene, SceneFile,
+    Transform,
 };
-use engine_ui::{ItemTransfer, UiEvent};
+use engine_ui::{EquipmentOrigin, ItemTransfer, UiEvent};
 use glam::{EulerRot, Vec2, Vec3};
 
 use crate::Simulation;
@@ -245,14 +246,32 @@ impl Run {
                 .map(|panel| panel.widget_id(widget_id))
                 .context("visible inventory grid")
         };
+        let slot = || match id {
+            "straw_hat" => Ok("head".to_owned()),
+            "lantern" => Ok("hand_right".to_owned()),
+            "satchel" => Ok("back".to_owned()),
+            _ => anyhow::bail!("no equipment slot for {id}"),
+        };
+        let equipment_source = if from.1 == "equipment" {
+            Some(EquipmentOrigin {
+                entity: self
+                    .scene()
+                    .uuid(self.entity("Player")?)
+                    .context("player UUID")?,
+                slot: slot()?,
+            })
+        } else {
+            None
+        };
+        let equipment_target = (to.1 == "equipment").then(slot).transpose()?;
         let event = UiEvent::ItemTransfer(Box::new(ItemTransfer {
             from: find(from)?,
             to: find(to)?,
             item_id: id.into(),
             index,
             count,
-            equipment_source: None,
-            equipment_target: None,
+            equipment_source,
+            equipment_target,
         }));
         self.ui(from.0, from.1, event)
     }
@@ -400,9 +419,19 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     );
     run.check_note();
     run.journal(&[briefing, pickup], JournalStatus::Active);
+    run.use_target("Supply chest", 1.30)?;
+    run.transfer(
+        ("chest-inventory", "chest"),
+        ("player-inventory", "equipment"),
+        "straw_hat",
+        2,
+        1,
+    )?;
+    run.click("player-inventory", "close-inventory")?;
     run.use_target("Mill exit", -1.32)?;
     run.use_target("Elin", 1.05)?;
-    run.click("dialogue:greet_again", "next")?;
+    run.check_node("greet_hat");
+    run.click("dialogue:greet_hat", "next")?;
     run.click("dialogue:hub", "choice-bell")?;
     run.click("dialogue:offer_return", "choice-return")?;
     run.check_node("restored");
@@ -474,6 +503,118 @@ fn village_inventory_hud_and_chest_move_items_both_ways_and_keep_the_contents() 
     run.check_scene(village::MILL);
     assert_eq!(run.player_items("apple"), 3);
     assert_eq!(run.chest_items("apple")?, 3);
+    Ok(())
+}
+
+#[test]
+fn village_gear_transfers_survives_scenes_and_changes_elins_greeting() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store.clone())?;
+    let attached = |run: &Run, bone: &str| -> Result<bool> {
+        let player = run.entity("Player")?;
+        let owner = run.scene().uuid(player).context("player UUID")?;
+        Ok(run.scene().children(player).is_some_and(|children| {
+            children.0.iter().any(|&child| {
+                run.scene()
+                    .component::<BoneAttachment>(child)
+                    .is_some_and(|attachment| attachment.owner == owner && attachment.bone == bone)
+            })
+        }))
+    };
+
+    run.use_target("Traveler lantern", 1.15)?;
+    assert_eq!(run.player_items("lantern"), 1);
+    let pack = ("player-inventory", "player");
+    let gear = ("player-inventory", "equipment");
+    let chest = ("chest-inventory", "chest");
+    run.tap(Key::I)?;
+    assert!(run.widget(gear.0, gear.1));
+    run.transfer(pack, gear, "lantern", 0, 1)?;
+    assert_eq!(run.player_items("lantern"), 0);
+    assert!(attached(&run, "right.hand")?);
+    run.tap(Key::I)?;
+
+    run.use_target("Mill entrance", 1.2)?;
+    run.check_scene(village::MILL);
+    assert!(attached(&run, "right.hand")?);
+    run.use_target("Supply chest", 1.30)?;
+    run.transfer(chest, gear, "straw_hat", 2, 1)?;
+    assert_eq!(run.chest_items("straw_hat")?, 0);
+    assert!(attached(&run, "head")?);
+    run.transfer(chest, gear, "satchel", 2, 1)?;
+    assert!(attached(&run, "chest")?);
+    run.transfer(gear, pack, "satchel", 2, 1)?;
+    assert!(!attached(&run, "chest")?);
+    assert_eq!(run.player_items("satchel"), 1);
+    run.click(pack.0, "close-inventory")?;
+    run.tap(Key::F5)?;
+
+    let snapshot = store.load("quick")?;
+    assert_eq!(snapshot.equipment["player"]["head"].id, "straw_hat");
+    assert_eq!(snapshot.equipment["player"]["hand_right"].id, "lantern");
+    assert!(!snapshot.equipment["player"].contains_key("back"));
+
+    let mut run = Run::open(&project, store)?;
+    run.tap(Key::F9)?;
+    run.check_scene(village::MILL);
+    assert!(attached(&run, "head")?);
+    assert!(attached(&run, "right.hand")?);
+    run.use_target("Mill exit", -1.32)?;
+    run.check_scene(village::STREET);
+    assert!(attached(&run, "head")?);
+    run.use_target("Elin", 1.05)?;
+    run.check_node("greet_hat");
+    run.click("dialogue:greet_hat", "next")?;
+    run.click("dialogue:hub", "choice-goodbye")?;
+    run.tap(Key::I)?;
+    run.transfer(gear, pack, "straw_hat", 0, 1)?;
+    assert_eq!(run.player_items("straw_hat"), 1);
+    assert!(!attached(&run, "head")?);
+    run.tap(Key::I)?;
+    run.use_target("Elin", 1.05)?;
+    run.check_node("greet_again");
+    Ok(())
+}
+
+#[test]
+fn village_player_walk_rate_follows_motion_and_returns_to_idle() -> Result<()> {
+    let project = Project::open(root())?;
+    let slots = tempfile::tempdir()?;
+    let mut run = Run::open(
+        &project,
+        SlotStore::new(slots.path().into(), project.id().into()),
+    )?;
+    let player = run.entity("Player")?;
+    assert_eq!(
+        run.scene().animation(player).context("idle playback")?.name,
+        "idle"
+    );
+    run.input.press(Key::W);
+    for _ in 0..24 {
+        run.tick()?;
+    }
+    {
+        let pose = run.scene().animation(player).context("walking playback")?;
+        assert_eq!(pose.name, "walk");
+        assert!(
+            (1.45..=1.8).contains(&pose.speed),
+            "walk rate {}",
+            pose.speed
+        );
+    }
+    run.input.release(Key::W);
+    for _ in 0..24 {
+        run.tick()?;
+    }
+    assert_eq!(
+        run.scene()
+            .animation(player)
+            .context("resting playback")?
+            .name,
+        "idle"
+    );
     Ok(())
 }
 
