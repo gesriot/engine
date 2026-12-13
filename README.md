@@ -352,6 +352,35 @@ clock an hour. Outside, the sun rises at 06:00 and sets at 20:30; at night,
 moonlight and warm lanterns light the street. The mill keeps its authored
 lighting. F6 toggles only camera effects, not the daylight cycle.
 
+### Terrain
+
+In Edit, use **New Terrain** to choose a sample size and spacing. Select
+the terrain entity and enable **Terrain** in the viewport tools. Raise,
+Lower, Smooth, Flatten (to the initial stroke height) and Paint use the
+same visible brush outline. One stroke is one Undo step. **Ctrl/Cmd+S**
+saves terrain assets together with the scene.
+
+A `Terrain` points to a project-relative `terrains/<name>.terrain.ron`.
+Place a 16-bit grayscale `<name>.height.png` and an RGBA8
+`<name>.splat.png` beside it. Both maps are `2^k + 1` samples square.
+Up to four PBR layers use their own material and repeats per meter.
+The grid is centered on the entity; it may be moved but not rotated or
+scaled. Terrain assets reload from disk and ship with the project.
+Slots retain the scene reference, not copies of the terrain images.
+
+Luau can query the first terrain at a world X/Z point with
+`Terrain.height_at(x, z)`, `Terrain.normal_at(x, z)` and
+`Terrain.layer_at(x, z)`. The normal is returned as `nx, ny, nz`;
+the layer index is one-based. All three return `nil` outside the
+terrain. Overlapping terrains resolve by ascending entity UUID. Raycasts and walking use its matching
+heightfield collider. Run `engine_runtime --check` to validate the maps
+and layer materials.
+
+Alderbrook uses a 513×513 terrain with a flat village center, hills and
+a brook bank. Its CC0 asset generation commands are in the
+[village credits](examples/village/CREDITS.md). For native 1080p test
+settings and reporting, see [BENCHMARKS.md](BENCHMARKS.md).
+
 ### Day and night
 
 Add **DayCycle** to the first directional light in hierarchy order. Set

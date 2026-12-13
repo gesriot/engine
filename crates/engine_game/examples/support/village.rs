@@ -9,8 +9,8 @@ use engine_scene::{
     Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
     CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, DayCycle, Entity, Fog,
     Interactable, Interactor, LightComponent, LightKind, MeshComponent, PostProcess, Resident,
-    Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Transform, Uuid,
-    Waypoint,
+    Scene, SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform,
+    Uuid, Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -20,12 +20,13 @@ mod chase_camera;
 pub(crate) const STREET: &str = "scenes/village.ron";
 pub(crate) const MILL: &str = "scenes/mill.ron";
 const KIT: &str = "models/palette.glb";
+const TERRAIN: &str = "terrains/alderbrook.terrain.ron";
+const TERRAIN_MODELS: &str = "models/terrain_layers.glb";
 const TOWNSFOLK: &str = "models/skinned_townsfolk.glb";
 
 #[derive(Clone, Copy)]
 enum Mat {
-    Grass,
-    Stone,
+    Stone = 1,
     Oak,
     Plaster,
     Tile,
@@ -593,7 +594,15 @@ fn street_day_cycle() -> DayCycle {
 
 fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile> {
     let mut b = Builder::new(assets, 0x8100);
-    b.block("Meadow", [0.0, -0.16, 0.0], [22.0, 0.32, 20.0], Grass)?;
+    // Retain UUID 0x8100 while replacing the flat Meadow slab. The
+    // generated heightfield keeps the road and waypoint network flat.
+    let terrain = b.entity("Alderbrook terrain", Vec3::ZERO)?;
+    b.scene.set_terrain(
+        terrain,
+        Terrain {
+            path: TERRAIN.parse()?,
+        },
+    )?;
     b.trim(
         "Limestone lane",
         [0.0, 0.006, 1.0],
@@ -601,7 +610,14 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
         Stone,
     )?;
     b.trim("Mill square", [0.35, 0.012, 1.4], [6.45, 0.012, 2.2], Stone)?;
-    b.trim("River", [7.6, 0.022, 0.0], [2.7, 0.028, 20.0], Water)?;
+    b.shape(
+        "River",
+        &format!("{TERRAIN_MODELS}#mesh1.0"),
+        Vec3::ZERO,
+        Vec3::ONE,
+        Water,
+        false,
+    )?;
     for (i, z) in [-8.0, -6.4, -4.5, -2.55, -0.7, 2.4, 4.55, 7.1]
         .into_iter()
         .enumerate()
@@ -860,6 +876,7 @@ fn mill(assets: &AssetServer) -> Result<SceneFile> {
 pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 2]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
+    assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
     let townsfolk = assets.load_gltf_model(&TOWNSFOLK.parse()?)?;
     Ok([
         (STREET, street(&assets, townsfolk)?),

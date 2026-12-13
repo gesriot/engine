@@ -39,8 +39,10 @@ fn village_project_is_independent_and_matches_generator() -> Result<()> {
     assert!(report.is_ok(), "{:#?}", report.diagnostics());
     let dialogue = crate::validate_dialogue_project(&project);
     let navigation = crate::validate_navigation_project(&project);
+    let terrain = crate::validate_terrain_project(&project);
     assert!(dialogue.is_empty(), "{dialogue:#?}");
     assert!(navigation.is_empty(), "{navigation:#?}");
+    assert!(terrain.is_empty(), "{terrain:#?}");
     for (path, scene) in village::build(project.assets_root())? {
         assert_eq!(
             scene.to_ron()?.as_bytes(),
@@ -48,6 +50,43 @@ fn village_project_is_independent_and_matches_generator() -> Result<()> {
             "regenerate {path} with write_village",
         );
     }
+    Ok(())
+}
+
+#[test]
+fn village_terrain_is_flat_along_resident_routes() -> Result<()> {
+    let project = Project::open(root())?;
+    let mut assets = AssetServer::with_root(project.assets_root())?;
+    let scene = SceneFile::read(&assets.root().join(village::STREET))?.into_scene(
+        &mut DeserializeContext::new(&mut assets),
+        &ComponentRegistry::new(),
+    )?;
+    let terrain = assets
+        .terrain(&"terrains/alderbrook.terrain.ron".parse()?)
+        .context("Alderbrook terrain must be loaded with the street")?;
+    assert_eq!(terrain.info.size, 513);
+    assert!((terrain.info.step - 0.5).abs() < f32::EPSILON);
+    assert_eq!(terrain.info.layers.len(), 4);
+    let mut checked_edges = 0;
+    scene.visit_waypoints(|_, _, waypoint, p| {
+        for &link in &waypoint.links {
+            let neighbor = scene.entity_by_uuid(link).expect("validated waypoint link");
+            let q = scene
+                .world_position_now(neighbor)
+                .expect("waypoint has a transform");
+            checked_edges += 1;
+            for step in 0..=8 {
+                let point = p.lerp(q, step as f32 / 8.0);
+                let height = terrain
+                    .height_at(point.x, point.z)
+                    .expect("resident route is within the terrain");
+                assert!(height.abs() < 1e-4, "{}: {point:?}", waypoint.name);
+            }
+        }
+    });
+    assert!(checked_edges >= 10);
+    assert!(terrain.height_at(7.6, 8.0).context("brook bed")? < -0.75);
+    assert!(terrain.height_at(-32.0, -25.0).context("western hill")? > 6.0);
     Ok(())
 }
 

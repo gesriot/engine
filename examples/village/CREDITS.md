@@ -6,6 +6,7 @@ No content from a private game is used.
 | Art or audio | Source | License |
 |---|---|---|
 | Village and mill geometry, palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/engine_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/terrains/` and `assets/models/terrain_layers.glb` | Original procedural height and weight maps, tiled albedo/normal/ORM textures, and decorative brook geometry. Source: `tools/generate_village_terrain.py`; no third-party textures. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations and cloth palettes, copied into this project from the engine's public example pack. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
@@ -28,8 +29,12 @@ To regenerate checked-in geometry, from the repository root:
 
 ```sh
 python3 tools/generate_village_palette.py
+python3 tools/generate_village_terrain.py
 cargo run --locked -p engine_game --example write_village
 ```
+
+Use `python3 tools/generate_village_terrain.py --check` to compare the
+checked-in terrain assets with the generator without writing files.
 
 To regenerate the copied original assets, run
 `cargo run --locked -p engine_assets --example write_skinned_townsfolk` and

@@ -5,28 +5,14 @@
             uuid: "00000000-0000-0000-0000-000000008100",
             parent: None,
             components: {
-                "ColliderComponent": {
-                    "friction": 0.5,
-                    "is_sensor": false,
-                    "restitution": 0.0,
-                    "shape": {
-                        "half_extents": [
-                            0.5,
-                            0.5,
-                            0.5,
-                        ],
-                        "kind": "Cuboid",
-                    },
+                "Tag": "Alderbrook terrain",
+                "Terrain": {
+                    "path": "terrains/alderbrook.terrain.ron",
                 },
-                "MeshComponent": {
-                    "material": "models/palette.glb#mat0",
-                    "mesh": "builtin://cube",
-                },
-                "Tag": "Meadow",
                 "Transform": {
                     "position": [
                         0.0,
-                        -0.16,
+                        0.0,
                         0.0,
                     ],
                     "rotation": [
@@ -36,9 +22,9 @@
                         1.0,
                     ],
                     "scale": [
-                        22.0,
-                        0.32,
-                        20.0,
+                        1.0,
+                        1.0,
+                        1.0,
                     ],
                 },
             },
@@ -107,13 +93,13 @@
             components: {
                 "MeshComponent": {
                     "material": "models/palette.glb#mat6",
-                    "mesh": "builtin://cube",
+                    "mesh": "models/terrain_layers.glb#mesh1.0",
                 },
                 "Tag": "River",
                 "Transform": {
                     "position": [
-                        7.6,
-                        0.022,
+                        0.0,
+                        0.0,
                         0.0,
                     ],
                     "rotation": [
@@ -123,9 +109,9 @@
                         1.0,
                     ],
                     "scale": [
-                        2.7,
-                        0.028,
-                        20.0,
+                        1.0,
+                        1.0,
+                        1.0,
                     ],
                 },
             },
