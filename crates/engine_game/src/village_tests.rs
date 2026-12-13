@@ -442,6 +442,25 @@ fn village_look_follows_the_clock_and_survives_toggling_scenes_and_slots() -> Re
     let inside = look(&run)?.context("mill camera look")?;
     assert!(inside.fog.is_none() && inside.bloom.is_none());
     assert_ne!(inside.grading, night.grading);
+    let authored = SceneFile::read(&project.assets_root().join(village::MILL))?.into_scene(
+        &mut DeserializeContext::new(&mut run.assets),
+        &ComponentRegistry::new(),
+    )?;
+    let authored_camera = authored
+        .find_by_name("Chase camera")
+        .context("authored mill camera")?;
+    let authored_camera = authored
+        .entity_by_uuid(authored_camera)
+        .context("authored mill camera entity")?;
+    assert_eq!(Some(inside), authored.post_process(authored_camera));
+    for _ in 0..24 {
+        run.tap(Key::BracketRight)?;
+        assert_eq!(
+            look(&run)?,
+            Some(inside),
+            "the mill's authored grade is time-independent"
+        );
+    }
 
     run.tap(Key::F5)?;
     run.tap(Key::F6)?;

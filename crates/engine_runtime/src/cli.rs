@@ -1,14 +1,24 @@
 use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use wgpu::PresentMode;
+use winit::dpi::PhysicalSize;
 
-pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N] [--stats] [--check]\n\
+pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N] [--stats] [--size WxH] [--present immediate|mailbox|fifo] [--check]\n\
     --project uses project.ron in DIR; otherwise the engine demo is used.\n\
     --assets is a legacy asset root override; an explicit scene path is then relative to the working directory.\n\
     --check validates the project manifest, localization and fonts without opening a window.\n\
-    --stress displays 1–1000000 procedural mesh instances at a requested 1920×1080.\n\
+    --stress displays 1–1000000 procedural mesh instances (default window 1920×1080).\n\
     --stats logs FPS and CPU/GPU frame time once a second after 60 presented frames.\n\
-    With --frames, report timing statistics after N presented frames (first 60 are warmup).";
+    With --frames, report timing statistics after N presented frames (first 60 are warmup).\n\
+    --size WxH requests physical client-area pixels; --present selects a supported presentation mode.\n\
+    Both window overrides require --stats, --frames or --stress.";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BenchmarkWindow {
+    pub(crate) size: Option<PhysicalSize<u32>>,
+    pub(crate) present: Option<PresentMode>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Options {
@@ -19,6 +29,7 @@ pub(crate) struct Options {
     pub(crate) stats: bool,
     pub(crate) frames: Option<NonZeroUsize>,
     pub(crate) stress: Option<NonZeroUsize>,
+    pub(crate) benchmark_window: BenchmarkWindow,
 }
 
 impl Options {
@@ -31,6 +42,7 @@ impl Options {
         let mut stress = None;
         let mut check = false;
         let mut stats = false;
+        let mut benchmark_window = BenchmarkWindow::default();
         let mut flags = true;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -84,6 +96,22 @@ impl Options {
                     frames = Some(positive_count(args.next(), "--frames")?);
                     continue;
                 }
+                if arg == "--size" {
+                    ensure!(
+                        benchmark_window.size.is_none(),
+                        "--size may be specified only once"
+                    );
+                    benchmark_window.size = Some(parse_size(args.next())?);
+                    continue;
+                }
+                if arg == "--present" {
+                    ensure!(
+                        benchmark_window.present.is_none(),
+                        "--present may be specified only once"
+                    );
+                    benchmark_window.present = Some(parse_present(args.next())?);
+                    continue;
+                }
                 if arg.to_string_lossy().starts_with('-') {
                     bail!("unknown option {:?}", arg);
                 }
@@ -106,8 +134,16 @@ impl Options {
                     && scene.is_none()
                     && frames.is_none()
                     && assets.is_none()
-                    && !stats),
+                    && !stats
+                    && benchmark_window == BenchmarkWindow::default()),
             "--check takes only an optional --project"
+        );
+        ensure!(
+            benchmark_window == BenchmarkWindow::default()
+                || stats
+                || frames.is_some()
+                || stress.is_some(),
+            "--size and --present require --stats, --frames or --stress"
         );
         Ok(Some(Self {
             check,
@@ -117,7 +153,32 @@ impl Options {
             frames,
             stats,
             stress,
+            benchmark_window,
         }))
+    }
+}
+
+fn parse_size(value: Option<OsString>) -> Result<PhysicalSize<u32>> {
+    let dimension = |dimension: &str| {
+        (dimension.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| dimension.parse::<u32>().ok())
+            .flatten()
+            .filter(|&value| (1..=i32::MAX as u32).contains(&value))
+    };
+    value
+        .as_deref()
+        .and_then(|value| value.to_str())
+        .and_then(|value| value.split_once(['x', 'X']))
+        .and_then(|(width, height)| Some(PhysicalSize::new(dimension(width)?, dimension(height)?)))
+        .context("--size requires WxH with positive physical pixel dimensions")
+}
+
+fn parse_present(value: Option<OsString>) -> Result<PresentMode> {
+    match value.as_deref().and_then(|value| value.to_str()) {
+        Some("immediate") => Ok(PresentMode::Immediate),
+        Some("mailbox") => Ok(PresentMode::Mailbox),
+        Some("fifo") => Ok(PresentMode::Fifo),
+        _ => bail!("--present requires immediate, mailbox or fifo"),
     }
 }
 
@@ -148,6 +209,7 @@ mod tests {
         assert!(defaults.frames.is_none());
         assert!(!defaults.stats);
         assert!(defaults.stress.is_none());
+        assert_eq!(defaults.benchmark_window, BenchmarkWindow::default());
 
         let launch = options(&["--frames", "120", "world.ron", "--assets", "demo data"])?
             .context("no help flag")?;
@@ -216,6 +278,60 @@ mod tests {
         assert!(live.stats);
         assert_eq!(live.frames.map(NonZeroUsize::get), Some(600));
         Ok(())
+    }
+
+    #[test]
+    fn parses_native_benchmark_window_overrides() -> Result<()> {
+        for (mode, present) in [
+            ("immediate", PresentMode::Immediate),
+            ("mailbox", PresentMode::Mailbox),
+            ("fifo", PresentMode::Fifo),
+        ] {
+            let options = options(&["--stats", "--size", "1920x1080", "--present", mode])?
+                .context("benchmark options")?;
+            assert_eq!(
+                options.benchmark_window.size,
+                Some(PhysicalSize::new(1920, 1080))
+            );
+            assert_eq!(options.benchmark_window.present, Some(present));
+        }
+        assert_eq!(
+            options(&["--frames", "600", "--size", "1920X1080"])?
+                .context("frame-limited benchmark options")?
+                .benchmark_window
+                .size,
+            Some(PhysicalSize::new(1920, 1080))
+        );
+        assert_eq!(
+            options(&["--stress", "12", "--present", "fifo"])?
+                .context("stress benchmark options")?
+                .benchmark_window
+                .present,
+            Some(PresentMode::Fifo)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_bad_or_nonbenchmark_window_overrides() {
+        for args in [
+            &["--size", "1920x1080"][..],
+            &["--present", "fifo"],
+            &["--check", "--size", "1920x1080"],
+            &["--check", "--present", "fifo"],
+            &["--stats", "--size"],
+            &["--stats", "--present"],
+            &["--stats", "--size", "1920x0"],
+            &["--stats", "--size", "-1920x1080"],
+            &["--stats", "--size", "2147483648x1080"],
+            &["--stats", "--size", "1920x1080x3"],
+            &["--stats", "--size", "1920,1080"],
+            &["--stats", "--size", "1920x1080", "--size", "640x480"],
+            &["--stats", "--present", "adaptive"],
+            &["--stats", "--present", "fifo", "--present", "mailbox"],
+        ] {
+            assert!(options(args).is_err(), "{args:?}");
+        }
     }
 
     #[cfg(unix)]

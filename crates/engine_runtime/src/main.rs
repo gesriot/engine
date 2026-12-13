@@ -43,7 +43,7 @@ use winit::{
     window::{Window, WindowAttributes, WindowId},
 };
 
-use cli::Options;
+use cli::{BenchmarkWindow, Options};
 use live_stats::{LiveStats, WARMUP_FRAMES};
 use profile::{FrameSample, Profile};
 use stress::StressScene;
@@ -120,6 +120,24 @@ struct LiveMode {
     collect_totals: bool,
 }
 
+struct WindowLaunch {
+    stress: bool,
+    benchmark: BenchmarkWindow,
+    culling_workers_available: bool,
+    gpu_sample_capacity: usize,
+    live_mode: Option<LiveMode>,
+}
+
+fn window_size(stress: bool, benchmark: BenchmarkWindow) -> Size {
+    if let Some(size) = benchmark.size {
+        Size::Physical(size)
+    } else if stress {
+        Size::Physical(PhysicalSize::new(stress::WIDTH, stress::HEIGHT))
+    } else {
+        Size::Logical(LogicalSize::new(1280.0, 720.0))
+    }
+}
+
 struct GameWindow {
     surface: WindowSurface<Arc<Window>>,
     renderer: PbrRenderer,
@@ -141,27 +159,29 @@ struct GameWindow {
     gpu_timestamps: Option<GpuTimestampProfiler>,
     live_stats: Option<LiveStats>,
     live_totals: Option<mpsc::Receiver<GpuTimestampReport>>,
-    stats_surface: Option<[u32; 2]>,
+    stats_workload: Option<([u32; 2], wgpu::PresentMode)>,
 }
 
 impl GameWindow {
     fn open(
         event_loop: &ActiveEventLoop,
         project_name: &str,
-        stress: bool,
-        culling_workers_available: bool,
-        gpu_sample_capacity: usize,
-        live_mode: Option<LiveMode>,
         asset_root: &std::path::Path,
+        launch: WindowLaunch,
     ) -> Result<Self> {
-        let (title, size) = if stress {
-            (
-                "Engine Stress",
-                Size::from(PhysicalSize::new(stress::WIDTH, stress::HEIGHT)),
-            )
+        let WindowLaunch {
+            stress,
+            benchmark,
+            culling_workers_available,
+            gpu_sample_capacity,
+            live_mode,
+        } = launch;
+        let title = if stress {
+            "Engine Stress"
         } else {
-            (project_name, Size::from(LogicalSize::new(1280.0, 720.0)))
+            project_name
         };
+        let size = window_size(stress, benchmark);
         let window = Arc::new(
             event_loop
                 .create_window(
@@ -185,7 +205,9 @@ impl GameWindow {
             },
         ))
         .context("initializing the runtime GPU and surface")?;
-        if stress {
+        if let Some(mode) = benchmark.present {
+            surface.require_present_mode(&gpu, mode)?;
+        } else if stress {
             surface
                 .prefer_low_latency(&gpu)
                 .context("selecting a low-latency stress present mode")?;
@@ -244,7 +266,7 @@ impl GameWindow {
             gpu_timestamps,
             live_stats,
             live_totals,
-            stats_surface: None,
+            stats_workload: None,
         })
     }
 
@@ -500,16 +522,20 @@ impl GameWindow {
             self.stress_reported = true;
         }
         let acquire = std::mem::take(&mut self.pending_acquire);
-        if let (Some(stats), Some(cpu)) = (&mut self.live_stats, cpu) {
-            if self.stats_surface != Some([width, height]) {
+        if profiling || self.live_stats.is_some() || world.is_stress() {
+            let present = self.surface.present_mode();
+            let workload = ([width, height], present);
+            if self.stats_workload != Some(workload) {
                 let info = self.gpu.adapter.get_info();
                 tracing::info!(
-                    width, height, msaa = self.renderer.sample_count(), present = ?self.surface.present_mode(),
+                    width, height, msaa = self.renderer.sample_count(), ?present,
                     adapter = %info.name, ?info.backend, driver = %info.driver, driver_info = %info.driver_info,
                     "Runtime frame workload"
                 );
-                self.stats_surface = Some([width, height]);
+                self.stats_workload = Some(workload);
             }
+        }
+        if let (Some(stats), Some(cpu)) = (&mut self.live_stats, cpu) {
             stats.record(begin, presented, cpu, acquire);
         }
         if !profiling {
@@ -567,6 +593,7 @@ struct RuntimeApp {
     window: Option<GameWindow>,
     profile: Option<Profile>,
     live_stats: bool,
+    benchmark_window: BenchmarkWindow,
     culling_workers_available: bool,
     error: Option<anyhow::Error>,
 }
@@ -587,19 +614,23 @@ impl ApplicationHandler for RuntimeApp {
                     .game()
                     .and_then(|game| game.presentation().game_title())
                     .unwrap_or(&self.project_name),
-                self.world.is_stress(),
-                self.culling_workers_available,
-                self.profile
-                    .as_ref()
-                    .map_or(0, Profile::remaining_gpu_samples),
-                self.live_stats.then(|| LiveMode {
-                    warmup: self
+                self.assets.root(),
+                WindowLaunch {
+                    stress: self.world.is_stress(),
+                    benchmark: self.benchmark_window,
+                    culling_workers_available: self.culling_workers_available,
+                    gpu_sample_capacity: self
                         .profile
                         .as_ref()
-                        .map_or(WARMUP_FRAMES, Profile::remaining_warmup),
-                    collect_totals: self.profile.is_some(),
-                }),
-                self.assets.root(),
+                        .map_or(0, Profile::remaining_gpu_samples),
+                    live_mode: self.live_stats.then(|| LiveMode {
+                        warmup: self
+                            .profile
+                            .as_ref()
+                            .map_or(WARMUP_FRAMES, Profile::remaining_warmup),
+                        collect_totals: self.profile.is_some(),
+                    }),
+                },
             ) {
                 Ok(mut window) => {
                     if let Some(ui) = &mut window.ui {
@@ -931,6 +962,7 @@ fn run() -> Result<()> {
         window: None,
         profile: options.frames.map(Profile::new).transpose()?,
         live_stats: options.stats,
+        benchmark_window: options.benchmark_window,
         culling_workers_available,
         error: None,
     };
@@ -1041,6 +1073,28 @@ mod tests {
         assert_eq!(assets.root(), override_assets);
         assert!(matches!(world, GameWorld::Game(_)));
         Ok(())
+    }
+
+    #[test]
+    fn benchmark_window_size_is_physical_without_changing_the_game_default() {
+        let override_window = BenchmarkWindow {
+            size: Some(PhysicalSize::new(1920, 1080)),
+            present: None,
+        };
+        for stress in [false, true] {
+            assert_eq!(
+                window_size(stress, override_window),
+                Size::Physical(PhysicalSize::new(1920, 1080))
+            );
+        }
+        assert_eq!(
+            window_size(false, BenchmarkWindow::default()),
+            Size::Logical(LogicalSize::new(1280.0, 720.0))
+        );
+        assert_eq!(
+            window_size(true, BenchmarkWindow::default()),
+            Size::Physical(PhysicalSize::new(stress::WIDTH, stress::HEIGHT))
+        );
     }
 
     #[test]

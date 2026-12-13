@@ -116,6 +116,7 @@ pub struct WindowSurface<W> {
     window: W,
     config: wgpu::SurfaceConfiguration,
     size: Option<SurfaceSize>,
+    required_present_mode: Option<wgpu::PresentMode>,
 }
 
 /// A single acquired surface image. Consume it with `WindowSurface::present`
@@ -280,6 +281,7 @@ impl GpuContext {
             window,
             config,
             size: None,
+            required_present_mode: None,
         };
         // Adapter and device creation can outlast the initial client rect.
         // Read the live physical extent only once the swapchain can be configured.
@@ -306,6 +308,14 @@ impl GpuContext {
     }
 }
 
+fn ensure_present_mode(mode: wgpu::PresentMode, available: &[wgpu::PresentMode]) -> Result<()> {
+    ensure!(
+        available.contains(&mode),
+        "present mode {mode:?} is not supported; available modes: {available:?}"
+    );
+    Ok(())
+}
+
 impl<W> WindowSurface<W>
 where
     W: wgpu::DisplayAndWindowHandle + Clone + 'static,
@@ -318,9 +328,28 @@ where
         self.config.present_mode
     }
 
+    /// Benchmarking requires an exact mode, not an automatic pacing fallback.
+    pub fn require_present_mode(
+        &mut self,
+        gpu: &GpuContext,
+        mode: wgpu::PresentMode,
+    ) -> Result<()> {
+        let caps = self.surface.get_capabilities(&gpu.adapter);
+        ensure_present_mode(mode, &caps.present_modes)?;
+        if mode != self.config.present_mode {
+            self.config.present_mode = mode;
+            self.configure(gpu)?;
+        }
+        self.required_present_mode = Some(mode);
+        Ok(())
+    }
+
     /// Choose an explicit low-latency mode when the window system exposes one.
     /// Ordinary editor and runtime windows keep their default pacing.
     pub fn prefer_low_latency(&mut self, gpu: &GpuContext) -> Result<wgpu::PresentMode> {
+        if let Some(required) = self.required_present_mode {
+            return Ok(required);
+        }
         let caps = self.surface.get_capabilities(&gpu.adapter);
         let preferred = [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
             .into_iter()
@@ -417,7 +446,10 @@ where
                 );
                 config.format = self.config.format;
                 config.view_formats.clone_from(&self.config.view_formats);
-                if caps.present_modes.contains(&self.config.present_mode) {
+                if let Some(required) = self.required_present_mode {
+                    ensure_present_mode(required, &caps.present_modes)?;
+                    config.present_mode = required;
+                } else if caps.present_modes.contains(&self.config.present_mode) {
                     config.present_mode = self.config.present_mode;
                 }
                 self.config = config;
@@ -496,7 +528,20 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::SurfaceSize;
+    use super::{SurfaceSize, ensure_present_mode};
+
+    #[test]
+    fn required_present_mode_rejects_unsupported_pacing() {
+        use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+
+        assert!(ensure_present_mode(Fifo, &[Fifo, Mailbox]).is_ok());
+        let error = ensure_present_mode(Immediate, &[Fifo, Mailbox])
+            .expect_err("an explicit unsupported mode cannot fall back");
+        assert_eq!(
+            error.to_string(),
+            "present mode Immediate is not supported; available modes: [Fifo, Mailbox]"
+        );
+    }
 
     #[test]
     fn never_configures_a_zero_dimension() {

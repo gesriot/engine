@@ -29,13 +29,26 @@ local function update(self)
         return
     end
 
-    local minute = State.get("time.hour") * 60 + State.get("time.minute")
-    if self.state.minute == minute and not self.state.showing_base then
-        return
-    end
     if self.state.showing_base then
         camera:set_post_process(authored)
         self.state.showing_base = false
+        self.state.minute = nil
+    end
+    -- Only the street has an outdoor atmosphere profile. The mill keeps
+    -- its lamp-lit authored grade at every time, including after F6 or load.
+    local fog = authored.fog
+    if not fog then
+        -- An older slot can contain an interior grade already patched for night.
+        if self.state.minute ~= nil then
+            camera:set_post_process(authored)
+            self.state.minute = nil
+        end
+        return
+    end
+
+    local minute = State.get("time.hour") * 60 + State.get("time.minute")
+    if self.state.minute == minute then
+        return
     end
     self.state.minute = minute
 
@@ -48,16 +61,14 @@ local function update(self)
             saturation = authored.grading.saturation - 0.12 * night,
         },
     }
-    if authored.fog then
-        -- Fog is exposed HDR; dim its color with the night, or dense fog
-        -- would brighten the horizon again after the sky darkens.
-        local color = authored.fog.color
-        local light = 1 - 0.85 * night
-        patch.fog = {
-            density = authored.fog.density * (1 + 1.15 * night),
-            color = {color[1] * light, color[2] * light, color[3] * light},
-        }
-    end
+    -- Fog is exposed HDR; dim its color with the night, or dense fog
+    -- would brighten the horizon again after the sky darkens.
+    local color = fog.color
+    local light = 1 - 0.85 * night
+    patch.fog = {
+        density = fog.density * (1 + 1.15 * night),
+        color = {color[1] * light, color[2] * light, color[3] * light},
+    }
     camera:set_post_process(patch)
 end
 
