@@ -2,6 +2,8 @@
 
 mod dialogue_content;
 mod navigation_content;
+#[cfg(test)]
+mod prefab_demo_tests;
 mod prefab_watcher;
 #[cfg(test)]
 mod save_demo_tests;

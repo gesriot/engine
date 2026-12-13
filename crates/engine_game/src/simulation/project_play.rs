@@ -44,6 +44,9 @@ struct PreparedScene {
 }
 
 impl Simulation {
+    // Tests have to opt into explicit throwaway storage. Keep the system
+    // saves/settings entry point available only to production hosts.
+    #[cfg(not(test))]
     pub fn for_project(scene: Scene, project: &Project, active: Option<AssetPath>) -> Self {
         let slots = SlotStore::new(project.saves_dir(), project.id().to_owned());
         Self::for_project_with_settings(
@@ -62,7 +65,7 @@ impl Simulation {
         active: Option<AssetPath>,
         slots: SlotStore,
     ) -> Self {
-        let path = slots.root().with_extension("settings.ron");
+        let path = slots.root().join("settings.ron");
         Self::for_project_with_settings(
             scene,
             project,

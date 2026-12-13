@@ -938,7 +938,11 @@ fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
         }"#,
     )?;
     let project = engine_project::Project::open_demo()?;
-    let mut sim = Simulation::for_project(scene, &project, None);
+    let slots = engine_gameplay::SlotStore::new(
+        fixture.directory.path().join("saves"),
+        project.id().into(),
+    );
+    let mut sim = Simulation::for_project_with_slots(scene, &project, None, slots);
     let mut input = InputState::default();
     let drive = |input: &mut InputState<Key>| {
         input.press(Key::W);
@@ -962,6 +966,76 @@ fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
     sim.presentation_mut().mode = engine_scripting::GameUiMode::Game;
     sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
     assert_eq!(position(&sim, actor)?, Vec3::ZERO);
+    Ok(())
+}
+
+#[test]
+fn demo_test_storage_does_not_create_or_modify_system_user_files() -> Result<()> {
+    use std::{collections::BTreeMap, io, path::Path, path::PathBuf, time::SystemTime};
+
+    // Inspect only metadata; do not read a developer's settings, saves or logs.
+    // Don't follow symlinks into unrelated directories.
+    type Stamp = BTreeMap<PathBuf, (u64, SystemTime, bool)>;
+    fn stamp(path: &Path, entries: &mut Stamp) -> io::Result<()> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let is_directory = metadata.file_type().is_dir() && !metadata.file_type().is_symlink();
+        entries.insert(
+            path.to_owned(),
+            (metadata.len(), metadata.modified()?, is_directory),
+        );
+        if is_directory {
+            for entry in fs::read_dir(path)? {
+                stamp(&entry?.path(), entries)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut fixture = Fixture::new()?;
+    let project = engine_project::Project::open_demo()?;
+    let snapshot = || -> io::Result<Stamp> {
+        let mut entries = Stamp::new();
+        stamp(project.data_dir(), &mut entries)?;
+        if project.config_dir() != project.data_dir() {
+            stamp(project.config_dir(), &mut entries)?;
+        }
+        Ok(entries)
+    };
+    let before = snapshot()?;
+    let mut scene = Scene::new();
+    let actor = scene.spawn()?;
+    let id = fixture.attach(
+        &mut scene,
+        actor,
+        "storage_watchdog",
+        r#"return { on_start = function()
+            Settings.set_ui_scale(1.25)
+            Game.save("test-isolation", "Ephemeral test")
+        end }"#,
+    )?;
+    let root = fixture.directory.path().join("saves");
+    let store = engine_gameplay::SlotStore::new(root.clone(), project.id().into());
+    let mut simulation = Simulation::for_project_with_slots(
+        scene,
+        &project,
+        Some(project.startup_scene().clone()),
+        store,
+    );
+    simulation.tick_project_with_input(FRAME, &mut fixture.assets, &mut InputState::default())?;
+    assert!(!simulation.is_script_faulted(id));
+    // Check the user directories before the temporary file assertions, so a
+    // misplaced output is reported as an isolation violation.
+    assert!(
+        snapshot()? == before,
+        "the test simulation modified the demo project's system user files"
+    );
+    assert!(root.join("slot-test-isolation.ron").is_file());
+    assert!(root.join("settings.ron").is_file());
+    assert_eq!(simulation.presentation().ui_scale(), 1.25);
     Ok(())
 }
 

@@ -1,9 +1,9 @@
-use std::{fs, path::Path, time::Duration};
+use std::{fs, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key};
-use engine_game::{PrefabWatcher, Simulation};
+use engine_gameplay::SlotStore;
 use engine_project::Project;
 use engine_scene::{
     ComponentRegistry, DeserializeContext, MeshComponent, PrefabAsset, PrefabInstance, Scene,
@@ -11,12 +11,14 @@ use engine_scene::{
 };
 use glam::Vec3;
 
+use crate::{PrefabWatcher, Simulation};
+
 #[path = "../examples/support/prefab_demo.rs"]
 mod demo;
 
 #[test]
 fn prefab_demo_fixtures_round_trip_and_p_spawns_a_new_instance_after_the_hook() -> Result<()> {
-    let project = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
+    let project = Project::open_demo()?;
     let root = project.assets_root();
     let (prefabs, source_scene) = demo::build(root)?;
     for (path, expected) in prefabs {
@@ -65,7 +67,9 @@ fn prefab_demo_fixtures_round_trip_and_p_spawns_a_new_instance_after_the_hook() 
         Some(&ScriptPropValue::Number(-2.0))
     );
 
-    let mut simulation = Simulation::for_project(scene, &project, Some(address));
+    let directory = tempfile::tempdir()?;
+    let store = SlotStore::new(directory.path().join("saves"), project.id().into());
+    let mut simulation = Simulation::for_project_with_slots(scene, &project, Some(address), store);
     let mut input = InputState::default();
     let dt = Duration::from_millis(16);
     input.press(Key::P);
