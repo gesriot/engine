@@ -15,7 +15,8 @@ use engine_game::{
     DialogueProblem as ProjectProblem, dialogue_project_files, validate_dialogue_project,
 };
 use engine_gameplay::{
-    DialogueGraph, DialogueProblem as GraphProblem, DialogueUsage, Expr, FactsCatalog, Reference,
+    DialogueGraph, DialogueProblem as GraphProblem, DialogueUsage, Expr, FactsCatalog, ItemCatalog,
+    Reference,
 };
 use engine_project::Project;
 
@@ -90,6 +91,7 @@ struct Document {
     view: Snarl<String>,
     selected: Option<String>,
     facts: FactsCatalog,
+    items: ItemCatalog,
     problems: Vec<GraphProblem>,
     status: Option<String>,
 }
@@ -97,6 +99,9 @@ struct Document {
 impl Document {
     fn make(project: &Project, address: AssetPath, is_new: bool) -> Result<Self> {
         let facts = FactsCatalog::read_project(project.root())?;
+        let items = ItemCatalog::scan(project.assets_root())
+            .map(|(valid, _)| valid)
+            .unwrap_or_default();
         let (mut graph, translations) = if is_new {
             let path = files::dialogue_file(project, &address, false)?;
             anyhow::ensure!(
@@ -134,6 +139,7 @@ impl Document {
             view,
             selected,
             facts,
+            items,
             problems: Vec::new(),
             status: None,
             history: History::default(),
@@ -146,7 +152,12 @@ impl Document {
         self.problems = self
             .draft
             .graph
-            .compile(&self.facts, None, project.dialogue_rules().is_some())
+            .compile_with_items(
+                &self.facts,
+                None,
+                project.dialogue_rules().is_some(),
+                &self.items,
+            )
             .err()
             .unwrap_or_default();
     }

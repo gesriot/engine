@@ -6,8 +6,10 @@ mod parse;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use engine_scene::Inventory;
+
 use crate::{
-    Clock, Fact, FactType, Facts, FactsCatalog, FactsError, JournalStatus,
+    Clock, Fact, FactType, Facts, FactsCatalog, FactsError, ItemCatalog, JournalStatus,
     clock::{ClockFact, is_clock_namespace},
 };
 
@@ -20,6 +22,10 @@ pub enum ExpressionError {
     },
     #[error("unknown fact {0:?}")]
     UnknownFact(String),
+    #[error("unknown item {0:?}")]
+    UnknownItem(String),
+    #[error("item count must be an integer from 1 through 4294967295")]
+    InvalidItemCount,
     #[error("unknown speaker memory variable {0:?}")]
     UnknownMemory(String),
     #[error("unknown dialogue node {0:?}")]
@@ -70,6 +76,7 @@ enum Lookup {
     Speaker(String),
     Memory(String),
     Visits(String),
+    Item(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +109,8 @@ enum Mutation {
     Event(String),
     JournalAdd(String, String),
     JournalStatus(String, JournalStatus),
+    GiveItem(String, Expr),
+    TakeItem(String, Expr),
 }
 
 /// The single effect described by one source string.
@@ -117,6 +126,8 @@ pub enum EffectAction {
     Event(String),
     JournalAdd(String, String),
     JournalStatus(String, JournalStatus),
+    GiveItem(String, u32),
+    TakeItem(String, u32),
 }
 
 /// Content references exposed for graph validation and usage search.
@@ -128,11 +139,14 @@ pub enum Reference<'a> {
     Visits(&'a str),
     Close(&'a str),
     JournalGroup(&'a str),
+    Item(&'a str),
 }
 
 pub struct EvalContext<'a> {
     pub facts: &'a Facts,
     pub catalog: &'a FactsCatalog,
+    pub items: &'a ItemCatalog,
+    pub player: Option<&'a Inventory>,
     pub clock: &'a Clock,
     pub speaker: &'a BTreeMap<String, Fact>,
     pub memory: &'a BTreeMap<String, Fact>,
@@ -156,6 +170,7 @@ struct PropertyClass {
 /// contain a scalar at runtime; checks with a concrete schema take precedence.
 pub struct ExpressionTypes<'a> {
     catalog: &'a FactsCatalog,
+    items: Option<&'a ItemCatalog>,
     nodes: &'a BTreeSet<String>,
     speaker: Option<&'a BTreeMap<String, FactType>>,
     variables: BTreeMap<String, usize>,
@@ -166,11 +181,17 @@ impl<'a> ExpressionTypes<'a> {
     pub fn new(catalog: &'a FactsCatalog, nodes: &'a BTreeSet<String>) -> Self {
         Self {
             catalog,
+            items: None,
             nodes,
             speaker: None,
             variables: BTreeMap::new(),
             classes: Vec::new(),
         }
+    }
+
+    pub fn with_items(mut self, items: &'a ItemCatalog) -> Self {
+        self.items = Some(items);
+        self
     }
 
     pub fn with_speaker(mut self, schema: &'a BTreeMap<String, FactType>) -> Self {
@@ -324,6 +345,15 @@ impl Effect {
                     }
                 }
             }
+            Mutation::GiveItem(id, amount) | Mutation::TakeItem(id, amount) => {
+                require_item(env.items, id)?;
+                let term = amount.0.infer(env)?;
+                env.require(term, FactType::Number)?;
+                if let Node::Literal(Fact::Number(n)) = amount.0 {
+                    item_count(n)?;
+                }
+                Ok(())
+            }
             Mutation::Close(node) => env.require_node(node),
             Mutation::Event(_) => Ok(()),
             Mutation::JournalAdd(group, _) | Mutation::JournalStatus(group, _) => {
@@ -366,6 +396,15 @@ impl Effect {
                     _ => unreachable!("parser accepts only fact and memory assignment targets"),
                 })
             }
+            Mutation::GiveItem(id, amount) | Mutation::TakeItem(id, amount) => {
+                require_item(Some(context.items), id)?;
+                let amount = item_count(as_number(&amount.eval(context)?)?)?;
+                if matches!(&self.0, Mutation::GiveItem(..)) {
+                    Ok(EffectAction::GiveItem(id.clone(), amount))
+                } else {
+                    Ok(EffectAction::TakeItem(id.clone(), amount))
+                }
+            }
             Mutation::Close(node) => Ok(EffectAction::Close(node.clone())),
             Mutation::Event(name) => Ok(EffectAction::Event(name.clone())),
             Mutation::JournalAdd(group, key) => {
@@ -394,6 +433,10 @@ impl Effect {
                 visit(target.reference());
                 expr.0.visit_references(&mut visit);
             }
+            Mutation::GiveItem(id, amount) | Mutation::TakeItem(id, amount) => {
+                visit(Reference::Item(id));
+                amount.0.visit_references(&mut visit);
+            }
             Mutation::Close(node) => visit(Reference::Close(node)),
             Mutation::Event(_) => {}
             Mutation::JournalAdd(group, _) | Mutation::JournalStatus(group, _) => {
@@ -408,6 +451,22 @@ fn require_journal_group(catalog: &FactsCatalog, group: &str) -> Result<(), Expr
         Ok(())
     } else {
         Err(ExpressionError::UnknownJournalGroup(group.into()))
+    }
+}
+
+fn require_item(items: Option<&ItemCatalog>, id: &str) -> Result<(), ExpressionError> {
+    if items.and_then(|items| items.get(id)).is_some() {
+        Ok(())
+    } else {
+        Err(ExpressionError::UnknownItem(id.into()))
+    }
+}
+
+fn item_count(number: f64) -> Result<u32, ExpressionError> {
+    if (1.0..=f64::from(u32::MAX)).contains(&number) && number.fract() == 0.0 {
+        Ok(number as u32)
+    } else {
+        Err(ExpressionError::InvalidItemCount)
     }
 }
 
@@ -518,6 +577,10 @@ impl Lookup {
                 .map(|value| TypeTerm::Fixed(FactType::of(value)))
                 .ok_or_else(|| ExpressionError::UnknownMemory(name.clone())),
             Self::Speaker(name) => env.property(name),
+            Self::Item(id) => {
+                require_item(env.items, id)?;
+                Ok(TypeTerm::Fixed(FactType::Number))
+            }
             Self::Visits(node) => {
                 env.require_node(node)?;
                 Ok(TypeTerm::Fixed(FactType::Number))
@@ -543,6 +606,12 @@ impl Lookup {
                 .get(name)
                 .cloned()
                 .ok_or_else(|| ExpressionError::UnknownSpeaker(name.clone())),
+            Self::Item(id) => {
+                require_item(Some(context.items), id)?;
+                Ok(Fact::Number(
+                    context.player.map_or(0, |player| player.count(id)) as f64,
+                ))
+            }
             Self::Visits(name) => Ok(Fact::Number(
                 context.visits.get(name).copied().unwrap_or(0) as f64
             )),
@@ -555,6 +624,7 @@ impl Lookup {
             Self::Speaker(name) => Reference::Speaker(name),
             Self::Memory(name) => Reference::Memory(name),
             Self::Visits(name) => Reference::Visits(name),
+            Self::Item(id) => Reference::Item(id),
         }
     }
 }

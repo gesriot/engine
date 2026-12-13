@@ -1,22 +1,9 @@
 use std::collections::BTreeMap;
 
-use engine_scene::{CharacterMotion, SceneFile, Uuid};
+use engine_scene::{CharacterMotion, Inventory, SceneFile, StateValue, Uuid, valid_inventory_name};
 use serde::{Deserialize, Serialize};
 
 use crate::{Clock, ClockSnapshot, DialogueSave, Facts, GameplayError, Journal};
-
-/// The portable representation of Lua state, independent of a VM, scene
-/// handles, or Lua table-key stringification. Entity IDs are stable UUIDs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum StateValue {
-    #[default]
-    Nil,
-    Bool(bool),
-    Number(f64),
-    String(String),
-    Entity(Uuid),
-    Table(Vec<(StateValue, StateValue)>),
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +55,13 @@ pub struct SceneSnapshot {
     pub accumulator_seconds: f64,
 }
 
+/// The named inventory shared by both active and inactive scenes.
+pub const PLAYER_INVENTORY: &str = "player";
+
+pub fn new_game_inventories() -> BTreeMap<String, Inventory> {
+    BTreeMap::from([(PLAYER_INVENTORY.to_owned(), Inventory::default())])
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameSnapshot {
@@ -75,6 +69,8 @@ pub struct GameSnapshot {
     pub scenes: BTreeMap<String, SceneSnapshot>,
     pub facts: Facts,
     pub game_state: StateValue,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inventories: BTreeMap<String, Inventory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<String>,
     #[serde(default, skip_serializing_if = "DialogueSave::is_empty")]
@@ -91,6 +87,17 @@ impl GameSnapshot {
             return Err(GameplayError::MissingActiveScene(self.active_scene.clone()));
         }
 
+        for (name, inventory) in &self.inventories {
+            if !valid_inventory_name(name) {
+                return Err(GameplayError::InvalidInventoryName(name.clone()));
+            }
+            inventory
+                .validate()
+                .map_err(|source| GameplayError::InvalidInventory {
+                    name: name.clone(),
+                    source,
+                })?;
+        }
         self.dialogue.validate()?;
         self.journal.validate()?;
         if let Some(clock) = self.clock {

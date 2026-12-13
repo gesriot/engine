@@ -3,11 +3,16 @@ use std::collections::HashSet;
 use engine_assets::{AssetPath, AssetServer};
 use engine_physics::PhysicsWorld;
 use engine_scene::{
-    CharacterController, ComponentRegistry, DeserializeContext, Entity, PrefabAsset,
+    CharacterController, ComponentRegistry, DeserializeContext, Entity, ItemPickup, PrefabAsset,
     PrefabInstance, RigidBodyComponent, RigidBodyKind, Scene, SceneError, Tag, Transform, Uuid,
     prefab_node_uuid,
 };
 use glam::{EulerRot, Quat, Vec2, Vec3};
+
+use crate::{
+    GameApi,
+    inventory_api::{ItemApiError, WorldItem},
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum PoseChange {
@@ -82,6 +87,7 @@ enum Pending {
         prefab: PrefabAsset,
         instance: PrefabInstance,
         script: Option<Uuid>,
+        world_item: Option<Box<WorldItem>>,
     },
     Mutate {
         uuid: Uuid,
@@ -132,6 +138,30 @@ impl CommandBuffer {
         transform: Transform,
         script: Option<Uuid>,
     ) -> Uuid {
+        self.reserve_prefab_inner(scene, path, prefab, transform, script, None)
+    }
+
+    pub(crate) fn reserve_world_item(
+        &mut self,
+        scene: &Scene,
+        path: AssetPath,
+        prefab: PrefabAsset,
+        transform: Transform,
+        script: Option<Uuid>,
+        item: WorldItem,
+    ) -> Uuid {
+        self.reserve_prefab_inner(scene, path, prefab, transform, script, Some(Box::new(item)))
+    }
+
+    fn reserve_prefab_inner(
+        &mut self,
+        scene: &Scene,
+        path: AssetPath,
+        prefab: PrefabAsset,
+        transform: Transform,
+        script: Option<Uuid>,
+        world_item: Option<Box<WorldItem>>,
+    ) -> Uuid {
         loop {
             let instance_uuid = Uuid::new_v4();
             let root = prefab_node_uuid(instance_uuid, prefab.source_root());
@@ -140,6 +170,7 @@ impl CommandBuffer {
                     prefab,
                     instance: PrefabInstance::new(instance_uuid, path, transform),
                     script,
+                    world_item,
                 });
                 return root;
             }
@@ -172,6 +203,7 @@ impl CommandBuffer {
     pub(crate) fn flush(
         &mut self,
         scene: &mut Scene,
+        game: &mut GameApi,
         mut assets: Option<&mut AssetServer>,
     ) -> Result<(), SceneError> {
         // No VM hook runs while this queue is drained. Keep its allocation
@@ -192,8 +224,19 @@ impl CommandBuffer {
                     prefab,
                     instance,
                     script,
+                    world_item,
                 } => {
-                    if let Some(assets) = assets.as_deref_mut() {
+                    if let Some(item) = world_item {
+                        if let Some(assets) = assets.as_deref_mut() {
+                            if let Err(error) =
+                                spawn_world_item(scene, game, assets, &prefab, instance, &item)
+                            {
+                                tracing::warn!(?script, %error, item = %item.stack.id, "World item was not spawned");
+                            }
+                        } else {
+                            tracing::warn!(?script, item = %item.stack.id, "World items need mutable project assets");
+                        }
+                    } else if let Some(assets) = assets.as_deref_mut() {
                         match scene.instantiate_prefab(
                             &prefab,
                             instance,
@@ -273,6 +316,39 @@ impl CommandBuffer {
             }
         }
     }
+}
+
+fn spawn_world_item(
+    scene: &mut Scene,
+    game: &mut GameApi,
+    assets: &mut AssetServer,
+    prefab: &PrefabAsset,
+    instance: PrefabInstance,
+    world: &WorldItem,
+) -> Result<(), ItemApiError> {
+    let drop = world.stage_drop(scene, game)?;
+    let entity = scene.instantiate_prefab(
+        prefab,
+        instance,
+        None,
+        &mut DeserializeContext::new(assets),
+        &ComponentRegistry::new(),
+    )?;
+    let setup = scene
+        .set_item_pickup(entity, ItemPickup(world.stack.clone()))
+        .map_err(ItemApiError::from)
+        .and_then(|()| {
+            if let Some((inventory, replacement)) = drop {
+                inventory.write(scene, &mut game.inventories, replacement)?;
+            }
+            Ok(())
+        });
+    if let Err(error) = setup {
+        scene.despawn_recursive(entity)?;
+        return Err(error);
+    }
+    scene.propagate_edits_after_interpolation(&[entity]);
+    Ok(())
 }
 
 fn set_pose(

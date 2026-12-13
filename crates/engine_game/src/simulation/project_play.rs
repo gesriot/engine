@@ -12,11 +12,13 @@ use engine_assets::{AssetPath, AssetServer};
 use engine_core::{InputState, Key};
 use engine_gameplay::{
     BodyVelocity, Clock, ClockSnapshot, DialogueActive, DialogueMemory, Facts, FactsCatalog,
-    GameSnapshot, Journal, SceneSnapshot, SlotStore, StateValue,
+    GameSnapshot, ItemCatalog, ItemCatalogWatcher, Journal, SceneSnapshot, SlotStore, StateValue,
+    new_game_inventories,
 };
 use engine_project::Project;
 use engine_scene::{
-    ComponentRegistry, DeserializeContext, Scene, SceneFile, SerializeContext, Uuid,
+    ComponentRegistry, DeserializeContext, Inventory, ItemPickup, Scene, SceneFile,
+    SerializeContext, Uuid,
 };
 use engine_scripting::{GameCommand, ScriptContext, ScriptRuntime};
 use glam::Vec3;
@@ -34,6 +36,7 @@ pub(super) struct ProjectPlay {
     revision: u64,
     runtime_camera_required: bool,
     prefab_watcher: crate::PrefabWatcher,
+    item_watcher: ItemCatalogWatcher,
 }
 
 struct PreparedScene {
@@ -91,6 +94,10 @@ impl Simulation {
         });
         let context = simulation.context_mut();
         context.game.catalog = catalog;
+        context.game.items = ItemCatalog::read(project.assets_root()).unwrap_or_else(|error| {
+            tracing::error!(%error, detail = ?error, "Cannot read project item catalog");
+            ItemCatalog::default()
+        });
         let config = project.clock();
         let initial_clock = Clock::from_snapshot(ClockSnapshot {
             day: config.day,
@@ -126,6 +133,7 @@ impl Simulation {
             revision: 0,
             runtime_camera_required: false,
             prefab_watcher: crate::PrefabWatcher::default(),
+            item_watcher: ItemCatalogWatcher::default(),
         });
         simulation
     }
@@ -154,6 +162,10 @@ impl Simulation {
 
     pub fn facts(&self) -> &Facts {
         &self.context().game.facts
+    }
+
+    pub fn game_inventory(&self, name: &str) -> Option<&Inventory> {
+        self.context().game.inventories.get(name)
     }
 
     pub fn journal(&self) -> &Journal {
@@ -200,10 +212,24 @@ impl Simulation {
     ) -> Result<(), SimulationError> {
         // Publish authored prefab changes before the first gameplay hook of
         // the frame, never while Luau or Rapier is borrowing the document.
-        if let (Some(project), Some(context)) = (&mut self.project, &mut self.context)
-            && project.prefab_watcher.refresh(&mut context.scene, assets) > 0
-        {
-            project.revision = project.revision.wrapping_add(1);
+        if let (Some(project), Some(context)) = (&mut self.project, &mut self.context) {
+            if project.prefab_watcher.refresh(&mut context.scene, assets) > 0 {
+                project.revision = project.revision.wrapping_add(1);
+            }
+            let scene = &context.scene;
+            let inventories = &context.game.inventories;
+            let visited = &project.visited;
+            project
+                .item_watcher
+                .refresh_with(assets.root(), &mut context.game.items, |catalog| {
+                    validate_named_inventories(catalog, inventories)?;
+                    validate_scene_items(catalog, scene)?;
+                    for (path, snapshot) in visited {
+                        validate_snapshot_items(catalog, &snapshot.scene)
+                            .map_err(|error| format!("{path}: {error}"))?;
+                    }
+                    Ok::<(), String>(())
+                });
         }
         assets.poll_terrain_changes();
         self.presentation_mut().refresh_catalogs();
@@ -276,10 +302,13 @@ impl Simulation {
                 let scene = read_scene(&start, assets.root())?;
                 let prepared = prepare(authored_snapshot(scene), &empty_state(), assets, false)?;
                 self.check_runtime_camera(&prepared)?;
+                validate_scene_items(&self.context().game.items, &prepared.context.scene)
+                    .map_err(SimulationError::InvalidSnapshot)?;
                 self.stop_audio();
                 self.context_mut().audio.music = None;
                 self.context_mut().dialogue.new_game();
                 self.context_mut().game.journal = Journal::default();
+                self.context_mut().game.inventories = new_game_inventories();
                 self.context_mut().game.clock = self.project()?.initial_clock;
                 self.install(prepared, start, Facts::default(), None);
                 self.presentation_mut().reset_after_load();
@@ -311,6 +340,10 @@ impl Simulation {
 
     fn capture_game(&self, assets: &AssetServer) -> Result<GameSnapshot, SimulationError> {
         let project = self.project()?;
+        validate_named_inventories(&self.context().game.items, &self.context().game.inventories)
+            .map_err(SimulationError::InvalidSnapshot)?;
+        validate_scene_items(&self.context().game.items, self.scene())
+            .map_err(SimulationError::InvalidSnapshot)?;
         let mut scenes = project
             .visited
             .iter()
@@ -323,6 +356,7 @@ impl Simulation {
             scenes,
             facts: self.facts().clone(),
             game_state: self.game_state_snapshot()?,
+            inventories: self.context().game.inventories.clone(),
             music: self.current_music().map(ToString::to_string),
             dialogue: self.context().dialogue.snapshot(),
             journal: self.journal().clone(),
@@ -396,6 +430,8 @@ impl Simulation {
         let game_state = self.game_state_snapshot()?;
         let prepared = prepare(next, &game_state, assets, true)?;
         self.check_runtime_camera(&prepared)?;
+        validate_scene_items(&self.context().game.items, &prepared.context.scene)
+            .map_err(SimulationError::InvalidSnapshot)?;
         let arrival = prepared
             .context
             .scene
@@ -421,6 +457,8 @@ impl Simulation {
         snapshot: GameSnapshot,
         assets: &mut AssetServer,
     ) -> Result<(), SimulationError> {
+        validate_named_inventories(&self.context().game.items, &snapshot.inventories)
+            .map_err(SimulationError::InvalidSnapshot)?;
         let initial_clock = self.project()?.initial_clock;
         let clock = snapshot
             .clock
@@ -449,6 +487,8 @@ impl Simulation {
         for (path, scene) in snapshot.scenes {
             let address = parse_scene_path(&path)?;
             let prepared = prepare(scene.clone(), &snapshot.game_state, assets, true)?;
+            validate_scene_items(&self.context().game.items, &prepared.context.scene)
+                .map_err(|error| SimulationError::InvalidSnapshot(format!("{address}: {error}")))?;
             if address == active {
                 if visible.replace(prepared).is_some() {
                     return Err(SimulationError::InvalidSnapshot(format!(
@@ -477,10 +517,14 @@ impl Simulation {
         context.scene.apply_bone_attachments();
         context.game.clock = clock;
         context.game.journal = snapshot.journal;
+        context.game.inventories = snapshot.inventories;
         context.dialogue.set_assets(assets.root());
-        context
-            .dialogue
-            .restore(snapshot.dialogue, &context.game.catalog, &context.scene);
+        context.dialogue.restore(
+            snapshot.dialogue,
+            &context.game.catalog,
+            &context.scene,
+            &context.game.items,
+        );
         Ok(())
     }
 
@@ -509,6 +553,9 @@ impl Simulation {
         prepared.context.presentation.cancel_rebind();
         prepared.context.game.store = self.context_mut().game.store.take();
         prepared.context.game.catalog = std::mem::take(&mut self.context_mut().game.catalog);
+        prepared.context.game.items = std::mem::take(&mut self.context_mut().game.items);
+        prepared.context.game.inventories =
+            std::mem::take(&mut self.context_mut().game.inventories);
         prepared.context.game.journal = std::mem::take(&mut self.context_mut().game.journal);
         prepared.context.game.clock = self.context().game.clock;
         prepared.context.dialogue = std::mem::take(&mut self.context_mut().dialogue);
@@ -527,6 +574,63 @@ impl Simulation {
         project.prefab_watcher.reset();
         project.revision = project.revision.wrapping_add(1);
     }
+}
+
+fn validate_named_inventories(
+    catalog: &ItemCatalog,
+    inventories: &BTreeMap<String, Inventory>,
+) -> Result<(), String> {
+    for (name, inventory) in inventories {
+        catalog
+            .validate_inventory(inventory)
+            .map_err(|error| format!("inventory {name:?}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn validate_scene_items(catalog: &ItemCatalog, scene: &Scene) -> Result<(), String> {
+    let mut result = Ok(());
+    scene.visit_inventories(|entity, inventory| {
+        if result.is_ok() {
+            result = catalog
+                .validate_inventory(inventory)
+                .map_err(|error| format!("entity {entity:?}: {error}"));
+        }
+    });
+    scene.visit_item_pickups(|entity, pickup| {
+        if result.is_ok() {
+            result = catalog
+                .validate_stack(&pickup.0)
+                .map_err(|error| format!("entity {entity:?}: {error}"));
+        }
+    });
+    result
+}
+
+fn validate_snapshot_items(catalog: &ItemCatalog, file: &SceneFile) -> Result<(), String> {
+    // Visited snapshots have already flattened prefabs, so the authored
+    // components are available without expanding a scene or loading assets.
+    for record in &file.entities {
+        if let Some(value) = record.components.get("Inventory") {
+            let inventory: Inventory = value
+                .clone()
+                .into_rust()
+                .map_err(|error| format!("entity {} inventory: {error}", record.uuid))?;
+            catalog
+                .validate_inventory(&inventory)
+                .map_err(|error| format!("entity {}: {error}", record.uuid))?;
+        }
+        if let Some(value) = record.components.get("ItemPickup") {
+            let pickup: ItemPickup = value
+                .clone()
+                .into_rust()
+                .map_err(|error| format!("entity {} item pickup: {error}", record.uuid))?;
+            catalog
+                .validate_stack(&pickup.0)
+                .map_err(|error| format!("entity {}: {error}", record.uuid))?;
+        }
+    }
+    Ok(())
 }
 
 // Freshly authored scenes are not the same as resumed ones: no cached

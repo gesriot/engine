@@ -8,6 +8,7 @@ mod day_cycle;
 mod error;
 mod gltf_scene;
 mod interaction;
+mod inventory;
 mod navigation;
 mod physics_components;
 mod post_process;
@@ -29,6 +30,10 @@ pub use day_cycle::{DayCycle, DayCycleKey, DayCycleSample};
 pub use error::SceneError;
 pub use hecs::Entity;
 pub use interaction::{Interactable, Interactor};
+pub use inventory::{
+    Inventory, InventoryError, ItemPickup, ItemStack, MAX_INVENTORY_STACKS, StateValue,
+    valid_inventory_name, valid_item_id,
+};
 pub use navigation::{Resident, Waypoint};
 pub use physics_components::{
     BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,

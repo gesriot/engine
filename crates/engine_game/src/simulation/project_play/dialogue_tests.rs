@@ -582,3 +582,51 @@ fn journal_effects_and_lua_localization_are_persistent_and_new_game_resets_them(
     assert_eq!(scene.game.journal(), &Journal::default());
     Ok(())
 }
+
+#[test]
+fn dialogue_player_inventory_conditions_and_transfers_use_live_quantities() -> Result<()> {
+    let graph = r#"
+    (version: 1, start: "hub", nodes: {
+        "hub": Say(args: {"kind": "speaker.faction"}, next: Choices([
+            (id: "grant", text: "grant", effects: ["give_item(\"log\", 3)"], target: "hub"),
+            (id: "return", text: "return", condition: Some("item(\"log\") >= 2"),
+                effects: ["take_item(\"log\", 2)"], target: "hub"),
+            (id: "too_many", text: "too_many", effects: ["take_item(\"log\", 4)"], target: "hub"),
+        ])),
+    })
+    "#;
+    let mut fixture = DialogueFixture::with_graph(graph, GOOD_RULES)?;
+    let root = fixture.files.assets.root();
+    fs::create_dir_all(root.join("items"))?;
+    fs::write(
+        root.join("items/log.item.ron"),
+        r#"(name: "log-name", description: "log-description", icon: "items/log.png", world: "prefabs/log.prefab.ron", stack: 2)"#,
+    )?;
+    fixture.game.context_mut().game.items = engine_gameplay::ItemCatalog::read(root)?;
+    fixture.step("guard")?;
+    fixture.node("hub");
+    fixture.step("")?;
+    fixture.fact("visible", Fact::String("grant,too_many".into()))?;
+    fixture.step("grant")?;
+    fixture.step("")?;
+    fixture.fact("visible", Fact::String("grant,return,too_many".into()))?;
+    let stacks = &fixture.game.context().game.inventories["player"].stacks;
+    assert_eq!(
+        stacks.iter().map(|stack| stack.count).collect::<Vec<_>>(),
+        [2, 1]
+    );
+
+    fixture.step("too_many")?;
+    assert_eq!(
+        fixture.game.context().game.inventories["player"].count("log"),
+        3
+    );
+    fixture.step("return")?;
+    fixture.step("")?;
+    fixture.fact("visible", Fact::String("grant,too_many".into()))?;
+    assert_eq!(
+        fixture.game.context().game.inventories["player"].count("log"),
+        1
+    );
+    Ok(())
+}

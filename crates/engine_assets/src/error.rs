@@ -32,6 +32,24 @@ pub enum AssetError {
         #[source]
         source: image::ImageError,
     },
+    #[error("UI image {0} must name a relative .png or .jpeg/.jpg file without a label")]
+    InvalidUiImagePath(AssetPath),
+    #[error("UI image {0} resolves outside the asset root")]
+    UiImageOutsideRoot(AssetPath),
+    #[error("UI image {0:?} is not a regular file")]
+    UiImageNotFile(PathBuf),
+    #[error("could not read UI image {path:?}")]
+    UiImageIo {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not decode UI image {path:?}")]
+    UiImageDecode {
+        path: PathBuf,
+        #[source]
+        source: image::ImageError,
+    },
     #[error("glTF asset path {0} must name a .gltf or .glb")]
     InvalidGltfPath(AssetPath),
     #[error("glTF sub-asset not found: {0}")]

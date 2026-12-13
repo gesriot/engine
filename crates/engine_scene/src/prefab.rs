@@ -31,6 +31,32 @@ pub enum PrefabOverride {
     Fields(BTreeMap<Vec<String>, Option<Value>>),
 }
 
+impl PrefabOverride {
+    /// Resolve an authored override against its prefab source for strict
+    /// content checks. Live instantiation intentionally tolerates stale
+    /// fields; here a field that cannot be applied is an error.
+    pub fn resolved_value(&self, base: Option<&Value>) -> Result<Option<Value>, SceneError> {
+        match self {
+            Self::Remove => Ok(None),
+            Self::Replace(value) => Ok(Some(value.clone())),
+            Self::Fields(fields) => {
+                let mut current = base
+                    .cloned()
+                    .ok_or_else(|| invalid("source component no longer exists"))?;
+                for (path, value) in fields {
+                    if !patch_field(&mut current, path, value) {
+                        return Err(invalid(format!(
+                            "incompatible field override {}",
+                            path.join(".")
+                        )));
+                    }
+                }
+                Ok(Some(current))
+            }
+        }
+    }
+}
+
 // Scene components go through ron::Value before their typed read. RON
 // enum symbols don't survive that bridge; the persisted tag is a string.
 #[derive(Serialize, Deserialize)]

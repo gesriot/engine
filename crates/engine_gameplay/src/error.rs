@@ -4,6 +4,14 @@ use engine_scene::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GameplayError {
+    #[error("invalid game inventory name {0:?}")]
+    InvalidInventoryName(String),
+    #[error("invalid game inventory {name:?}: {source}")]
+    InvalidInventory {
+        name: String,
+        #[source]
+        source: engine_scene::InventoryError,
+    },
     #[error("invalid saved clock: {0}")]
     InvalidClock(String),
     #[error(transparent)]

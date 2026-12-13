@@ -70,6 +70,18 @@ pub(super) fn effect(source: &str) -> Result<Effect, ExpressionError> {
                 .ok_or(ExpressionError::InvalidJournalStatus(status))?;
             Mutation::JournalStatus(group, status)
         }
+        Some(Token::Name(name @ ("give_item" | "take_item"))) => {
+            parse.expect(Token::Open, "expected '('")?;
+            let id = parse.string_argument()?;
+            parse.expect(Token::Comma, "expected ',' between item ID and count")?;
+            let amount = Expr(parse.or()?);
+            parse.expect(Token::Close, "expected ')' after item count")?;
+            if name == "give_item" {
+                Mutation::GiveItem(id, amount)
+            } else {
+                Mutation::TakeItem(id, amount)
+            }
+        }
         Some(Token::Name(name @ ("fact" | "mem"))) => {
             let target = parse.lookup(name)?;
             let offset = parse.offset();
@@ -84,7 +96,7 @@ pub(super) fn effect(source: &str) -> Result<Effect, ExpressionError> {
         _ => {
             return Err(ExpressionError::syntax(
                 offset,
-                "expected fact, mem, close, event, journal, or journal_status",
+                "expected fact, mem, close, event, journal, journal_status, give_item, or take_item",
             ));
         }
     };
@@ -191,7 +203,7 @@ impl<'a> Parser<'a> {
             Some(Token::Text(value)) => Node::Literal(Fact::String(value)),
             Some(Token::Name("true")) => Node::Literal(Fact::Bool(true)),
             Some(Token::Name("false")) => Node::Literal(Fact::Bool(false)),
-            Some(Token::Name(name @ ("fact" | "visits" | "speaker" | "mem"))) => {
+            Some(Token::Name(name @ ("fact" | "item" | "visits" | "speaker" | "mem"))) => {
                 Node::Lookup(self.lookup(name)?)
             }
             Some(Token::Open) => {
@@ -212,6 +224,9 @@ impl<'a> Parser<'a> {
     fn lookup(&mut self, name: &str) -> Result<Lookup, ExpressionError> {
         if name == "fact" {
             return Ok(Lookup::Fact(self.call_argument()?));
+        }
+        if name == "item" {
+            return Ok(Lookup::Item(self.call_argument()?));
         }
         if name == "visits" {
             return Ok(Lookup::Visits(self.call_argument()?));

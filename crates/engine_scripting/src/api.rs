@@ -33,9 +33,9 @@ pub struct ScriptContext {
     pub audio: crate::ScriptAudio,
     pub interaction: Option<crate::InteractionTarget>,
     pub residents: crate::ResidentSystem,
-    prefab_root: Option<PathBuf>,
+    pub(crate) prefab_root: Option<PathBuf>,
     terrains: Vec<(Entity, Arc<TerrainData>)>,
-    commands: CommandBuffer,
+    pub(crate) commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
 }
 
@@ -137,7 +137,7 @@ impl ScriptContext {
     }
 
     fn flush(&mut self, assets: Option<&mut AssetServer>) -> Result<(), SceneError> {
-        let result = self.commands.flush(&mut self.scene, assets);
+        let result = self.commands.flush(&mut self.scene, &mut self.game, assets);
         self.warned_stale
             .retain(|script| script.is_none_or(|uuid| self.scene.entity_by_uuid(uuid).is_some()));
         result
@@ -190,6 +190,7 @@ impl EntityHandle {
 
 impl UserData for EntityHandle {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        crate::inventory_api::install_entity(methods);
         methods.add_meta_method(MetaMethod::Eq, |_, a, b: AnyUserData| {
             Ok(b.borrow::<Self>().is_ok_and(|b| a == &*b))
         });
@@ -439,6 +440,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     globals.set("Input", input)?;
     globals.set("Log", log)?;
     install_terrain_api(lua)?;
+    crate::inventory_api::install(lua)?;
     crate::interaction::install_interaction_api(lua)?;
     crate::audio_api::install_audio_api(lua)?;
     Ok(())

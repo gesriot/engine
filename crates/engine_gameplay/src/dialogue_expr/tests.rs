@@ -2,6 +2,8 @@ use super::*;
 
 struct Fixture {
     catalog: FactsCatalog,
+    items: ItemCatalog,
+    player: Inventory,
     nodes: BTreeSet<String>,
     facts: Facts,
     clock: Clock,
@@ -25,6 +27,8 @@ impl Fixture {
                 ]),
                 ..Default::default()
             },
+            items: ItemCatalog::default(),
+            player: Inventory::default(),
             nodes: ["mill_info".to_owned(), "mill_topic".to_owned()].into(),
             facts: Facts::default(),
             clock: Clock::default(),
@@ -43,6 +47,8 @@ impl Fixture {
             facts: &self.facts,
             clock: &self.clock,
             catalog: &self.catalog,
+            items: &self.items,
+            player: Some(&self.player),
             speaker: &self.speaker,
             memory: &self.memory,
             visits: &self.visits,
@@ -377,5 +383,80 @@ fn dialogue_clock_facts_are_numeric_live_and_read_only() -> anyhow::Result<()> {
         write.eval(&fixture.eval_context()),
         Err(ExpressionError::Facts(FactsError::ReadOnlyClockFact(_)))
     ));
+    Ok(())
+}
+
+#[test]
+fn item_lookup_and_effects_use_known_ids_and_checked_counts() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::create_dir(root.path().join("items"))?;
+    std::fs::write(
+        root.path().join("items/log.item.ron"),
+        r#"(name: "log-name", description: "log-description", icon: "items/log.png", world: "prefabs/log.prefab.ron", stack: 4)"#,
+    )?;
+    let mut fixture = Fixture::new();
+    fixture.items = ItemCatalog::read(root.path())?;
+    fixture.player.add("log", 3, None, 4)?;
+
+    let mut types =
+        ExpressionTypes::new(&fixture.catalog, &fixture.nodes).with_items(&fixture.items);
+    let has_logs = Expr::parse(r#"item("log") == 3 and item("log") < fact("player.eloquence")"#)?;
+    assert_eq!(
+        has_logs.check(&mut types, Some(FactType::Bool))?,
+        Some(FactType::Bool)
+    );
+    assert_eq!(has_logs.eval(&fixture.eval_context())?, Fact::Bool(true));
+
+    let give = Effect::parse(r#"give_item("log", fact("player.eloquence"))"#)?;
+    assert!(give.check(&mut types).is_ok());
+    assert_eq!(
+        give.eval(&fixture.eval_context())?,
+        EffectAction::GiveItem("log".into(), 30)
+    );
+    let take = Effect::parse(r#"take_item("log", item("log"))"#)?;
+    assert!(take.check(&mut types).is_ok());
+    assert_eq!(
+        take.eval(&fixture.eval_context())?,
+        EffectAction::TakeItem("log".into(), 3)
+    );
+    let mut references = Vec::new();
+    take.visit_references(|reference| references.push(reference));
+    assert_eq!(references, [Reference::Item("log"), Reference::Item("log")]);
+
+    let unknown = Expr::parse(r#"item("missing") > 0"#)?;
+    assert!(matches!(
+        unknown.check(&mut types, None),
+        Err(ExpressionError::UnknownItem(id)) if id == "missing"
+    ));
+    assert!(matches!(
+        Effect::parse(r#"give_item("missing", 1)"#)?.check(&mut types),
+        Err(ExpressionError::UnknownItem(id)) if id == "missing"
+    ));
+    for source in [
+        r#"give_item("log", 0)"#,
+        r#"give_item("log", -1)"#,
+        r#"give_item("log", 1.5)"#,
+        r#"give_item("log", 4294967296)"#,
+    ] {
+        assert!(
+            matches!(
+                Effect::parse(source)?.check(&mut types),
+                Err(ExpressionError::InvalidItemCount)
+            ),
+            "{source}"
+        );
+    }
+    let dynamic = Effect::parse(r#"take_item("log", fact("big"))"#)?;
+    assert!(dynamic.check(&mut types).is_ok());
+    assert!(matches!(
+        dynamic.eval(&fixture.eval_context()),
+        Err(ExpressionError::InvalidItemCount)
+    ));
+    assert!(Effect::parse(r#"item("log") = 0"#).is_err());
+    assert!(
+        Effect::parse(r#"take_item("log", true)"#)?
+            .check(&mut types)
+            .is_err()
+    );
     Ok(())
 }

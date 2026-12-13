@@ -11,6 +11,7 @@ mod dialogue;
 mod game;
 mod input_actions;
 mod interaction;
+mod inventory_api;
 mod journal;
 mod loader;
 mod localization_api;

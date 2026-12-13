@@ -10,9 +10,9 @@ use engine_assets::{AssetError, AssetPath};
 use engine_gameplay::{
     CompiledChoice, CompiledContinuation, CompiledDialogue, CompiledNode, DIALOGUE_END as END,
     DialogueActive, DialogueCheck, DialogueGraph, DialogueMemory, DialogueSave, Effect,
-    EffectAction, EvalContext, Expr, Fact, FactType, FactsCatalog,
+    EffectAction, EvalContext, Expr, Fact, FactType, FactsCatalog, ItemCatalog,
 };
-use engine_scene::{Scene, ScriptComponent, ScriptPropValue, Uuid};
+use engine_scene::{ItemStack, Scene, ScriptComponent, ScriptPropValue, Uuid};
 use mlua::{AnyUserData, Lua, Table, Value};
 
 use crate::{
@@ -93,6 +93,7 @@ impl Session {
         rules: bool,
         scene: &Scene,
         catalog: &FactsCatalog,
+        items: &ItemCatalog,
     ) -> Result<Self, DialogueError> {
         let bytes = read_source(root, &path).map_err(|source| DialogueError::Read {
             path: path.clone(),
@@ -101,7 +102,7 @@ impl Session {
         let source = fingerprint(&bytes);
         let graph = parse_graph(&path, &bytes)?;
         let (graph, speaker_defaults) =
-            compile(graph, &path, speaker, root, rules, scene, catalog)?;
+            compile(graph, &path, speaker, root, rules, scene, (catalog, items))?;
         Ok(Self {
             address: path.to_string(),
             path,
@@ -157,7 +158,7 @@ fn compile(
     root: &Path,
     rules: bool,
     scene: &Scene,
-    catalog: &FactsCatalog,
+    (catalog, items): (&FactsCatalog, &ItemCatalog),
 ) -> Result<(CompiledDialogue, BTreeMap<String, Fact>), DialogueError> {
     let entity = scene
         .entity_by_uuid(speaker)
@@ -179,7 +180,7 @@ fn compile(
         .map(|(name, value)| (name.clone(), FactType::of(value)))
         .collect();
     let graph = graph
-        .compile(catalog, Some(&schema), rules)
+        .compile_with_items(catalog, Some(&schema), rules, items)
         .map_err(|problems| DialogueError::Graph {
             path: path.clone(),
             speaker,
@@ -311,7 +312,13 @@ impl DialogueRuntime {
     /// Restore the node exactly, without incrementing visits or replaying effects.
     /// An authored change since saving can invalidate the saved node; that does
     /// not invalidate the rest of the loaded game.
-    pub fn restore(&mut self, snapshot: DialogueSave, catalog: &FactsCatalog, scene: &Scene) {
+    pub fn restore(
+        &mut self,
+        snapshot: DialogueSave,
+        catalog: &FactsCatalog,
+        scene: &Scene,
+        items: &ItemCatalog,
+    ) {
         self.leave_scene();
         self.save = snapshot;
         let Some(active) = &self.save.active else {
@@ -326,6 +333,7 @@ impl DialogueRuntime {
                 self.rules.is_some(),
                 scene,
                 catalog,
+                items,
             )?;
             if !matches!(
                 session.graph.nodes.get(&active.node),
@@ -362,6 +370,7 @@ impl DialogueRuntime {
         speaker: Uuid,
         catalog: &FactsCatalog,
         scene: &Scene,
+        items: &ItemCatalog,
     ) -> Result<bool, DialogueError> {
         if self.accepted {
             tracing::warn!("Ignoring a second dialogue request in one frame");
@@ -378,6 +387,7 @@ impl DialogueRuntime {
             self.rules.is_some(),
             scene,
             catalog,
+            items,
         )?;
         self.enqueue(Request::Start(Box::new(session)));
         Ok(true)
@@ -388,7 +398,7 @@ impl DialogueRuntime {
         self.session = None;
     }
 
-    fn refresh_graph(&mut self, scene: &Scene, catalog: &FactsCatalog) {
+    fn refresh_graph(&mut self, scene: &Scene, catalog: &FactsCatalog, items: &ItemCatalog) {
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -438,7 +448,7 @@ impl DialogueRuntime {
             &self.assets,
             self.rules.is_some(),
             scene,
-            catalog,
+            (catalog, items),
         ) {
             Ok((graph, defaults)) => {
                 session.graph = graph;
@@ -452,7 +462,7 @@ impl DialogueRuntime {
     }
 
     pub(crate) fn prepare(&mut self, game: &mut GameApi, scene: &Scene) -> Option<Advance> {
-        self.refresh_graph(scene, &game.catalog);
+        self.refresh_graph(scene, &game.catalog, &game.items);
         let request = self.request.take()?;
         let missing_choice = || tracing::warn!("Ignoring an unavailable or stale dialogue request");
         match request {
@@ -654,6 +664,8 @@ fn eval_context<'a>(
         facts: &game.facts,
         clock: &game.clock,
         catalog: &game.catalog,
+        items: &game.items,
+        player: game.inventories.get("player"),
         speaker,
         memory: memory.map_or(&NO_VALUES, |memory| &memory.values),
         visits: memory
@@ -696,6 +708,28 @@ fn apply_effects(
                     tracing::warn!(%path, %node, %error, "Dialogue journal status effect was ignored");
                 }
             }
+            Ok(EffectAction::GiveItem(id, count)) => {
+                let Some(item) = game.items.get(&id) else {
+                    continue;
+                };
+                let player = game.inventories.entry("player".into()).or_default();
+                let stack = ItemStack {
+                    id,
+                    count,
+                    state: None,
+                };
+                if let Err(error) = player.add_exact(&stack, item.stack) {
+                    tracing::warn!(%path, %node, %error, "Dialogue item grant was ignored");
+                }
+            }
+            Ok(EffectAction::TakeItem(id, count)) => {
+                let player = game.inventories.entry("player".into()).or_default();
+                if player.count(&id) >= u64::from(count) {
+                    player.remove(&id, count);
+                } else {
+                    tracing::warn!(%path, %node, %id, %count, "Dialogue item take had insufficient stock; nothing removed");
+                }
+            }
             Ok(EffectAction::Close(node)) => {
                 memory
                     .closed
@@ -724,7 +758,13 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             with_context(lua, |context| {
                 context
                     .dialogue
-                    .start(&path, speaker, &context.game.catalog, &context.scene)
+                    .start(
+                        &path,
+                        speaker,
+                        &context.game.catalog,
+                        &context.scene,
+                        &context.game.items,
+                    )
                     .map_err(mlua::Error::external)
             })
         })?,

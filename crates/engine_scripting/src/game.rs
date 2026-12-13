@@ -1,5 +1,11 @@
+use std::collections::BTreeMap;
+
 use engine_assets::AssetPath;
-use engine_gameplay::{Clock, Fact, Facts, FactsCatalog, Journal, SlotStore, validate_slot};
+use engine_gameplay::{
+    Clock, Fact, Facts, FactsCatalog, ItemCatalog, Journal, SlotStore, new_game_inventories,
+    validate_slot,
+};
+use engine_scene::Inventory;
 use mlua::{Lua, Table, Value};
 
 use crate::api::{read_context, with_context};
@@ -14,7 +20,6 @@ pub enum GameCommand {
 }
 
 /// Host-owned gameplay state lent to the VM together with the script phase.
-#[derive(Default)]
 pub struct GameApi {
     pub facts: Facts,
     pub clock: Clock,
@@ -22,6 +27,23 @@ pub struct GameApi {
     pub journal: Journal,
     pub commands: Vec<GameCommand>,
     pub store: Option<SlotStore>,
+    pub items: ItemCatalog,
+    pub inventories: BTreeMap<String, Inventory>,
+}
+
+impl Default for GameApi {
+    fn default() -> Self {
+        Self {
+            facts: Facts::default(),
+            clock: Clock::default(),
+            catalog: FactsCatalog::default(),
+            journal: Journal::default(),
+            commands: Vec::new(),
+            store: None,
+            items: ItemCatalog::default(),
+            inventories: new_game_inventories(),
+        }
+    }
 }
 
 pub(crate) fn install_game_api(lua: &Lua) -> mlua::Result<Table> {
@@ -256,6 +278,7 @@ mod tests {
             .into(),
             facts: Facts::default(),
             game_state: StateValue::Table(Vec::new()),
+            inventories: new_game_inventories(),
         };
         store.save("quick", Some("Деревня"), &snapshot)?;
 

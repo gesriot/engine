@@ -393,6 +393,10 @@ fn village_chatter_changes_after_nightfall() -> Result<()> {
 
 #[test]
 fn village_look_follows_the_clock_and_survives_toggling_scenes_and_slots() -> Result<()> {
+    let logs = engine_core::logging::LogBuffer::new(128);
+    use tracing_subscriber::layer::SubscriberExt;
+    let _log = tracing::subscriber::set_default(tracing_subscriber::registry().with(logs.clone()));
+
     let project = Project::open(root())?;
     let slots = tempfile::tempdir()?;
     let store = SlotStore::new(slots.path().into(), project.id().into());
@@ -414,7 +418,13 @@ fn village_look_follows_the_clock_and_survives_toggling_scenes_and_slots() -> Re
         run.tap(Key::BracketRight)?;
     }
     let night = look(&run)?.context("night camera look")?;
-    assert!(night.grading.context("night grading")?.temperature < day_grade.temperature);
+    assert!(
+        night.grading.context("night grading")?.temperature < day_grade.temperature,
+        "at {:?}: day={day_grade:?}, night={:?}, logs={:?}",
+        run.sim.clock().time(),
+        night.grading,
+        logs.snapshot()
+    );
     let night_fog = night.fog.context("night fog")?;
     assert!(night_fog.density > day_fog.density);
     assert!(night_fog.color[0] < day_fog.color[0] * 0.25);

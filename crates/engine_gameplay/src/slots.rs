@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 
 use crate::{GameSnapshot, GameplayError};
 
-const SAVE_VERSION: u32 = 3;
+const SAVE_VERSION: u32 = 4;
 const SLOT_PREFIX: &str = "slot-";
 const SLOT_EXTENSION: &str = ".ron";
 
@@ -215,10 +215,18 @@ impl SlotStore {
                 file.world.dialogue = crate::DialogueSave::default();
                 file.world.journal = crate::Journal::default();
             }
-            2 | SAVE_VERSION => {}
+            2 | 3 | SAVE_VERSION => {}
             other => return Err(GameplayError::UnsupportedVersion(other)),
         }
         if file.version < SAVE_VERSION {
+            file.world.inventories = crate::new_game_inventories();
+        } else {
+            file.world
+                .inventories
+                .entry(crate::PLAYER_INVENTORY.to_owned())
+                .or_default();
+        }
+        if file.version < 3 {
             file.world.clock = None;
             for snapshot in file.world.scenes.values_mut() {
                 snapshot.residents.clear();
@@ -324,6 +332,7 @@ mod tests {
                 (SCENE_HOUSE.to_string(), snapshot),
             ]),
             facts,
+            inventories: crate::new_game_inventories(),
             game_state: StateValue::Table(vec![(
                 StateValue::String("inventory".into()),
                 StateValue::Table(vec![
@@ -365,10 +374,10 @@ mod tests {
         store.save("old", None, &snapshot)?;
         let path = store.slot_path("old")?;
         let text = fs::read_to_string(&path)?;
-        assert!(text.contains("version: 3,"));
+        assert!(text.contains("version: 4,"));
         assert!(!text.contains("dialogue:"));
         assert!(!text.contains("journal:"));
-        fs::write(&path, text.replacen("version: 3,", "version: 1,", 1))?;
+        fs::write(&path, text.replacen("version: 4,", "version: 1,", 1))?;
         let migrated = store.load("old")?;
         assert!(migrated.dialogue.is_empty());
         assert_eq!(migrated.journal, crate::Journal::default());
@@ -409,12 +418,57 @@ mod tests {
         assert_eq!(store.load("v3")?, snapshot);
         let path = store.slot_path("v3")?;
         let text = fs::read_to_string(&path)?;
-        fs::write(&path, text.replacen("version: 3,", "version: 2,", 1))?;
+        fs::write(&path, text.replacen("version: 4,", "version: 2,", 1))?;
         let migrated = store.load("v3")?;
         assert!(migrated.clock.is_none());
         assert!(migrated.scenes[SCENE_HOUSE].residents.is_empty());
         assert_eq!(migrated.facts, snapshot.facts);
         assert_eq!(migrated.game_state, snapshot.game_state);
+        Ok(())
+    }
+
+    #[test]
+    fn v4_round_trips_named_inventories_and_v3_defaults_to_empty_player() -> anyhow::Result<()> {
+        use crate::PLAYER_INVENTORY;
+
+        let temp = tempfile::tempdir()?;
+        let store = SlotStore::new(temp.path().to_owned(), "test".into());
+        let mut snapshot = fixture()?;
+        snapshot.clock = Some(crate::ClockSnapshot {
+            day: 2,
+            seconds: 300.,
+            scale: 0.,
+        });
+        snapshot
+            .inventories
+            .get_mut(PLAYER_INVENTORY)
+            .expect("the fixture has the player inventory")
+            .add(
+                "counterweight",
+                1,
+                Some(StateValue::Table(vec![(
+                    StateValue::String("condition".into()),
+                    StateValue::Number(0.75),
+                )])),
+                1,
+            )?;
+        snapshot
+            .inventories
+            .entry("overflow".into())
+            .or_default()
+            .add("ribbon", 7, None, 5)?;
+        store.save("v4", None, &snapshot)?;
+        assert_eq!(store.load("v4")?, snapshot);
+
+        let path = store.slot_path("v3")?;
+        snapshot.inventories.clear();
+        store.save("v3", None, &snapshot)?;
+        let text = fs::read_to_string(&path)?;
+        assert!(!text.contains("inventories:"));
+        fs::write(&path, text.replacen("version: 4,", "version: 3,", 1))?;
+        let migrated = store.load("v3")?;
+        assert_eq!(migrated.inventories, crate::new_game_inventories());
+        assert_eq!(migrated.clock, snapshot.clock);
         Ok(())
     }
 
@@ -450,14 +504,14 @@ mod tests {
         let original = fs::read_to_string(store.slot_path("valid")?)?;
         fs::write(
             store.slot_path("version")?,
-            original.replacen("version: 3,", "version: 4,", 1),
+            original.replacen("version: 4,", "version: 5,", 1),
         )?;
         fs::write(store.slot_path("broken")?, b"invalid save")?;
         let foreign = SlotStore::new(root, "foreign".into());
         foreign.save("foreign", None, &snapshot)?;
         assert!(matches!(
             store.load("version"),
-            Err(GameplayError::UnsupportedVersion(4))
+            Err(GameplayError::UnsupportedVersion(5))
         ));
         assert!(matches!(
             store.load("broken"),

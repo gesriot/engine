@@ -8,7 +8,7 @@ use std::{
 use engine_assets::{AssetPath, AssetServer};
 use engine_gameplay::{
     DialogueFileError, DialogueGraph, DialogueProblem as GraphProblem, FactType, FactsCatalog,
-    FactsError,
+    FactsError, ItemCatalog,
 };
 use engine_project::Project;
 use engine_scene::{
@@ -142,6 +142,10 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
     };
     let root_canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
     let has_rules = project.dialogue_rules().is_some();
+    // Individual catalog diagnostics are owned by validate_item_project.
+    let items = ItemCatalog::scan(root)
+        .map(|(valid, _)| valid)
+        .unwrap_or_default();
     if let Some(path) = project.dialogue_rules() {
         let path = root_canonical.join(path.to_string());
         if !fs::canonicalize(&path)
@@ -191,7 +195,7 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
             }
         };
         let unbound = graph
-            .compile(&facts, None, has_rules)
+            .compile_with_items(&facts, None, has_rules, &items)
             .err()
             .unwrap_or_default();
         problems.extend(
@@ -287,7 +291,9 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
                     continue;
                 }
                 let types = scalar_types(schema);
-                if let Err(errors) = graph.compile(&facts, Some(&types), has_rules) {
+                if let Err(errors) =
+                    graph.compile_with_items(&facts, Some(&types), has_rules, &items)
+                {
                     for mut error in errors {
                         if unbound.contains(&error) {
                             continue;

@@ -1,6 +1,7 @@
 mod animation;
 mod audio;
 mod interaction;
+mod inventory;
 mod navigation;
 mod physics;
 mod render_mesh_columns;

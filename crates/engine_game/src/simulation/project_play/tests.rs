@@ -218,7 +218,12 @@ fn absent_spawn_malformed_slot_and_foreign_slot_do_not_replace_the_world() -> Re
         .scenes
         .insert("scenes/broken-inactive.ron".into(), invalid);
     assert!(f.store.save("invalid-inactive", None, &bad_scene).is_err());
-    let old_version = fs::read_to_string(&path)?.replacen("version: 3", "version: 999", 1);
+    let encoded = fs::read_to_string(&path)?;
+    let old_version = encoded.replacen("version: 4,", "version: 999,", 1);
+    assert_ne!(
+        old_version, encoded,
+        "the fixture must alter the slot header"
+    );
     fs::write(&path, old_version)?;
     assert!(
         simulation
@@ -1012,5 +1017,240 @@ fn animation_lua_checks_clip_names_and_observes_attached_pose_in_late_update() -
         .truncate();
     assert_eq!(detached, Vec3::splat(18.0));
     assert!(!simulation.is_script_faulted(uuid));
+    Ok(())
+}
+
+fn write_item_fixture(f: &Fixture, broken_prefab: bool) -> Result<()> {
+    let root = f.assets.root();
+    fs::create_dir_all(root.join("items"))?;
+    fs::create_dir_all(root.join("prefabs"))?;
+    fs::write(
+        root.join("items/ribbon.item.ron"),
+        r#"(
+            name: "fixture-ribbon-name", description: "fixture-ribbon-desc",
+            icon: "items/ribbon.png", world: "prefabs/ribbon.prefab.ron",
+            stack: 4, tags: ["test"], props: {"weight": Number(0.25)},
+        )"#,
+    )?;
+    fs::write(
+        root.join("items/ribbon.png"),
+        include_bytes!("../../../../shared/terrain_fixtures/probe.splat.png"),
+    )?;
+    let mut template = Scene::new();
+    tagged(&mut template, "World ribbon")?;
+    let mut file = SceneFile::from_scene(
+        &template,
+        &SerializeContext { assets: &f.assets },
+        &ComponentRegistry::new(),
+    )?;
+    if broken_prefab {
+        let transform = file.entities[0].components["Transform"].clone();
+        file.entities[0]
+            .components
+            .insert("BogusPrefabComponent".into(), transform);
+    }
+    file.write_atomic(&root.join("prefabs/ribbon.prefab.ron"))?;
+    Ok(())
+}
+
+#[test]
+fn lua_world_items_and_named_inventory_survive_scene_switch_and_a_fresh_slot_load() -> Result<()> {
+    use engine_scene::{ItemPickup, ItemStack, ScriptComponent};
+
+    let mut f = Fixture::new()?;
+    write_item_fixture(&f, false)?;
+    fs::create_dir_all(f.assets.root().join("scripts"))?;
+    fs::write(
+        f.assets.root().join("scripts/items.luau"),
+        r#"
+return {
+    on_start = function(self)
+        assert(Items.get("missing") == nil)
+        assert(Items.get("ribbon").props.weight == 0.25)
+        assert(#Items.list("test") == 1 and #Items.list("unknown") == 0)
+        local player = Inventory.game("player")
+        local chest = Scene.find_by_name("Chest"):inventory()
+        local source = Scene.find_by_name("Authored ribbon")
+        assert(Items.pick_up(source, player) == 3)
+        assert(Items.pick_up(source, player) == 0)
+        assert(player:stacks()[1].state.wear == 0.5)
+        assert(not pcall(function() player:move(1, chest, 4) end))
+        assert(player:count("ribbon") == 3 and #chest:stacks() == 0)
+        assert(player:move(1, chest, 2) == 2)
+        assert(player:count("ribbon") == 1 and chest:count("ribbon") == 2)
+        assert(chest:stacks()[1].state.wear == 0.5)
+        assert(not pcall(function() player:add("ribbon", 1.5) end))
+        assert(player:add("ribbon", 7) == 7)
+        assert(#player:stacks() == 3)
+        assert(player:remove("ribbon", 6) == 6)
+        assert(player:count("ribbon") == 2)
+        local packed = Inventory.game("pouch")
+        assert(packed:add("ribbon", 2, { owner = self.entity }) == 2)
+        assert(packed:stacks()[1].state.owner == self.entity)
+        Game.state.dropped = Items.drop(chest, 1, 2, {x = 4, y = 2, z = -3})
+        Game.state.spawned = Items.spawn("ribbon", {0, 1, 3})
+    end,
+}
+"#,
+    )?;
+    let mut street = Scene::new();
+    tagged(&mut street, "Arrival")?;
+    let controller = tagged(&mut street, "Item fixture script")?;
+    let script = street.uuid(controller).context("item script UUID")?;
+    street.set_script(controller, ScriptComponent::new("scripts/items.luau"))?;
+    let authored = tagged(&mut street, "Authored ribbon")?;
+    let authored_uuid = street.uuid(authored).context("pickup UUID")?;
+    street.set_item_pickup(
+        authored,
+        ItemPickup(ItemStack {
+            id: "ribbon".into(),
+            count: 3,
+            state: Some(StateValue::Table(vec![(
+                StateValue::String("wear".into()),
+                StateValue::Number(0.5),
+            )])),
+        }),
+    )?;
+    let chest = tagged(&mut street, "Chest")?;
+    let chest_uuid = street.uuid(chest).context("chest UUID")?;
+    street.set_inventory(chest, Inventory::default())?;
+    f.write_scene("scenes/main.ron", &street)?;
+    let mut house = Scene::new();
+    tagged(&mut house, "Arrival")?;
+    f.write_scene("scenes/house.ron", &house)?;
+    let mut game = f.simulation(street);
+    game.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    assert!(!game.is_script_faulted(script));
+    assert_eq!(
+        game.game_inventory("player")
+            .context("player")?
+            .count("ribbon"),
+        2
+    );
+    assert_eq!(
+        game.game_inventory("pouch")
+            .context("pouch")?
+            .count("ribbon"),
+        2
+    );
+    assert!(game.scene().entity_by_uuid(authored_uuid).is_none());
+    assert!(
+        game.scene()
+            .component::<Inventory>(chest)
+            .context("chest")?
+            .stacks
+            .is_empty()
+    );
+    let read_pickups = |scene: &Scene| {
+        let mut items = Vec::new();
+        scene.visit_item_pickups(|entity, pickup| {
+            items.push((
+                scene.uuid(entity),
+                scene.world_position_now(entity),
+                pickup.0.clone(),
+            ));
+        });
+        items.sort_by_key(|entry| entry.0);
+        items
+    };
+    let pickups = read_pickups(game.scene());
+    assert_eq!(pickups.len(), 2);
+    let dropped = pickups
+        .iter()
+        .find(|(_, position, _)| *position == Some(Vec3::new(4., 2., -3.)))
+        .context("dropped item at requested position")?;
+    assert_eq!(dropped.2.count, 2);
+    assert_eq!(
+        dropped.2.state,
+        Some(StateValue::Table(vec![(
+            StateValue::String("wear".into()),
+            StateValue::Number(0.5)
+        ),]))
+    );
+    game.apply_game_command(change("scenes/house.ron", "Arrival")?, &mut f.assets)?;
+    assert_eq!(
+        game.game_inventory("player")
+            .context("player")?
+            .count("ribbon"),
+        2
+    );
+    game.apply_game_command(save("items"), &mut f.assets)?;
+    assert_eq!(
+        f.store.load("items")?.inventories["pouch"].count("ribbon"),
+        2
+    );
+
+    let mut loaded = f.simulation(Scene::new());
+    loaded.apply_game_command(load("items"), &mut f.assets)?;
+    loaded.apply_game_command(change("scenes/main.ron", "Arrival")?, &mut f.assets)?;
+    assert!(loaded.scene().entity_by_uuid(authored_uuid).is_none());
+    let chest = loaded
+        .scene()
+        .entity_by_uuid(chest_uuid)
+        .context("restored chest")?;
+    assert!(
+        loaded
+            .scene()
+            .component::<Inventory>(chest)
+            .context("saved chest inventory")?
+            .stacks
+            .is_empty()
+    );
+    assert_eq!(read_pickups(loaded.scene()), pickups);
+    assert_eq!(
+        loaded
+            .game_inventory("player")
+            .context("restored player")?
+            .count("ribbon"),
+        2
+    );
+
+    loaded.apply_game_command(GameCommand::NewGame, &mut f.assets)?;
+    assert!(
+        loaded
+            .game_inventory("player")
+            .context("empty player in new game")?
+            .stacks
+            .is_empty()
+    );
+    assert!(loaded.game_inventory("pouch").is_none());
+    assert!(loaded.scene().entity_by_uuid(authored_uuid).is_some());
+    Ok(())
+}
+
+#[test]
+fn failed_drop_does_not_consume_items_or_leave_a_partial_entity() -> Result<()> {
+    use engine_scene::ScriptComponent;
+
+    let mut f = Fixture::new()?;
+    write_item_fixture(&f, true)?;
+    fs::create_dir_all(f.assets.root().join("scripts"))?;
+    fs::write(
+        f.assets.root().join("scripts/drop.luau"),
+        r#"
+return { on_start = function(self)
+    local player = Inventory.game("player")
+    player:add("ribbon", 3, { wear = 0.9 })
+    Items.drop(player, 1, 2, {x = 0, y = 1, z = 2})
+end }
+"#,
+    )?;
+    let mut scene = Scene::new();
+    let controller = tagged(&mut scene, "Test")?;
+    let script = scene.uuid(controller).context("test script UUID")?;
+    scene.set_script(controller, ScriptComponent::new("scripts/drop.luau"))?;
+    let mut game = f.simulation(scene);
+    game.tick_project_with_input(DT, &mut f.assets, &mut InputState::default())?;
+    assert!(!game.is_script_faulted(script));
+    let player = game.game_inventory("player").context("player")?;
+    assert_eq!(player.count("ribbon"), 3);
+    assert_eq!(
+        player.stacks[0].state,
+        Some(StateValue::Table(vec![(
+            StateValue::String("wear".into()),
+            StateValue::Number(0.9)
+        ),]))
+    );
+    assert_eq!(game.scene().entity_count(), 1);
     Ok(())
 }

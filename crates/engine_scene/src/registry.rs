@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
     ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Interactable,
-    Interactor, LightComponent, MeshComponent, PostProcess, Resident, RigidBodyComponent, Scene,
-    SceneError, ScriptComponent, Tag, Terrain, Transform, Waypoint,
+    Interactor, Inventory, InventoryError, ItemPickup, LightComponent, MeshComponent, PostProcess,
+    Resident, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Terrain, Transform,
+    Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -339,6 +340,34 @@ impl ComponentEntry {
         }
     }
 
+    fn inventory() -> Self {
+        Self {
+            deserialize: |scene, entity, value, _| {
+                scene.set_inventory(entity, value.clone().into_rust::<Inventory>()?)
+            },
+            ..Self::plain::<Inventory>("Inventory")
+        }
+    }
+
+    fn item_pickup() -> Self {
+        Self {
+            type_name: "ItemPickup",
+            serialize: |scene, entity, _| {
+                scene
+                    .component::<ItemPickup>(entity)
+                    .map(|value| to_value(&*value))
+                    .transpose()
+            },
+            deserialize: |scene, entity, value, _| {
+                scene.set_item_pickup(entity, value.clone().into_rust::<ItemPickup>()?)
+            },
+            clone_component: clone_component::<ItemPickup>,
+            default: |_, _, _| Err(InventoryError::PickupNeedsItem.into()),
+            remove_component: Scene::remove_item_pickup,
+            has: has_component::<ItemPickup>,
+        }
+    }
+
     fn audio_source() -> Self {
         Self {
             deserialize: |scene, entity, value, _| {
@@ -370,7 +399,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 21],
+    entries: [ComponentEntry; 23],
 }
 
 impl Default for ComponentRegistry {
@@ -398,6 +427,8 @@ impl ComponentRegistry {
                 ComponentEntry::plain::<ScriptComponent>("ScriptComponent"),
                 ComponentEntry::interactable(),
                 ComponentEntry::interactor(),
+                ComponentEntry::inventory(),
+                ComponentEntry::item_pickup(),
                 ComponentEntry::audio_source(),
                 ComponentEntry::plain::<AudioListener>("AudioListener"),
                 ComponentEntry::animator(),
@@ -707,6 +738,8 @@ mod tests {
                 "ScriptComponent",
                 "Interactable",
                 "Interactor",
+                "Inventory",
+                "ItemPickup",
                 "AudioSource",
                 "AudioListener",
                 "Animator",
@@ -772,6 +805,30 @@ mod tests {
         scene.set_script(src, script.clone())?;
         scene.set_interactable(src, Interactable::default())?;
         scene.set_interactor(src, Interactor::default())?;
+        let stack = crate::ItemStack {
+            id: "tool".into(),
+            count: 1,
+            state: Some(crate::StateValue::Table(vec![
+                (
+                    crate::StateValue::String("owner".into()),
+                    crate::StateValue::Entity(scene.uuid(dst).expect("destination has UUID")),
+                ),
+                (
+                    crate::StateValue::Number(2.0),
+                    crate::StateValue::Table(vec![(
+                        crate::StateValue::Bool(false),
+                        crate::StateValue::String("готов".into()),
+                    )]),
+                ),
+            ])),
+        };
+        scene.set_inventory(
+            src,
+            crate::Inventory {
+                stacks: vec![stack.clone()],
+            },
+        )?;
+        scene.set_item_pickup(src, crate::ItemPickup(stack))?;
         let audio = AudioSource {
             clip: "audio/loop.ogg".into(),
             bus: engine_core::AudioBus::Music,
@@ -1017,6 +1074,14 @@ mod tests {
                 assert!(matches!(
                     entry.insert_default(&mut scene, entity, &assets),
                     Err(SceneError::TerrainPath)
+                ));
+                assert!(!entry.has_component(&scene, entity));
+                continue;
+            }
+            if entry.type_name() == "ItemPickup" {
+                assert!(matches!(
+                    entry.insert_default(&mut scene, entity, &assets),
+                    Err(SceneError::Inventory(InventoryError::PickupNeedsItem))
                 ));
                 assert!(!entry.has_component(&scene, entity));
                 continue;

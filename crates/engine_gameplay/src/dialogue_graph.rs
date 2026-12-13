@@ -10,7 +10,7 @@ use std::{
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize, de};
 
-use crate::{Effect, Expr, ExpressionTypes, FactType, FactsCatalog, Reference};
+use crate::{Effect, Expr, ExpressionTypes, FactType, FactsCatalog, ItemCatalog, Reference};
 
 pub const DIALOGUE_VERSION: u32 = 1;
 pub const DIALOGUE_END: &str = "end";
@@ -231,8 +231,31 @@ impl DialogueGraph {
         speaker: Option<&BTreeMap<String, FactType>>,
         has_rules: bool,
     ) -> Result<CompiledDialogue, Vec<DialogueProblem>> {
+        self.compile_content(catalog, speaker, has_rules, None)
+    }
+
+    pub fn compile_with_items(
+        &self,
+        catalog: &FactsCatalog,
+        speaker: Option<&BTreeMap<String, FactType>>,
+        has_rules: bool,
+        items: &ItemCatalog,
+    ) -> Result<CompiledDialogue, Vec<DialogueProblem>> {
+        self.compile_content(catalog, speaker, has_rules, Some(items))
+    }
+
+    fn compile_content(
+        &self,
+        catalog: &FactsCatalog,
+        speaker: Option<&BTreeMap<String, FactType>>,
+        has_rules: bool,
+        items: Option<&ItemCatalog>,
+    ) -> Result<CompiledDialogue, Vec<DialogueProblem>> {
         let ids = self.nodes.keys().cloned().collect::<BTreeSet<_>>();
         let mut types = ExpressionTypes::new(catalog, &ids);
+        if let Some(items) = items {
+            types = types.with_items(items);
+        }
         if let Some(speaker) = speaker {
             types = types.with_speaker(speaker);
         }

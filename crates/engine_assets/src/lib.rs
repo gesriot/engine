@@ -12,6 +12,7 @@ mod path;
 mod server;
 mod storage;
 mod terrain;
+mod ui_image;
 
 pub use animation::{
     AnimationClip, AnimationNode, GltfModel, GltfSkinBinding, JointTransform, MAX_SKIN_JOINTS,
@@ -30,3 +31,4 @@ pub use terrain::{
     TERRAIN_CHUNK_QUADS, TERRAIN_MAX_SIZE, TerrainBytes, TerrainChunk, TerrainData, TerrainError,
     TerrainFile, TerrainLayer, TerrainPaths, TerrainRect,
 };
+pub use ui_image::read_ui_image;

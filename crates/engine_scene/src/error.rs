@@ -48,6 +48,8 @@ pub enum SceneError {
     UnknownAnimationBone { owner: Uuid, bone: String },
     #[error("bone attachment would create a dependency cycle")]
     BoneAttachmentCycle,
+    #[error(transparent)]
+    Inventory(#[from] crate::InventoryError),
     #[error("invalid audio parameter: {0}")]
     InvalidAudio(&'static str),
     #[error("invalid interaction parameter: {0}")]
