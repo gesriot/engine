@@ -74,6 +74,8 @@ impl SampleBatch {
             }
         }
         let gpu_samples = report.samples.len();
+        let gpu_discarded = report.discarded;
+        let gpu_uncaptured = frames.saturating_sub(gpu_samples + gpu_discarded);
         if gpu_samples != 0 {
             let gpu_ms = report
                 .samples
@@ -90,6 +92,8 @@ impl SampleBatch {
                 elapsed_s,
                 frames,
                 gpu_samples,
+                gpu_discarded,
+                gpu_uncaptured,
                 "{label}"
             );
         } else {
@@ -101,8 +105,13 @@ impl SampleBatch {
                 elapsed_s,
                 frames,
                 gpu_samples,
+                gpu_discarded,
+                gpu_uncaptured,
                 "{label}"
             );
+        }
+        if let Some(first_discarded) = report.first_discarded {
+            tracing::info!(label, ?first_discarded, "First discarded GPU timestamp row");
         }
         report
     }

@@ -76,6 +76,7 @@ impl Profile {
             self.gpu.samples.extend(report.samples);
         }
         self.gpu.discarded += report.discarded;
+        self.gpu.first_discarded = self.gpu.first_discarded.or(report.first_discarded);
     }
 
     pub(crate) fn report(self) {
@@ -254,6 +255,9 @@ fn report_gpu(report: &GpuTimestampReport, warm_frames: usize) {
             || "n/a (no pass)".into(),
             |(mean, p99)| format!("{mean:.3} / {p99:.3}"),
         )
+    }
+    if let Some(first_discarded) = report.first_discarded {
+        println!("First discarded GPU timestamp row: {first_discarded:?}");
     }
     let samples = &report.samples;
     if samples.is_empty() {

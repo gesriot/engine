@@ -72,8 +72,8 @@ pub use pbr::{
 };
 pub use picking::PickingRay;
 pub use timestamp::{
-    GpuTimestampError, GpuTimestampFrame, GpuTimestampPass, GpuTimestampProfiler,
-    GpuTimestampReport, GpuTimestampSample,
+    GpuTimestampDiscard, GpuTimestampError, GpuTimestampFrame, GpuTimestampPass,
+    GpuTimestampProfiler, GpuTimestampReport, GpuTimestampSample,
 };
 pub use viewport::ViewportTarget;
 
