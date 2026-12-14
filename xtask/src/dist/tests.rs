@@ -237,10 +237,10 @@ fn portable_runtime_checks_both_projects_from_a_foreign_working_directory() -> R
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\n{stderr}");
     let transcript = format!("{stdout}\n{stderr}");
-    for id in PROJECTS {
+    for name in ["Engine Demo", "Alderbrook"] {
         assert!(
-            transcript.contains(id),
-            "missing project {id}: {transcript}"
+            transcript.contains(&format!("Project check passed: {name}")),
+            "missing successful check for {name}: {transcript}"
         );
     }
     Ok(())
