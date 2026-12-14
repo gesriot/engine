@@ -14,7 +14,7 @@ use tempfile::TempDir;
 
 use crate::ExportOptions;
 
-const TARGET: &str = env!("XTASK_TARGET");
+pub(crate) const TARGET: &str = env!("XTASK_TARGET");
 const MARKER: &str = ".engine-export";
 const RUNTIME_BIN: &str = "engine_runtime_export";
 const PROJECT_FILES: &[&str] = &[
@@ -26,27 +26,49 @@ const PROJECT_FILES: &[&str] = &[
 ];
 const PROJECT_DIRS: &[&str] = &["locales", "fonts"];
 
-struct Destination {
-    out: PathBuf,
-    path: PathBuf,
-    marker: String,
+pub(crate) struct Destination {
+    pub(crate) out: PathBuf,
+    pub(crate) path: PathBuf,
+    pub(crate) marker: String,
+    marker_file: &'static str,
     force: bool,
 }
 
 impl Destination {
     fn new(project: &Project, out: &Path, force: bool) -> Result<Self> {
-        let out = canonical_output_path(out)?;
-        check_outside_project(project, &out)?;
-        fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
-        let path = out.join(format!("{}-{TARGET}", project.id()));
         let marker = format!(
             "engine-export-v1\nproject={}\ntarget={TARGET}\n",
             project.id()
         );
+        Self::for_package(
+            out,
+            &[project],
+            &format!("{}-{TARGET}", project.id()),
+            MARKER,
+            marker,
+            force,
+        )
+    }
+
+    pub(crate) fn for_package(
+        out: &Path,
+        projects: &[&Project],
+        name: &str,
+        marker_file: &'static str,
+        marker: String,
+        force: bool,
+    ) -> Result<Self> {
+        let out = canonical_output_path(out)?;
+        for project in projects {
+            check_outside_project(project, &out)?;
+        }
+        fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+        let path = out.join(name);
         let destination = Self {
             out,
             path,
             marker,
+            marker_file,
             force,
         };
         destination.check_existing(&destination.path)?;
@@ -59,7 +81,7 @@ impl Destination {
         };
         ensure!(
             self.force,
-            "{} already exists; use --force to replace a previous export",
+            "{} already exists; use --force to replace a previous package",
             path.display()
         );
         ensure!(
@@ -67,18 +89,18 @@ impl Destination {
             "refusing to replace non-directory or linked destination {}",
             path.display(),
         );
-        let marker = path.join(MARKER);
+        let marker = path.join(self.marker_file);
         ensure!(
             metadata(&marker)?.is_some_and(|info| {
                 info.is_file() && !is_link(&info) && info.len() == self.marker.len() as u64
             }) && fs::read(&marker).is_ok_and(|bytes| bytes == self.marker.as_bytes()),
-            "refusing to replace {}: no matching export marker",
+            "refusing to replace {}: no matching package marker",
             path.display(),
         );
         Ok(true)
     }
 
-    fn publish(&self, staged: TempDir) -> Result<()> {
+    pub(crate) fn publish(&self, staged: TempDir) -> Result<()> {
         let package = staged.path().join("package");
         let previous = staged.path().join("previous");
         let had_previous = self.check_existing(&self.path)?;
@@ -92,13 +114,13 @@ impl Destination {
                 // changed between the previous check and the rename.
                 self.check_existing(&previous)?;
             }
-            publish_new(&package, &self.path)
+            publish_new(&package, &self.path, self.marker_file)
         })();
         if let Err(error) = install {
             if had_previous && let Err(restore) = fs::rename(&previous, &self.path) {
                 let backup = staged.keep().join("previous");
                 return Err(error.context(format!(
-                    "restoring the previous export failed ({restore}); kept its backup at {}",
+                    "restoring the previous package failed ({restore}); kept its backup at {}",
                     backup.display(),
                 )));
             }
@@ -106,7 +128,7 @@ impl Destination {
         }
         staged
             .close()
-            .context("removing the export staging directory")
+            .context("removing the package staging directory")
     }
 }
 
@@ -161,25 +183,25 @@ fn check_outside_project(project: &Project, out: &Path) -> Result<()> {
 
 // create_dir is an exclusive reservation of the final name. In particular,
 // rename on Unix must not silently overwrite an unrelated empty directory.
-fn publish_new(staged: &Path, target: &Path) -> Result<()> {
+fn publish_new(staged: &Path, target: &Path, marker: &str) -> Result<()> {
     fs::create_dir(target).with_context(|| format!("reserving {}", target.display()))?;
     let result = (|| {
         for entry in fs::read_dir(staged)? {
             let entry = entry?;
-            if entry.file_name() != MARKER {
+            if entry.file_name() != marker {
                 fs::rename(entry.path(), target.join(entry.file_name()))?;
             }
         }
         // An interrupted install is not marked as a completed export.
-        fs::rename(staged.join(MARKER), target.join(MARKER))
+        fs::rename(staged.join(marker), target.join(marker))
     })();
     if let Err(error) = result {
         let cleanup = fs::remove_dir_all(target);
         return Err(error)
             .with_context(|| format!("installing package at {}", target.display()))
             .with_context(|| match cleanup {
-                Ok(()) => "the incomplete export was removed".into(),
-                Err(error) => format!("could not remove incomplete export: {error}"),
+                Ok(()) => "the incomplete package was removed".into(),
+                Err(error) => format!("could not remove incomplete package: {error}"),
             });
     }
     Ok(())
@@ -188,7 +210,7 @@ fn publish_new(staged: &Path, target: &Path) -> Result<()> {
 pub(crate) fn export(options: ExportOptions) -> Result<PathBuf> {
     let project = Project::open(options.project).context("validating the source project")?;
     let destination = Destination::new(&project, &options.out, options.force)?;
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let checkout = checkout()?;
     let commit = engine_commit(&checkout)?;
     let executable = build_runtime(&checkout)?;
     let output = destination.path.clone();
@@ -220,7 +242,11 @@ fn package(
             fs::create_dir_all(contents.join("MacOS"))?;
             fs::write(
                 contents.join("Info.plist"),
-                app_info(project.id(), project.name()),
+                app_info(
+                    project.id(),
+                    &format!("engine.export.{}", project.id()),
+                    project.name(),
+                ),
             )?;
             (
                 contents.join("MacOS").join(project.id()),
@@ -249,7 +275,7 @@ fn package(
     destination.publish(staged)
 }
 
-fn copy_project(project: &Project, into: &Path) -> Result<()> {
+pub(crate) fn copy_project(project: &Project, into: &Path) -> Result<()> {
     fs::create_dir_all(into)?;
     let source = fs::canonicalize(project.root())?;
     let assets = fs::canonicalize(project.assets_root())?;
@@ -355,6 +381,7 @@ fn excluded(name: &OsStr) -> bool {
         ) || (name.starts_with("slot-") && name.ends_with(".ron"))
             || name.starts_with(".tmp")
             || name.starts_with(".engine-export")
+            || name.starts_with(".engine-dist")
             || name.ends_with(".tmp")
             || name.ends_with(".swp")
             || name.ends_with(".recovered.ron")
@@ -362,7 +389,7 @@ fn excluded(name: &OsStr) -> bool {
     })
 }
 
-fn metadata(path: &Path) -> Result<Option<Metadata>> {
+pub(crate) fn metadata(path: &Path) -> Result<Option<Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(info) => Ok(Some(info)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -370,7 +397,7 @@ fn metadata(path: &Path) -> Result<Option<Metadata>> {
     }
 }
 
-fn is_link(info: &Metadata) -> bool {
+pub(crate) fn is_link(info: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -384,7 +411,7 @@ fn is_link(info: &Metadata) -> bool {
     }
 }
 
-fn engine_commit(checkout: &Path) -> Result<String> {
+pub(crate) fn engine_commit(checkout: &Path) -> Result<String> {
     let result = Command::new("git")
         .args(["rev-parse", "--verify", "HEAD"])
         .current_dir(checkout)
@@ -417,25 +444,50 @@ fn engine_commit(checkout: &Path) -> Result<String> {
     }
 }
 
+pub(crate) fn checkout() -> Result<PathBuf> {
+    locate_checkout(&env::current_dir()?, &env::current_exe()?)
+        .context("run xtask from the engine source checkout")
+}
+
+fn locate_checkout(cwd: &Path, executable: &Path) -> Option<PathBuf> {
+    cwd.ancestors()
+        .chain(executable.parent().into_iter().flat_map(Path::ancestors))
+        .find(|path| {
+            path.join("Cargo.toml").is_file()
+                && path.join("project.ron").is_file()
+                && path.join("xtask/Cargo.toml").is_file()
+                && path.join("crates/engine_project/Cargo.toml").is_file()
+        })
+        .map(Path::to_path_buf)
+}
+
 fn build_runtime(checkout: &Path) -> Result<PathBuf> {
+    let [runtime] = build_release(
+        checkout,
+        &[
+            "--package",
+            "engine_runtime",
+            "--features",
+            "export-launcher",
+        ],
+        [RUNTIME_BIN],
+    )?;
+    Ok(runtime)
+}
+
+pub(crate) fn build_release<const N: usize>(
+    checkout: &Path,
+    selection: &[&str],
+    binaries: [&str; N],
+) -> Result<[PathBuf; N]> {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let mut command = Command::new(cargo);
     command
         .current_dir(checkout)
-        .args([
-            "build",
-            "--locked",
-            "--release",
-            "--package",
-            "engine_runtime",
-            "--bin",
-            RUNTIME_BIN,
-            "--features",
-            "export-launcher",
-            "--target",
-            TARGET,
-            "--message-format=json",
-        ])
+        .args(["build", "--locked", "--release", "--target", TARGET])
+        .args(selection)
+        .args(binaries.iter().flat_map(|bin| ["--bin", *bin]))
+        .arg("--message-format=json")
         .stdout(Stdio::piped());
     if TARGET.contains("-apple-darwin") {
         command.env("MACOSX_DEPLOYMENT_TARGET", "14.2");
@@ -443,30 +495,36 @@ fn build_runtime(checkout: &Path) -> Result<PathBuf> {
     if TARGET.contains("-windows-msvc") {
         static_windows_crt(&mut command);
     }
-    let mut cargo = command
-        .spawn()
-        .context("building the release runtime for export")?;
+    let mut cargo = command.spawn().context("building release binaries")?;
     let output = cargo
         .stdout
         .take()
         .context("capturing Cargo build output")?;
-    let mut executable = None;
+    let mut executables: [Option<PathBuf>; N] = std::array::from_fn(|_| None);
     for line in BufReader::new(output).lines() {
         let line = line?;
         let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
             eprintln!("{line}");
             continue;
         };
-        if message["reason"] == "compiler-artifact" && message["target"]["name"] == RUNTIME_BIN {
-            executable = message["executable"].as_str().map(PathBuf::from);
+        if message["reason"] == "compiler-artifact"
+            && let Some(index) = binaries
+                .iter()
+                .position(|bin| message["target"]["name"] == *bin)
+            && let Some(path) = message["executable"].as_str()
+        {
+            executables[index] = Some(PathBuf::from(path));
         } else if message["reason"] == "compiler-message"
             && let Some(diagnostic) = message["message"]["rendered"].as_str()
         {
             eprint!("{diagnostic}");
         }
     }
-    ensure!(cargo.wait()?.success(), "the release runtime build failed");
-    executable.context("Cargo did not report an export runtime executable")
+    ensure!(cargo.wait()?.success(), "the release build failed");
+    for (binary, path) in binaries.into_iter().zip(&executables) {
+        ensure!(path.is_some(), "Cargo did not report a {binary} executable");
+    }
+    Ok(executables.map(|path| path.expect("each release executable was reported")))
 }
 
 fn static_windows_crt(command: &mut Command) {
@@ -497,7 +555,7 @@ fn static_windows_crt(command: &mut Command) {
     }
 }
 
-fn utc_date(now: SystemTime) -> Result<String> {
+pub(crate) fn utc_date(now: SystemTime) -> Result<String> {
     let mut days = now.duration_since(UNIX_EPOCH)?.as_secs() / 86_400;
     let leap = |year: u64| {
         year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
@@ -532,7 +590,7 @@ fn utc_date(now: SystemTime) -> Result<String> {
     Ok(format!("{year:04}-{month:02}-{:02}", days + 1))
 }
 
-fn app_info(id: &str, name: &str) -> String {
+pub(crate) fn app_info(executable: &str, identifier: &str, name: &str) -> String {
     // The validated ID is ASCII, but the display name is arbitrary text.
     let name = name
         .replace('&', "&amp;")
@@ -544,9 +602,9 @@ fn app_info(id: &str, name: &str) -> String {
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>{id}</string>
+  <string>{executable}</string>
   <key>CFBundleIdentifier</key>
-  <string>engine.export.{id}</string>
+  <string>{identifier}</string>
   <key>CFBundleName</key>
   <string>{name}</string>
   <key>CFBundleDisplayName</key>

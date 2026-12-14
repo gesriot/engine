@@ -13,6 +13,7 @@ members = [
     "crates/engine_localization",
     "crates/engine_ui",
     "crates/engine_ui_egui",
+    "crates/engine_launch",
     "crates/engine_editor",
     "crates/engine_runtime",
     "xtask",
@@ -35,6 +36,7 @@ engine_physics = { path = "crates/engine_physics" }
 engine_game = { path = "crates/engine_game" }
 engine_gameplay = { path = "crates/engine_gameplay" }
 engine_project = { path = "crates/engine_project" }
+engine_launch = { path = "crates/engine_launch" }
 engine_localization = { path = "crates/engine_localization" }
 engine_ui = { path = "crates/engine_ui" }
 engine_ui_egui = { path = "crates/engine_ui_egui" }

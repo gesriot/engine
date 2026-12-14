@@ -2,7 +2,49 @@
 
 A 3D game engine project in Rust. See the [development plan](Plan.md).
 
-## Run the editor
+## Переносимая сборка / Portable build
+
+Собрать на целевой ОС из корня репозитория:
+
+```sh
+cargo run --locked -p xtask -- dist --out dist --zip
+```
+
+Перенеси **всю** папку `engine-<commit>-<target>` или распакуй архив на
+другом компьютере. Клон, Rust и интернет для запуска не нужны. На Windows
+открой `engine_editor.exe` или `engine_runtime.exe`; на macOS 14.2+
+открой `EngineEditor.app` или `EngineRuntime.app`. Не отделяй их от
+`projects/`: там лежат Engine Demo и Alderbrook. На macOS перенеси
+папку на диск и открывай приложение из неё, а не из предпросмотра архива.
+
+Без аргументов редактор показывает проекты пакета и недавние проекты.
+В рантайме один найденный проект открывается сразу, из нескольких можно
+выбрать. В редакторе **File → Open Project… / New Project… / Recent**
+переключает проекты. В Linux нативный выбор папки использует `zenity`
+или `kdialog`; без них на стартовом экране можно ввести путь. Можно передать `--project PATH` или перетащить папку
+проекта либо `project.ron` на Windows-программу. В терминале
+`engine_runtime --check` проверяет оба проекта пакета без окна даже из
+другой рабочей директории. В интерактивном cmd можно дождаться
+кода выхода через `start /wait "" engine_runtime.exe --check`.
+На macOS для CLI запусти
+`EngineRuntime.app/Contents/MacOS/engine_runtime --check`.
+
+Сохранённые в редакторе сцены и ассеты остаются в `projects/…`. Игровые
+слоты и настройки используют [системные каталоги проекта](#open-or-create-a-project),
+как и экспорт игры. `runtime.log` лежит в каталоге данных проекта,
+`editor.log` и недавние проекты в общем каталоге настроек `Gesriot/Engine`
+(Windows: `%APPDATA%`, macOS: `~/Library/Application Support/`, Linux:
+`$XDG_CONFIG_HOME` или `~/.config/`). Предыдущие логи имеют суффикс `.prev.log`.
+
+Пакет не подписан. Открывай только сборку из доверенного источника.
+Если срабатывает SmartScreen, открой **More info → Run anyway**, если
+это разрешено политикой ПК. На macOS воспользуйся **Privacy & Security →
+Open Anyway** для конкретного приложения, если кнопка доступна.
+Не отключай системную защиту. Размеры пакета и архива записаны в его
+`README.txt`; для пересборки существующего пакета нужен `--force` и
+маркер прежней сборки.
+
+## Run the editor from source
 
 Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics session. On Linux, use X11 or Wayland with a working Vulkan or OpenGL driver. Building the audio backend requires ALSA development headers and pkg-config (for example, `libasound2-dev pkg-config` on Debian); running headless tests does not require an audio device.
 
@@ -10,7 +52,7 @@ Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics sess
 cargo run --locked -p engine_editor
 ```
 
-The editor opens the engine demo project. To start an empty scene with the reference grid, click **New**. Drag the dock dividers to resize the panels, then create a primitive in Hierarchy to see it in Viewport.
+A development launch from the checkout’s `target/` opens the engine demo project. To start an empty scene with the reference grid, click **New**. Drag the dock dividers to resize the panels, then create a primitive in Hierarchy to see it in Viewport.
 
 - Hold the right mouse button over **Viewport** to enter flight mode. Move the mouse to look around, use **W/A/S/D** to move relative to the view and **Q/E** to move down/up. Release the button to leave flight mode.
 - Hover over **Viewport** and scroll with the mouse wheel or trackpad to move along the viewing direction without entering flight mode.

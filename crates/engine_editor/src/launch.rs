@@ -1,17 +1,20 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail, ensure};
-use engine_project::Project;
+use engine_project::{Project, ProjectResolution};
 
-const USAGE: &str = "\
-Usage: engine_editor [--project DIR]
+pub(crate) const USAGE: &str = "\
+Usage: engine_editor [[--project] DIR|project.ron]
        engine_editor --new-project DIR --name NAME [--id ID]
-       engine_editor [--project DIR] --generate-item-icon ID
+       engine_editor [[--project] DIR|project.ron] --generate-item-icon ID
        engine_editor --help";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Launch {
-    Demo,
+    Auto,
     Project(PathBuf),
     NewProject {
         directory: PathBuf,
@@ -60,6 +63,9 @@ impl Launch {
                 Some("--id") => {
                     set_option(&mut id, text_value(&mut args, "--id")?, "--id")?;
                 }
+                _ if !flag.as_encoded_bytes().starts_with(b"-") && !flag.is_empty() => {
+                    set_option(&mut project, flag, "project path")?;
+                }
                 _ => bail!("unknown editor argument {flag:?}\n{USAGE}"),
             }
         }
@@ -84,29 +90,30 @@ impl Launch {
                 id,
             });
         }
-        Ok(project.map_or(Self::Demo, |path| Self::Project(path.into())))
+        Ok(project.map_or(Self::Auto, |path| Self::Project(path.into())))
     }
+}
 
-    pub(crate) fn open(self) -> Result<Option<Project>> {
-        let project = match self {
-            Self::Help => {
-                println!("{USAGE}");
-                return Ok(None);
-            }
-            Self::Demo => Project::open_demo()?,
-            Self::Project(path) => Project::open(path)?,
-            Self::GenerateItemIcon { project, .. } => match project {
-                Some(path) => Project::open(path)?,
-                None => Project::open_demo()?,
-            },
-            Self::NewProject {
-                directory,
-                name,
-                id,
-            } => Project::create(directory, &name, id.as_deref())?,
-        };
-        Ok(Some(project))
-    }
+/// Open a selected project without launching interactive UI. The editor only
+/// uses the packaged list directly for a headless command with one candidate.
+pub(crate) fn open_project(path: &Path) -> Result<Project> {
+    Project::open(path).with_context(|| format!("opening project {}", path.display()))
+}
+
+pub(crate) fn open_for_icon(resolved: ProjectResolution) -> Result<Project> {
+    let path = match resolved {
+        ProjectResolution::Explicit(path)
+        | ProjectResolution::Adjacent(path)
+        | ProjectResolution::Checkout(path)
+        | ProjectResolution::Recent(path) => path,
+        ProjectResolution::Packaged(mut paths) if paths.len() == 1 => {
+            paths.pop().context("missing packaged project")?
+        }
+        ProjectResolution::Packaged(_) | ProjectResolution::Choose => {
+            bail!("choose the project for --generate-item-icon with --project DIR");
+        }
+    };
+    open_project(&path)
 }
 
 fn flag_value(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<OsString> {
@@ -137,7 +144,7 @@ mod tests {
 
     #[test]
     fn project_flags_preserve_unicode_and_spaces() -> Result<()> {
-        assert_eq!(parse(&[])?, Launch::Demo);
+        assert_eq!(parse(&[])?, Launch::Auto);
         assert_eq!(parse(&["--help"])?, Launch::Help);
         assert_eq!(
             parse(&[
@@ -153,6 +160,14 @@ mod tests {
         );
         assert_eq!(
             parse(&["--project", "Город с мостом"])?,
+            Launch::Project("Город с мостом".into())
+        );
+        assert_eq!(
+            parse(&["Город с мостом/project.ron"])?,
+            Launch::Project("Город с мостом/project.ron".into())
+        );
+        assert_eq!(
+            parse(&["Город с мостом"])?,
             Launch::Project("Город с мостом".into())
         );
         assert_eq!(
@@ -174,12 +189,28 @@ mod tests {
     }
 
     #[test]
+    fn headless_icon_resolves_a_manifest_and_does_not_require_a_chooser() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path().join("Проект игры"), "Game", None)?;
+        let opened = open_for_icon(ProjectResolution::Explicit(
+            project.root().join("project.ron"),
+        ))?;
+        assert_eq!(opened.root(), project.root());
+        let opened = open_for_icon(ProjectResolution::Packaged(vec![project.root().into()]))?;
+        assert_eq!(opened.root(), project.root());
+        assert!(open_for_icon(ProjectResolution::Choose).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn invalid_project_flags_are_reported_before_open_or_creation() {
         for (args, expected) in [
             (&["--project"][..], "requires a value"),
             (&["--new-project", "here"][..], "requires --name"),
             (&["--id", "hi"][..], "require --new-project"),
             (&["--project", "a", "--project", "b"][..], "more than once"),
+            (&["--project", "a", "b"][..], "more than once"),
+            (&["a", "b"][..], "more than once"),
             (
                 &["--project", "a", "--new-project", "b", "--name", "Hi"][..],
                 "mutually exclusive",

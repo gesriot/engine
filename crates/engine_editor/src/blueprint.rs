@@ -235,6 +235,10 @@ impl Document {
 }
 
 impl BlueprintEditor {
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.document.as_ref().is_some_and(|doc| doc.dirty)
+    }
+
     pub(crate) fn request(&mut self, root: &Path, request: OpenRequest) {
         if matches!(
             (&request, &self.document),

@@ -376,7 +376,7 @@ fn symlink_escapes_and_scaffold_conflicts_leave_existing_data_alone() -> Result<
 
 #[test]
 fn default_demo_is_a_valid_repository_project() -> Result<()> {
-    let demo = Project::open_demo()?;
+    let demo = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
     assert_eq!(demo.name(), "Engine Demo");
     assert_eq!(demo.id(), "engine-demo");
     assert_eq!(demo.startup_scene().to_string(), "scenes/main.ron");
@@ -394,7 +394,7 @@ fn new_and_demo_projects_ship_with_the_standard_actions() -> anyhow::Result<()> 
     assert_eq!(project.actions(), &engine_core::ActionMap::default());
     let manifest = fs::read_to_string(dir.path().join("project.ron"))?;
     assert!(manifest.contains("actions:"));
-    let demo = Project::open_demo()?;
+    let demo = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
     assert_eq!(demo.actions().axes(), project.actions().axes());
     let mut expected = project.actions().buttons().clone();
     for (name, key) in [

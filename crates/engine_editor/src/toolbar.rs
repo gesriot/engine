@@ -6,6 +6,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use egui::{Button, Id, Modal, Ui};
 use engine_assets::AssetPath;
+use engine_project::RecentProject;
 use engine_scene::{PrefabAsset, SceneFile, Uuid};
 
 use crate::{
@@ -16,6 +17,14 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct Toolbar {
     dialog: Option<Dialog>,
+    recent_projects: Vec<RecentProject>,
+    project_request: Option<ProjectRequest>,
+}
+
+pub(crate) enum ProjectRequest {
+    OpenFolder,
+    NewProject,
+    Recent(PathBuf),
 }
 
 pub(crate) enum Action {
@@ -56,6 +65,50 @@ enum Dialog {
 impl Toolbar {
     pub(crate) fn modal_open(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    pub(crate) fn set_recent_projects(&mut self, projects: Vec<RecentProject>) {
+        self.recent_projects = projects;
+    }
+
+    pub(crate) fn take_project_request(&mut self) -> Option<ProjectRequest> {
+        self.project_request.take()
+    }
+
+    pub(crate) fn file_menu(&mut self, ui: &mut Ui, state: &EditorState, input_allowed: bool) {
+        ui.add_enabled_ui(input_allowed && !self.modal_open(), |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("Open Project…").clicked() {
+                        self.project_request = Some(ProjectRequest::OpenFolder);
+                        ui.close();
+                    }
+                    if ui.button("New Project…").clicked() {
+                        self.project_request = Some(ProjectRequest::NewProject);
+                        ui.close();
+                    }
+                    ui.menu_button("Recent", |ui| {
+                        if self.recent_projects.is_empty() {
+                            ui.weak("No recent projects");
+                        }
+                        for recent in &self.recent_projects {
+                            let current = state
+                                .project()
+                                .is_some_and(|project| project.root() == recent.root.as_path());
+                            if ui
+                                .add_enabled(!current, Button::new(recent.name.as_str()))
+                                .on_hover_text(recent.root.display().to_string())
+                                .clicked()
+                            {
+                                self.project_request =
+                                    Some(ProjectRequest::Recent(recent.root.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            });
+        });
     }
 
     pub(crate) fn buttons(
@@ -181,7 +234,7 @@ impl Toolbar {
             } => {
                 let response = Modal::new(Id::new("scene-save-as")).show(ctx, |ui| {
                     ui.heading("Save As");
-                    ui.label("Path relative to assets/");
+                    ui.label("Path relative to the project asset folder");
                     let field = ui.add(egui::TextEdit::singleline(&mut input).desired_width(280.0));
                     let enter = (field.has_focus() || field.lost_focus())
                         && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -249,7 +302,7 @@ impl Toolbar {
             } => {
                 let response = Modal::new(Id::new("create-prefab")).show(ctx, |ui| {
                     ui.heading("Create Prefab");
-                    ui.label("Path relative to assets/");
+                    ui.label("Path relative to the project asset folder");
                     let field = ui.add(egui::TextEdit::singleline(&mut input).desired_width(280.0));
                     let enter = (field.has_focus() || field.lost_focus())
                         && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -415,7 +468,7 @@ pub(crate) fn disk_path(root: &Path, address: &AssetPath, must_exist: bool) -> R
         .with_context(|| format!("opening {}", parent.display()))?;
     ensure!(
         parent.starts_with(&root),
-        "scene path escapes assets/: {}",
+        "scene path escapes the project asset folder: {}",
         target.display()
     );
     let target = parent.join(target.file_name().context("scene path has no filename")?);

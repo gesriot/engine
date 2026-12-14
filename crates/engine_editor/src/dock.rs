@@ -20,7 +20,7 @@ use crate::{
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
-    toolbar::Toolbar,
+    toolbar::{ProjectRequest, Toolbar},
     waypoints,
 };
 
@@ -353,6 +353,29 @@ impl EditorDock {
             .record(frame, simulation, render, stats, entities);
     }
 
+    pub(crate) fn set_recent_projects(&mut self, projects: Vec<engine_project::RecentProject>) {
+        self.toolbar.set_recent_projects(projects);
+    }
+
+    pub(crate) fn take_project_request(&mut self) -> Option<ProjectRequest> {
+        self.toolbar.take_project_request()
+    }
+
+    pub(crate) fn prepare_project_change(
+        &mut self,
+        editor: &mut EditorState,
+    ) -> anyhow::Result<bool> {
+        // A scene edit may still be in a coalesced pointer gesture and not yet
+        // dirty. Complete it before confirming a switch or editor shutdown.
+        editor.finish_terrain_stroke();
+        self.gizmo.suspend(editor)?;
+        editor.finish_edit()?;
+        Ok(editor.is_dirty()
+            || self.blueprint.is_dirty()
+            || self.dialogue.is_dirty()
+            || editor.items.is_dirty())
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -365,6 +388,8 @@ impl EditorDock {
         editor.reconcile_selection();
         let action = egui::Panel::top(Id::new("toolbar"))
             .show(ui, |ui| {
+                self.toolbar
+                    .file_menu(ui, editor, !self.game_capture && !flying);
                 self.toolbar.buttons(
                     ui,
                     editor,
@@ -1343,6 +1368,41 @@ mod tests {
                 .height
         );
         assert!(!state.is_dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn portable_scene_saves_and_project_replacement_checks_edited_documents() -> anyhow::Result<()>
+    {
+        use engine_core::logging::LogBuffer;
+        use engine_project::Project;
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let first = Project::create(temp.path().join("projects/demo"), "Demo", None)?;
+        let other = Project::create(temp.path().join("projects/village"), "Village", None)?;
+        let other_path = other.startup_scene_path().to_path_buf();
+        let other_bytes = fs::read(&other_path)?;
+        let scene_path = first.startup_scene_path().to_path_buf();
+        let original = fs::read(&scene_path)?;
+        let mut state = EditorState::open_project(first, LogBuffer::new(4))?;
+        let mut dock = EditorDock::default();
+        assert!(!dock.prepare_project_change(&mut state)?);
+        state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+        assert!(dock.prepare_project_change(&mut state)?);
+
+        dock.toolbar.show_dialogs(
+            &egui::Context::default(),
+            &mut state,
+            Some(crate::toolbar::Action::Save),
+        );
+        assert!(!dock.prepare_project_change(&mut state)?);
+        assert_ne!(fs::read(scene_path)?, original);
+        assert_eq!(fs::read(other_path)?, other_bytes);
+        assert!(!temp.path().join("assets").exists());
+
+        state.items.open(state.assets.root(), None);
+        assert!(dock.prepare_project_change(&mut state)?);
         Ok(())
     }
 

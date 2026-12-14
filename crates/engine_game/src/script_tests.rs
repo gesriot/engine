@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    path::Path,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -24,6 +25,12 @@ use tracing::Level;
 use tracing_subscriber::prelude::*;
 
 use crate::Simulation;
+
+fn demo_project() -> Result<engine_project::Project> {
+    Ok(engine_project::Project::open(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    )?)
+}
 
 const FRAME: Duration = Duration::from_millis(10);
 const FIXED_FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -938,7 +945,7 @@ fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
             end,
         }"#,
     )?;
-    let project = engine_project::Project::open_demo()?;
+    let project = demo_project()?;
     let slots = engine_gameplay::SlotStore::new(
         fixture.directory.path().join("saves"),
         project.id().into(),
@@ -997,7 +1004,7 @@ fn demo_test_storage_does_not_create_or_modify_system_user_files() -> Result<()>
     }
 
     let mut fixture = Fixture::new()?;
-    let project = engine_project::Project::open_demo()?;
+    let project = demo_project()?;
     let snapshot = || -> io::Result<Stamp> {
         let mut entries = Stamp::new();
         stamp(project.data_dir(), &mut entries)?;

@@ -234,6 +234,10 @@ impl ItemDocument {
 }
 
 impl ItemsInspector {
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.document.as_ref().is_some_and(ItemDocument::dirty)
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.document.is_some() || self.status.is_some()
     }

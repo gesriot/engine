@@ -1,5 +1,7 @@
 //! Native editor window with one docked viewport.
 
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod asset_browser;
 mod blueprint;
 mod camera;
@@ -30,6 +32,7 @@ mod waypoints;
 use std::{
     env,
     num::NonZeroU64,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
     time::{Duration, Instant},
@@ -38,7 +41,12 @@ use std::{
 use anyhow::{Context, Result};
 use camera::{CameraDrag, CameraInput, CameraZoom, EditorCamera};
 use dock::{DragMode, EditorDock, ViewportInput};
-use engine_core::{InputState, Key, Time, logging};
+use engine_core::{
+    InputState, Key, Time,
+    logging::{self, LogBuffer},
+};
+use engine_launch::{Choice, StartupMode};
+use engine_project::{Project, ProjectResolution, RecentProject, resolve_project};
 use engine_render::{
     GpuContext, PbrFrame, PbrRenderer, PickingRay, RenderError, RenderStats, RenderTimings,
     ViewportCamera, ViewportTarget, WindowSurface,
@@ -47,12 +55,14 @@ use engine_scripting::GameUiMode;
 use glam::{Mat4, Vec2, Vec3};
 use launch::Launch;
 use state::{EditorMode, EditorState};
+use toolbar::ProjectRequest;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
+    platform::run_on_demand::EventLoopExtRunOnDemand as _,
     window::{CursorGrabMode, Window, WindowAttributes, WindowId},
 };
 
@@ -231,6 +241,58 @@ impl EditorWindow {
             cursor_grabbed: false,
             warned_grab: false,
         })
+    }
+
+    fn confirm_close_project(&mut self, state: &mut EditorState) -> Result<bool> {
+        self.reset_gameplay_focus();
+        self.cancel_navigation();
+        let dirty = self.dock.prepare_project_change(state)?;
+        Ok(!dirty || engine_launch::confirm_discard(Some(self.window.as_ref())))
+    }
+
+    fn report_project_error(&self, error: &anyhow::Error) {
+        tracing::error!(error = %format_args!("{error:#}"), "Project operation failed");
+        engine_launch::show_error(
+            Some(self.window.as_ref()),
+            "Engine Editor",
+            &format!("{error:#}"),
+        );
+    }
+
+    fn reset_project(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        state: &EditorState,
+        theme: &engine_ui::UiTheme,
+        fonts: &[(String, Vec<u8>)],
+        recent_projects: Vec<RecentProject>,
+        parallel_culling_ready: bool,
+    ) {
+        self.dock = EditorDock::default();
+        self.dock.set_recent_projects(recent_projects);
+        if !parallel_culling_ready {
+            self.dock.start_with_serial_culling();
+        }
+        self.renderer.clear_non_builtin();
+        self.asset_cache_revision = state.asset_cache_revision();
+        self.game_ui = game_ui::GameUi::new(
+            &self.window,
+            event_loop,
+            &self.gpu,
+            wgpu::TextureFormat::Rgba8Unorm,
+            state.asset_browser.root(),
+        );
+        self.game_ui.configure(theme, fonts);
+        self.keys.release_all();
+        self.shift_down = false;
+        self.camera = EditorCamera::default();
+        self.last_pivot_distance = camera::default_pivot_distance();
+        self.last_pick_frame = None;
+        self.viewport_rect = None;
+        self.pointer_pixels = None;
+        self.title = state.title();
+        self.window.set_title(&self.title);
+        self.window.request_redraw();
     }
 
     fn drawable(&self) -> bool {
@@ -823,6 +885,7 @@ struct EditorApp {
     state: EditorState,
     ui_theme: engine_ui::UiTheme,
     ui_fonts: Vec<(String, Vec<u8>)>,
+    recent_projects: Vec<RecentProject>,
     window: Option<EditorWindow>,
     error: Option<anyhow::Error>,
     parallel_culling_ready: bool,
@@ -830,6 +893,56 @@ struct EditorApp {
 }
 
 impl EditorApp {
+    fn project_action(&mut self, event_loop: &ActiveEventLoop, request: ProjectRequest) {
+        let Some(window) = self.window.as_mut() else {
+            return;
+        };
+        let result = (|| -> Result<()> {
+            if !window.confirm_close_project(&mut self.state)? {
+                return Ok(());
+            }
+            let parent = Some(window.window.as_ref());
+            let project = match request {
+                ProjectRequest::OpenFolder => engine_launch::pick_project_folder(parent)
+                    .as_deref()
+                    .map(launch::open_project)
+                    .transpose()?,
+                ProjectRequest::NewProject => engine_launch::create_project(parent)?,
+                ProjectRequest::Recent(root) => Some(launch::open_project(&root)?),
+            };
+            let Some(project) = project else {
+                return Ok(());
+            };
+            if self
+                .state
+                .project()
+                .is_some_and(|open| open.root() == project.root())
+            {
+                return Ok(());
+            }
+
+            // Keep the old project active if the replacement cannot be read.
+            let (state, ui_theme, ui_fonts) = load_editor(project, self.state.logs.clone())?;
+            self.state.stop();
+            self.state = state;
+            self.ui_theme = ui_theme;
+            self.ui_fonts = ui_fonts;
+            self.recent_projects = remember_open_project(&self.state);
+            window.reset_project(
+                event_loop,
+                &self.state,
+                &self.ui_theme,
+                &self.ui_fonts,
+                self.recent_projects.clone(),
+                self.parallel_culling_ready,
+            );
+            Ok(())
+        })();
+        if let Err(error) = result {
+            window.report_project_error(&error);
+        }
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, failure: WindowFailure) {
         if self.error.is_some() {
             return;
@@ -874,6 +987,9 @@ impl ApplicationHandler for EditorApp {
             ) {
                 Ok(mut window) => {
                     window.game_ui.configure(&self.ui_theme, &self.ui_fonts);
+                    window
+                        .dock
+                        .set_recent_projects(self.recent_projects.clone());
                     if !self.parallel_culling_ready {
                         window.dock.start_with_serial_culling();
                     }
@@ -972,11 +1088,12 @@ impl ApplicationHandler for EditorApp {
             let _ = window.egui_winit.on_window_event(&window.window, &event);
         }
         match event {
-            WindowEvent::CloseRequested | WindowEvent::Destroyed => {
-                window.reset_gameplay_focus();
-                window.cancel_navigation();
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => match window.confirm_close_project(&mut self.state) {
+                Ok(true) => event_loop.exit(),
+                Ok(false) => {}
+                Err(error) => window.report_project_error(&error),
+            },
+            WindowEvent::Destroyed => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 // A queued Win32 WM_SIZE can describe a client rect that has
                 // already changed. Keep the zero-size minimize signal, but use
@@ -1106,6 +1223,8 @@ impl ApplicationHandler for EditorApp {
                     window.redraw(event_loop, &mut self.state, self.gpu_loss.as_ref())
                 {
                     self.fail(event_loop, error);
+                } else if let Some(request) = window.dock.take_project_request() {
+                    self.project_action(event_loop, request);
                 }
             }
             _ => {}
@@ -1149,26 +1268,19 @@ impl ApplicationHandler for EditorApp {
     }
 }
 
-fn run() -> Result<()> {
-    let launch = Launch::parse(env::args_os().skip(1))?;
-    let generate_icon = match &launch {
-        Launch::GenerateItemIcon { id, .. } => Some(id.clone()),
-        _ => None,
-    };
-    let log_buffer = logging::install(512).context("installing tracing")?;
-    let Some(project) = launch.open()? else {
-        return Ok(());
-    };
+fn log_project_open(project: &Project) {
     tracing::info!(
         project_root = %project.root().display(),
         user_data_dir = %project.data_dir().display(),
         user_config_dir = %project.config_dir().display(),
         "Opening project"
     );
-    if let Some(id) = generate_icon {
-        inspector::items::generate_cli(&project, &id)?;
-        return Ok(());
-    }
+}
+
+type EditorProject = (EditorState, engine_ui::UiTheme, Vec<(String, Vec<u8>)>);
+
+fn load_editor(project: Project, logs: LogBuffer) -> Result<EditorProject> {
+    log_project_open(&project);
     let ui_report = engine_localization::validate_project_ui(
         project.root(),
         project.languages(),
@@ -1179,8 +1291,104 @@ fn run() -> Result<()> {
         tracing::error!(%problem, "Terrain validation");
     }
     let (ui_theme, ui_fonts, _) = engine_localization::load_theme(project.root());
-    let mut state = EditorState::open_project(project, log_buffer)?;
+    let mut state = EditorState::open_project(project, logs)?;
     state.enable_audio();
+    Ok((state, ui_theme, ui_fonts))
+}
+
+fn recent_projects() -> Vec<RecentProject> {
+    engine_project::load_recent_projects().unwrap_or_else(|error| {
+        tracing::warn!(%error, "Could not read recent projects");
+        Vec::new()
+    })
+}
+
+fn remember_open_project(state: &EditorState) -> Vec<RecentProject> {
+    if let Some(project) = state.project()
+        && let Err(error) = engine_project::remember_project(project)
+    {
+        tracing::warn!(%error, "Could not update recent projects");
+    }
+    recent_projects()
+}
+
+fn open_startup_project(
+    launch: Launch,
+    executable: &Path,
+    recents: &[RecentProject],
+    event_loop: &mut EventLoop<()>,
+) -> Result<Option<Project>> {
+    match launch {
+        Launch::NewProject {
+            directory,
+            name,
+            id,
+        } => return Ok(Some(Project::create(directory, &name, id.as_deref())?)),
+        Launch::Project(path) => return Ok(Some(launch::open_project(&path)?)),
+        Launch::Auto => {}
+        // These actions return before the event loop is created.
+        Launch::Help | Launch::GenerateItemIcon { .. } => {
+            unreachable!("headless launches do not open the startup chooser")
+        }
+    }
+    let packaged = match resolve_project(None, executable, recents) {
+        ProjectResolution::Explicit(path)
+        | ProjectResolution::Adjacent(path)
+        | ProjectResolution::Checkout(path)
+        | ProjectResolution::Recent(path) => return Ok(Some(launch::open_project(&path)?)),
+        ProjectResolution::Packaged(paths) => paths,
+        ProjectResolution::Choose => Vec::new(),
+    };
+    let packaged: Vec<_> = packaged
+        .into_iter()
+        .map(|root| {
+            let label = Project::open(&root).map_or_else(
+                |_| root.display().to_string(),
+                |project| project.name().into(),
+            );
+            Choice { root, label }
+        })
+        .collect();
+    let recent: Vec<_> = recents
+        .iter()
+        .map(|item| Choice {
+            root: item.root.clone(),
+            label: item.name.clone(),
+        })
+        .collect();
+    engine_launch::choose_project(event_loop, StartupMode::Editor, &packaged, &recent)
+        .context("selecting an editor project")
+}
+
+fn run(log_path: &mut Option<PathBuf>, console: bool) -> Result<()> {
+    let launch = Launch::parse(env::args_os().skip(1))?;
+    if launch == Launch::Help {
+        println!("{}", launch::USAGE);
+        return Ok(());
+    }
+    let log_dir = engine_project::engine_config_dir().context("locating engine settings")?;
+    *log_path = Some(log_dir.join("editor.log"));
+    let file = engine_launch::open_rotating_log(&log_dir, "editor")
+        .context("opening the editor log file")?;
+    let log_buffer =
+        logging::install_file_and_console(512, file, console).context("installing tracing")?;
+    let executable = env::current_exe().context("locating the editor executable")?;
+    let recents = recent_projects();
+    if let Launch::GenerateItemIcon { project, id } = launch {
+        let project =
+            launch::open_for_icon(resolve_project(project.as_deref(), &executable, &recents))?;
+        log_project_open(&project);
+        return inspector::items::generate_cli(&project, &id);
+    }
+
+    let mut event_loop = EventLoop::new().context("creating the window event loop")?;
+    let Some(project) = open_startup_project(launch, &executable, &recents, &mut event_loop)?
+    else {
+        tracing::info!("Project selection cancelled");
+        return Ok(());
+    };
+    let (state, ui_theme, ui_fonts) = load_editor(project, log_buffer)?;
+    let recent_projects = remember_open_project(&state);
     let gpu_loss = GpuLossSimulation::from_env();
     let parallel_culling_ready = match engine_render::initialize_culling_workers() {
         Ok(()) => true,
@@ -1189,18 +1397,18 @@ fn run() -> Result<()> {
             false
         }
     };
-    let event_loop = EventLoop::new().context("creating the window event loop")?;
     let mut app = EditorApp {
         state,
         ui_theme,
         ui_fonts,
+        recent_projects,
         window: None,
         error: None,
         parallel_culling_ready,
         gpu_loss,
     };
     event_loop
-        .run_app(&mut app)
+        .run_app_on_demand(&mut app)
         .context("running the window loop")?;
     if let Some(error) = app.error {
         return Err(error);
@@ -1210,10 +1418,20 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let console = engine_launch::attach_parent_console();
+    let mut log_path = None;
+    match run(&mut log_path, console) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            tracing::error!(error = %format_args!("{error:#}"), "Engine Editor stopped");
             eprintln!("engine_editor: {error:#}");
+            if !console {
+                let log = log_path.map_or_else(
+                    || "Editor log unavailable".to_owned(),
+                    |path| format!("Editor log: {}", path.display()),
+                );
+                engine_launch::show_error(None, "Engine Editor", &format!("{error:#}\n\n{log}"));
+            }
             ExitCode::FAILURE
         }
     }

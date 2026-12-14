@@ -4,11 +4,18 @@ use std::{
     collections::VecDeque,
     fmt::{self, Write},
     fs::File,
+    io,
     sync::{Arc, Mutex, PoisonError},
 };
 use tracing::{Event, Level, Subscriber, field};
 use tracing_subscriber::{
-    Layer, fmt::MakeWriter, layer::Context, prelude::*, registry::LookupSpan, util::TryInitError,
+    Layer,
+    filter::{LevelFilter, Targets},
+    fmt::{MakeWriter, writer::MakeWriterExt},
+    layer::Context,
+    prelude::*,
+    registry::LookupSpan,
+    util::TryInitError,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,23 +143,38 @@ pub fn install_file(file: File) -> Result<LogBuffer, TryInitError> {
     install_with_writer(0, file)
 }
 
+/// Always keep a file; also mirror the formatted message to the caller's terminal.
+pub fn install_file_and_console(
+    capacity: usize,
+    file: File,
+    console: bool,
+) -> Result<LogBuffer, TryInitError> {
+    if console {
+        install_with_writer(capacity, file.and(io::stdout))
+    } else {
+        install_with_writer(capacity, file)
+    }
+}
+
 fn install_with_writer(
     capacity: usize,
     writer: impl for<'a> MakeWriter<'a> + Send + Sync + 'static,
 ) -> Result<LogBuffer, TryInitError> {
     let buffer = LogBuffer::new(capacity);
+    // Per-target directives are enough for native diagnostics (e.g.
+    // RUST_LOG=engine_ui=debug); keep other targets at INFO by default.
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|value| format!("info,{value}").parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(writer)
                 .with_ansi(false)
-                .with_filter(tracing_subscriber::filter::LevelFilter::INFO),
+                .with_filter(filter.clone()),
         )
-        .with(
-            buffer
-                .clone()
-                .with_filter(tracing_subscriber::filter::LevelFilter::INFO),
-        )
+        .with(buffer.clone().with_filter(filter))
         .try_init()?;
     Ok(buffer)
 }

@@ -223,6 +223,10 @@ pub(crate) struct DialogueEditor {
 }
 
 impl DialogueEditor {
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(Document::dirty)
+    }
+
     pub(crate) fn open(&mut self, project: &Project, address: AssetPath) {
         self.request(
             project,

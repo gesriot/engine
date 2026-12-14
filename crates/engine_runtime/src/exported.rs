@@ -1,4 +1,4 @@
-// The exported game is a separate binary so development keeps its console.
+// The exported game searches for the project inside its export layout.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
-include!("main.rs");
+include!("app.rs");

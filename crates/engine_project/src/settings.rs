@@ -404,6 +404,12 @@ mod tests {
 
     use super::*;
 
+    fn demo_project() -> Result<Project> {
+        Ok(Project::open(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        )?)
+    }
+
     #[test]
     fn bus_gains_persist_reset_and_reject_invalid_values() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -426,7 +432,7 @@ mod tests {
 
     #[test]
     fn missing_and_broken_files_use_defaults_without_overwriting() -> Result<()> {
-        let project = Project::open_demo()?;
+        let project = demo_project()?;
         let config = tempdir()?;
         let path = config.path().join("settings.ron");
         let settings = PlayerSettings::load_at(&project, path.clone());
@@ -443,7 +449,7 @@ mod tests {
 
     #[test]
     fn named_button_and_inverted_axis_persist_and_reset() -> Result<()> {
-        let project = Project::open_demo()?;
+        let project = demo_project()?;
         let config = tempdir()?;
         let path = config.path().join("settings.ron");
         let mut settings = PlayerSettings::load_at(&project, path.clone());
@@ -481,7 +487,7 @@ mod tests {
 
     #[test]
     fn different_button_actions_may_share_a_binding() -> Result<()> {
-        let project = Project::open_demo()?;
+        let project = demo_project()?;
         let config = tempdir()?;
         let path = config.path().join("settings.ron");
         let mut settings = PlayerSettings::load_at(&project, path.clone());
@@ -502,7 +508,7 @@ mod tests {
 
     #[test]
     fn invalid_updates_and_failed_writes_do_not_change_effective_settings() -> Result<()> {
-        let project = Project::open_demo()?;
+        let project = demo_project()?;
         let config = tempdir()?;
         let unusable_path = config.path().join("settings.ron");
         fs::create_dir(&unusable_path)?;

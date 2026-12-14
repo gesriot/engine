@@ -32,6 +32,12 @@ pub enum ProjectError {
         #[source]
         source: Box<ron::error::SpannedError>,
     },
+    #[error("invalid recent projects file {}", dunce::simplified(.path).display())]
+    InvalidRecentProjects {
+        path: PathBuf,
+        #[source]
+        source: Box<ron::error::SpannedError>,
+    },
     #[error("could not encode project manifest")]
     EncodeManifest(#[from] ron::Error),
     #[error("unsupported project manifest version {version} in {}; expected {VERSION}", dunce::simplified(.path).display())]
@@ -58,6 +64,10 @@ pub enum ProjectError {
     ActionMap(#[from] ActionMapError),
     #[error("could not determine the system user-data directory for project {0:?}")]
     UserDirectory(String),
+    #[error("could not determine the engine settings directory")]
+    EngineConfigDirectory,
+    #[error("no development checkout found for executable {}", dunce::simplified(.0).display())]
+    NoDevelopmentCheckout(PathBuf),
     #[error("invalid relative project path: {0}")]
     InvalidPath(PathBuf),
     #[error("path {} resolves outside {}", dunce::simplified(.path).display(), dunce::simplified(.root).display())]
@@ -131,9 +141,18 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn open(dir: impl AsRef<Path>) -> Result<Self, ProjectError> {
-        let root = fs::canonicalize(dir.as_ref())
-            .map_err(|source| io_error("open project directory", dir.as_ref(), source))?;
+    /// Open a project directory or its `project.ron` manifest.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, ProjectError> {
+        let path = path.as_ref();
+        let dir = if path.file_name() == Some(MANIFEST.as_ref()) && !path.is_dir() {
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+        } else {
+            path
+        };
+        let root = fs::canonicalize(dir)
+            .map_err(|source| io_error("open project directory", dir, source))?;
         require_directory(&root)?;
         let manifest_path = canonical_inside(&root.join(MANIFEST), &root)?;
         require_file(&manifest_path)?;
@@ -203,17 +222,13 @@ impl Project {
         })
     }
 
-    /// Open the repository demo, not an unrelated manifest in the current directory.
+    /// Open the repository demo from an executable in the development checkout's `target/`.
     pub fn open_demo() -> Result<Self, ProjectError> {
-        if let Ok(executable) = env::current_exe()
-            && let Some(root) = executable
-                .ancestors()
-                .skip(1)
-                .find(|path| path.join("crates/engine_project/Cargo.toml").is_file())
-        {
-            return Self::open(root);
-        }
-        Self::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        let executable = env::current_exe()
+            .map_err(|source| io_error("locate current executable", Path::new("."), source))?;
+        let root = crate::discovery::development_checkout(&executable)
+            .ok_or_else(|| ProjectError::NoDevelopmentCheckout(executable.clone()))?;
+        Self::open(root)
     }
 
     /// Resolve a scene path relative to the project directory, under its asset root.

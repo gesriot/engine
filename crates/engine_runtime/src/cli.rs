@@ -4,20 +4,20 @@ use anyhow::{Context, Result, bail, ensure};
 use wgpu::PresentMode;
 use winit::dpi::PhysicalSize;
 
-pub(crate) const USAGE: &str = "Usage: engine_runtime [SCENE.ron | --stress N] [--project DIR | --assets DIR] [--frames N] [--stats] [--size WxH] [--present immediate|mailbox|fifo] [--check]\n\
-    --project uses project.ron in DIR; otherwise the engine demo is used.\n\
+pub(crate) const USAGE: &str = "Usage: engine_runtime [PROJECT_DIR | project.ron | SCENE.ron | --stress N] [--project PATH | --assets DIR] [--frames N] [--stats] [--size WxH | --fullscreen] [--present immediate|mailbox|fifo] [--check]\n\
+    --project opens a folder or project.ron. With no argument, look next to the binary, in a checkout or in recent projects.\n\
     --assets is a legacy asset root override; an explicit scene path is then relative to the working directory.\n\
-    --check validates the project manifest, localization and fonts without opening a window.\n\
+    --check validates packaged projects without opening a window. Supply --project to validate just one.\n\
     --stress displays 1–1000000 procedural mesh instances (default window 1920×1080).\n\
     --stats logs FPS and CPU/GPU frame time once a second after 60 presented frames.\n\
     With --frames, report timing statistics after N presented frames (first 60 are warmup).\n\
-    --size WxH requests physical client-area pixels; --present selects a supported presentation mode.\n\
-    Both window overrides require --stats, --frames or --stress.";
-
+    --size WxH requests physical client-area pixels; --fullscreen uses the monitor's resolution.\n\
+    --present selects a supported presentation mode; these overrides require --stats, --frames or --stress.";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BenchmarkWindow {
     pub(crate) size: Option<PhysicalSize<u32>>,
     pub(crate) present: Option<PresentMode>,
+    pub(crate) fullscreen: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,6 +96,11 @@ impl Options {
                     frames = Some(positive_count(args.next(), "--frames")?);
                     continue;
                 }
+                if arg == "--fullscreen" {
+                    ensure!(!benchmark_window.fullscreen, "--fullscreen may be specified only once");
+                    benchmark_window.fullscreen = true;
+                    continue;
+                }
                 if arg == "--size" {
                     ensure!(
                         benchmark_window.size.is_none(),
@@ -116,9 +121,15 @@ impl Options {
                     bail!("unknown option {:?}", arg);
                 }
             }
-            ensure!(!arg.is_empty(), "the scene path cannot be empty");
-            ensure!(scene.is_none(), "expected at most one .ron scene path");
-            scene = Some(arg.into());
+            ensure!(!arg.is_empty(), "the project or scene path cannot be empty");
+            let path = PathBuf::from(arg);
+            if path.is_dir() || path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("project.ron")) {
+                ensure!(project.is_none(), "--project or a positional project may be specified only once");
+                project = Some(path);
+            } else {
+                ensure!(scene.is_none(), "expected at most one .ron scene path");
+                scene = Some(path);
+            }
         }
         ensure!(
             stress.is_none() || scene.is_none(),
@@ -139,11 +150,15 @@ impl Options {
             "--check takes only an optional --project"
         );
         ensure!(
+            !benchmark_window.fullscreen || benchmark_window.size.is_none(),
+            "--fullscreen uses the monitor size and cannot be combined with --size"
+        );
+        ensure!(
             benchmark_window == BenchmarkWindow::default()
                 || stats
                 || frames.is_some()
                 || stress.is_some(),
-            "--size and --present require --stats, --frames or --stress"
+            "--size, --fullscreen and --present require --stats, --frames or --stress"
         );
         Ok(Some(Self {
             check,
@@ -332,6 +347,21 @@ mod tests {
         ] {
             assert!(options(args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn windows_drop_paths_and_borderless_benchmarks() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let parsed = Options::parse([directory.path().as_os_str().to_owned(), "--check".into()])?
+            .context("positional folder")?;
+        assert_eq!(parsed.project.as_deref(), Some(directory.path()));
+        let file = options(&["relocated/project.ron", "--check"])?.context("positional manifest")?;
+        assert_eq!(file.project.as_deref(), Some(Path::new("relocated/project.ron")));
+        let fullscreen = options(&["--stats", "--fullscreen"])?.context("fullscreen workload")?;
+        assert!(fullscreen.benchmark_window.fullscreen);
+        assert!(options(&["--fullscreen"]).is_err());
+        assert!(options(&["--stats", "--fullscreen", "--size", "800x600"]).is_err());
+        Ok(())
     }
 
     #[cfg(unix)]

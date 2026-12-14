@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::{AssetPath, AssetServer};
@@ -18,7 +18,7 @@ mod demo;
 
 #[test]
 fn prefab_demo_fixtures_round_trip_and_p_spawns_a_new_instance_after_the_hook() -> Result<()> {
-    let project = Project::open_demo()?;
+    let project = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
     let root = project.assets_root();
     let (prefabs, source_scene) = demo::build(root)?;
     for (path, expected) in prefabs {

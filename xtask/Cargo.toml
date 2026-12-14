@@ -13,3 +13,4 @@ engine_localization.workspace = true
 engine_project.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
