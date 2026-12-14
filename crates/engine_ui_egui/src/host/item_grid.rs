@@ -1,12 +1,9 @@
-use std::sync::Arc;
-
 use egui::{
-    Align2, Color32, CursorIcon, DragAndDrop, FontId, Id, LayerId, Order, PointerButton, Rect,
-    Sense, Stroke, StrokeKind, pos2, vec2,
+    Align2, Color32, Context, CursorIcon, Event, FontId, Id, Key, LayerId, Order, PointerButton,
+    Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 use engine_ui::{
-    EquipmentOrigin, EquipmentUiSlot, ItemGridItem, ItemTransfer, UiEvent, UiEvents, UiModel,
-    Widget, WidgetId,
+    EquipmentOrigin, EquipmentUiSlot, ItemGridItem, ItemTransfer, UiEvent, UiEvents, WidgetId,
 };
 
 use crate::images::Images;
@@ -20,66 +17,365 @@ struct Drag {
     equip_slot: Option<String>,
 }
 
-pub(super) struct PendingTransfer {
-    drag: Arc<Drag>,
-    target: WidgetId,
-    target_slot: Option<String>,
+impl Drag {
+    fn item<'a>(&self, grids: &[Grid<'a>]) -> Option<&'a ItemGridItem> {
+        let grid = grids.iter().find(|grid| grid.id == self.source)?;
+        let item = grid.cells.item(self.index)?;
+        (item.item_id == self.item_id
+            && item.count == self.count
+            && item.equip_slot == self.equip_slot
+            && grid.cells.same_origin(self.index, self.equipment.as_ref()))
+        .then_some(item)
+    }
+
+    fn transfer(
+        &self,
+        target: &Grid<'_>,
+        cell: Option<usize>,
+        gesture: &str,
+        events: &mut UiEvents,
+    ) -> bool {
+        let Some(target_slot) = target.destination(self, cell) else {
+            return false;
+        };
+        let target_slot = target_slot.map(str::to_owned);
+        let count = if target_slot.is_some() { 1 } else { self.count };
+        tracing::debug!(
+            target: "engine_ui",
+            %gesture,
+            source_widget = kind(self.equipment.is_some()),
+            from = ?self.source,
+            target_widget = target.cells.kind(),
+            to = ?target.id,
+            index = self.index + 1,
+            count,
+            "Item transfer"
+        );
+        events.insert(
+            self.source.clone(),
+            UiEvent::ItemTransfer(Box::new(ItemTransfer {
+                from: self.source.clone(),
+                to: target.id.clone(),
+                index: self.index,
+                count,
+                item_id: self.item_id.clone(),
+                equipment_source: self.equipment.clone(),
+                equipment_target: target_slot,
+            })),
+        );
+        true
+    }
 }
 
-impl PendingTransfer {
-    pub(super) fn deliver(self, model: &UiModel, events: &mut UiEvents) {
-        let source = &self.drag.source;
-        // A model-builder may remove a grid, or change the stack while the
-        // pointer is held down. Never apply a drop from that stale snapshot.
-        let unchanged = model
-            .panels()
-            .iter()
-            .find(|panel| panel.owner == source.owner && panel.id == source.panel)
-            .and_then(|panel| {
-                panel.widgets().iter().find_map(|widget| match widget {
-                    Widget::ItemGrid { id, items, .. }
-                        if id == &source.widget && self.drag.equipment.is_none() =>
-                    {
-                        items.get(self.drag.index)
+fn kind(equipment: bool) -> &'static str {
+    if equipment {
+        "equipment_slots"
+    } else {
+        "item_grid"
+    }
+}
+
+pub(super) struct Grid<'a> {
+    id: WidgetId,
+    cells: Cells<'a>,
+    area: Rect,
+    visible: Rect,
+    layer: LayerId,
+    pitch: Vec2,
+    cell_size: f32,
+    columns: usize,
+}
+
+impl<'a> Grid<'a> {
+    // The first option admits or rejects the transfer. Inventory destinations
+    // don't name a slot; equipment destinations must match the exact slot.
+    fn destination(&self, drag: &Drag, cell: Option<usize>) -> Option<Option<&'a str>> {
+        if drag.source.owner != self.id.owner || drag.source == self.id {
+            return None;
+        }
+        match self.cells {
+            Cells::Inventory(_) => Some(None),
+            Cells::Equipment { .. } => self.cells.target_slot(cell?, drag).map(Some),
+        }
+    }
+
+    fn cell_rect(&self, index: usize) -> Rect {
+        Rect::from_min_size(
+            self.area.min
+                + vec2(
+                    (index % self.columns) as f32 * self.pitch.x,
+                    (index / self.columns) as f32 * self.pitch.y,
+                ),
+            vec2(self.cell_size, self.cell_size),
+        )
+    }
+
+    fn cell_at(&self, pos: Pos2) -> Option<usize> {
+        let offset = pos - self.area.min;
+        let col = (offset.x / self.pitch.x) as usize;
+        let row = (offset.y / self.pitch.y) as usize;
+        let index = row * self.columns + col;
+        let rect = self.cell_rect(index);
+        let caption = self.pitch.y - self.pitch.x;
+        (col < self.columns
+            && index < self.cells.len()
+            && Rect::from_min_max(rect.min, rect.max + vec2(0.0, caption)).contains(pos))
+        .then_some(index)
+    }
+
+    fn pick(&self, index: usize) -> Option<Drag> {
+        let item = self.cells.item(index)?;
+        Some(Drag {
+            source: self.id.clone(),
+            index,
+            item_id: item.item_id.clone(),
+            count: item.count,
+            equipment: self.cells.origin(index),
+            equip_slot: item.equip_slot.clone(),
+        })
+    }
+}
+
+fn hit<'a, 'b>(ctx: &Context, grids: &'a [Grid<'b>], pos: Pos2) -> Option<&'a Grid<'b>> {
+    let layer = ctx.layer_id_at(pos)?;
+    grids
+        .iter()
+        .rev()
+        .find(|grid| grid.layer == layer && grid.visible.contains(pos))
+}
+
+pub(super) enum PointerEvent {
+    Down { pos: Pos2, shift: bool },
+    Move(Pos2),
+    Up(Pos2),
+    Cancel,
+}
+
+impl PointerEvent {
+    pub(super) fn from_event(event: &Event) -> Option<Self> {
+        match *event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            } => Some(Self::Down {
+                pos,
+                shift: modifiers.shift,
+            }),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                ..
+            } => Some(Self::Up(pos)),
+            Event::PointerMoved(pos) => Some(Self::Move(pos)),
+            Event::PointerGone
+            | Event::WindowFocused(false)
+            | Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            } => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+}
+
+struct Press {
+    pos: Pos2,
+    shifted: bool,
+    moved: bool,
+    drag: Option<Drag>,
+}
+
+impl Press {
+    fn motion(&mut self, pos: Pos2) {
+        // The threshold is in logical points, independent of DPI and UI scale.
+        self.moved |= self.pos.distance_sq(pos) >= 6.0 * 6.0;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Interaction {
+    press: Option<Press>,
+    carried: Option<Drag>,
+}
+
+impl Interaction {
+    pub(super) fn active(&self) -> bool {
+        self.press.is_some() || self.carried.is_some()
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        ctx: &Context,
+        grids: &[Grid<'_>],
+        images: &mut Images,
+        input: &[PointerEvent],
+        events: &mut UiEvents,
+    ) -> bool {
+        if self
+            .carried
+            .as_ref()
+            .is_some_and(|drag| drag.item(grids).is_none())
+        {
+            self.carried = None;
+        }
+        if self
+            .press
+            .as_ref()
+            .and_then(|press| press.drag.as_ref())
+            .is_some_and(|drag| drag.item(grids).is_none())
+        {
+            self.press = None;
+        }
+        let mut captured = self.active();
+        // A winit redraw can receive Down, Move, and Up in the same RawInput.
+        // Replay those positions after layout instead of depending on an egui
+        // widget being dragged at the end of the pass, or on grid draw order.
+        for event in input {
+            match *event {
+                PointerEvent::Cancel => *self = Self::default(),
+                PointerEvent::Move(pos) => {
+                    if let Some(press) = &mut self.press {
+                        press.motion(pos);
                     }
-                    Widget::EquipmentSlots {
-                        id, entity, slots, ..
-                    } if id == &source.widget => {
-                        let origin = self.drag.equipment.as_ref()?;
-                        let slot = slots.get(self.drag.index)?;
-                        if *entity != origin.entity || slot.id != origin.slot {
-                            return None;
-                        }
-                        slot.item.as_ref()
-                    }
-                    _ => None,
-                })
-            })
-            .is_some_and(|item| {
-                item.item_id == self.drag.item_id
-                    && item.count == self.drag.count
-                    && self
-                        .target_slot
-                        .as_ref()
-                        .is_none_or(|target| item.equip_slot.as_ref() == Some(target))
-            });
-        if unchanged {
-            events.insert(
-                source.clone(),
-                UiEvent::ItemTransfer(Box::new(ItemTransfer {
-                    from: source.clone(),
-                    to: self.target,
-                    index: self.drag.index,
-                    count: if self.target_slot.is_some() {
-                        1
+                }
+                PointerEvent::Down { pos, shift } => {
+                    let drag = if self.carried.is_some() {
+                        None
                     } else {
-                        self.drag.count
-                    },
-                    item_id: self.drag.item_id.clone(),
-                    equipment_source: self.drag.equipment.clone(),
-                    equipment_target: self.target_slot,
-                })),
+                        hit(ctx, grids, pos).and_then(|grid| grid.pick(grid.cell_at(pos)?))
+                    };
+                    if let Some(drag) = &drag {
+                        tracing::debug!(
+                            target: "engine_ui",
+                            widget = kind(drag.equipment.is_some()),
+                            from = ?drag.source,
+                            index = drag.index + 1,
+                            %shift,
+                            "Item pointer pressed"
+                        );
+                    }
+                    self.press = (drag.is_some() || self.carried.is_some()).then_some(Press {
+                        pos,
+                        shifted: shift,
+                        moved: false,
+                        drag,
+                    });
+                    captured |= self.press.is_some();
+                }
+                PointerEvent::Up(pos) => {
+                    if let Some(mut press) = self.press.take() {
+                        press.motion(pos);
+                        self.release(ctx, grids, pos, press, events);
+                    }
+                }
+            }
+        }
+
+        // Paint the mouse-held stack or click-carried stack above both panels.
+        let drag = self.carried.as_ref().or_else(|| {
+            self.press
+                .as_ref()
+                .filter(|press| press.moved)
+                .and_then(|press| press.drag.as_ref())
+        });
+        if let Some(drag) = drag
+            && let Some(item) = drag.item(grids)
+            && let Some(pos) = ctx.pointer_hover_pos()
+        {
+            let texture = images.texture(ctx, &item.icon);
+            let ghost = Rect::from_min_size(pos + vec2(6.0, 6.0), vec2(40.0, 40.0));
+            let style = ctx.global_style();
+            let visuals = &style.visuals;
+            let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("item-carry")));
+            if let Some(target) = hit(ctx, grids, pos) {
+                let cell = target.cell_at(pos);
+                if let Some(slot) = target.destination(drag, cell) {
+                    let rect = if slot.is_some() {
+                        target.cell_rect(cell.expect("an equipment destination has a cell"))
+                    } else {
+                        target.area
+                    };
+                    painter.with_clip_rect(target.visible).rect_stroke(
+                        rect,
+                        4,
+                        Stroke::new(1.5, visuals.selection.stroke.color),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+            painter.rect(
+                ghost,
+                4,
+                visuals.widgets.active.bg_fill,
+                visuals.selection.stroke,
+                StrokeKind::Inside,
             );
+            paint_icon(
+                &painter,
+                visuals.text_color(),
+                ghost,
+                texture,
+                Some(item.count),
+            );
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+        }
+        captured
+    }
+
+    fn release(
+        &mut self,
+        ctx: &Context,
+        grids: &[Grid<'_>],
+        pos: Pos2,
+        press: Press,
+        events: &mut UiEvents,
+    ) {
+        let target = hit(ctx, grids, pos);
+        if let Some(drag) = self.carried.take() {
+            if let Some(target) = target
+                && target.id != drag.source
+                && !drag.transfer(target, target.cell_at(pos), "click", events)
+            {
+                // The item is still held if the clicked slot cannot accept it.
+                self.carried = Some(drag);
+            }
+            return;
+        }
+
+        let Some(drag) = press.drag else { return };
+        if press.moved {
+            if !target.is_some_and(|grid| drag.transfer(grid, grid.cell_at(pos), "drag", events)) {
+                tracing::debug!(target: "engine_ui", from = ?drag.source, "Item drop missed");
+            }
+        } else if target
+            .is_some_and(|grid| grid.id == drag.source && grid.cell_at(pos) == Some(drag.index))
+        {
+            if press.shifted {
+                // The nearest other visible inventory of the same UI owner
+                // wins. Do not implicitly equip when Shift-clicking.
+                let neighbor = grids
+                    .iter()
+                    .filter(|grid| {
+                        grid.id != drag.source
+                            && grid.id.owner == drag.source.owner
+                            && matches!(grid.cells, Cells::Inventory(_))
+                    })
+                    .min_by(|a, b| {
+                        a.visible
+                            .center()
+                            .distance_sq(pos)
+                            .total_cmp(&b.visible.center().distance_sq(pos))
+                    });
+                if let Some(neighbor) = neighbor {
+                    drag.transfer(neighbor, None, "shift-click", events);
+                }
+            } else {
+                self.carried = Some(drag);
+            }
         }
     }
 }
@@ -94,6 +390,10 @@ pub(super) enum Cells<'a> {
 }
 
 impl<'a> Cells<'a> {
+    fn kind(self) -> &'static str {
+        kind(matches!(self, Self::Equipment { .. }))
+    }
+
     fn len(self) -> usize {
         match self {
             Self::Inventory(items) => items.len(),
@@ -125,6 +425,17 @@ impl<'a> Cells<'a> {
         })
     }
 
+    fn same_origin(self, index: usize, origin: Option<&EquipmentOrigin>) -> bool {
+        match (self, origin) {
+            (Self::Inventory(_), None) => true,
+            (Self::Equipment { entity, slots }, Some(origin)) => {
+                entity == origin.entity
+                    && slots.get(index).is_some_and(|slot| slot.id == origin.slot)
+            }
+            _ => false,
+        }
+    }
+
     fn target_slot(self, index: usize, drag: &Drag) -> Option<&'a str> {
         let Self::Equipment { slots, .. } = self else {
             return None;
@@ -141,15 +452,15 @@ struct Selection {
     item_id: String,
 }
 
-pub(super) fn show(
+pub(super) fn show<'a>(
     ui: &mut egui::Ui,
     images: &mut Images,
     grid: WidgetId,
-    cells: Cells<'_>,
+    cells: Cells<'a>,
     columns: usize,
     cell_size: f32,
     interactive: bool,
-) -> Option<PendingTransfer> {
+) -> Option<Grid<'a>> {
     if matches!(cells, Cells::Equipment { slots, .. } if slots.is_empty()) {
         return None;
     }
@@ -177,46 +488,33 @@ pub(super) fn show(
     let pitch_y = pitch_x + caption_height;
     let columns = columns.min(((width + spacing) / pitch_x) as usize).max(1);
     let rows = cells.len().div_ceil(columns).max(1);
-    let (area, drop_zone) = ui.allocate_exact_size(
+    let (area, _) = ui.allocate_exact_size(
         vec2(
             pitch_x * columns as f32 - spacing,
             pitch_y * rows as f32 - spacing,
         ),
         Sense::hover(),
     );
-    let rejects = |drag: &Drag| drag.source.owner != grid.owner || drag.source == grid;
-    let hovering = interactive
-        .then(|| drop_zone.dnd_hover_payload::<Drag>())
-        .flatten()
-        .filter(|drag| !rejects(drag));
-    let pointer = ui.ctx().pointer_interact_pos();
-    let mut target_slot = None;
+    let layout = Grid {
+        id: grid,
+        cells,
+        area,
+        visible: area.intersect(ui.clip_rect()),
+        layer: ui.layer_id(),
+        pitch: vec2(pitch_x, pitch_y),
+        cell_size,
+        columns,
+    };
 
     for index in 0..rows * columns {
         if matches!(cells, Cells::Equipment { .. }) && index >= cells.len() {
             continue;
         }
-        let rect = Rect::from_min_size(
-            area.min
-                + vec2(
-                    (index % columns) as f32 * pitch_x,
-                    (index / columns) as f32 * pitch_y,
-                ),
-            vec2(cell_size, cell_size),
-        );
+        let rect = layout.cell_rect(index);
         if !ui.is_rect_visible(rect) {
             continue;
         }
         let item = cells.item(index);
-        let slot = hovering.as_ref().and_then(|drag| {
-            let hit = Rect::from_min_max(rect.min, rect.max + vec2(0.0, caption_height));
-            if !pointer.is_some_and(|point| hit.contains(point)) {
-                return None;
-            }
-            cells.target_slot(index, drag)
-        });
-        target_slot = target_slot.or(slot);
-        let armed = hovering.is_some() && (matches!(cells, Cells::Inventory(_)) || slot.is_some());
         let sense = if interactive && item.is_some() {
             Sense::click_and_drag()
         } else {
@@ -227,7 +525,7 @@ pub(super) fn show(
         let visuals = ui.style().interact(&response);
         let selected = selection.as_ref().is_some_and(|s| s.index == index);
         let highlight = ui.visuals().selection.stroke;
-        let border = if selected || armed || response.has_focus() {
+        let border = if selected || response.has_focus() {
             Stroke::new(1.5, highlight.color)
         } else {
             visuals.bg_stroke
@@ -270,35 +568,7 @@ pub(super) fn show(
                 });
             }
 
-            if response.drag_started_by(PointerButton::Primary) {
-                DragAndDrop::set_payload(
-                    ui.ctx(),
-                    Drag {
-                        source: grid.clone(),
-                        index,
-                        item_id: item.item_id.clone(),
-                        count: item.count,
-                        equipment: cells.origin(index),
-                        equip_slot: item.equip_slot.clone(),
-                    },
-                );
-            }
-            if response.dragged_by(PointerButton::Primary) {
-                if let Some(pointer) = ui.ctx().pointer_interact_pos() {
-                    let ghost = Rect::from_center_size(pointer, rect.size());
-                    let painter = ui
-                        .ctx()
-                        .layer_painter(LayerId::new(Order::Tooltip, id.with("drag")));
-                    painter.rect(ghost, 4, background, border, StrokeKind::Inside);
-                    paint_icon(
-                        &painter,
-                        ui.visuals().text_color(),
-                        ghost,
-                        texture,
-                        matches!(cells, Cells::Inventory(_)).then_some(item.count),
-                    );
-                }
-            } else if interactive {
+            if interactive && !response.dragged_by(PointerButton::Primary) {
                 response
                     .on_hover_cursor(CursorIcon::Grab)
                     .on_hover_ui(|tooltip| {
@@ -321,20 +591,7 @@ pub(super) fn show(
         }
     });
 
-    let armed =
-        hovering.is_some() && (matches!(cells, Cells::Inventory(_)) || target_slot.is_some());
-    if armed && ui.input(|input| input.pointer.button_released(PointerButton::Primary)) {
-        drop_zone
-            .dnd_release_payload::<Drag>()
-            .filter(|drag| !rejects(drag))
-            .map(|drag| PendingTransfer {
-                drag,
-                target: grid,
-                target_slot: target_slot.map(str::to_owned),
-            })
-    } else {
-        None
-    }
+    (interactive && ui.is_visible() && layout.visible.is_positive()).then_some(layout)
 }
 
 fn paint_icon(

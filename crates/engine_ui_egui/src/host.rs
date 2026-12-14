@@ -33,6 +33,7 @@ pub struct UiHost {
     theme: UiTheme,
     images: Images,
     reset_input: Cell<bool>,
+    items: item_grid::Interaction,
 }
 
 impl UiHost {
@@ -44,6 +45,7 @@ impl UiHost {
             theme: UiTheme::default(),
             images: Images::new(asset_root),
             reset_input: Cell::new(false),
+            items: item_grid::Interaction::default(),
         };
         host.configure(&UiTheme::default(), &[]);
         host
@@ -108,7 +110,6 @@ impl UiHost {
     /// Clear widget focus before returning input to the game or editor.
     pub fn clear_focus(&self) {
         self.reset_input.set(true);
-        egui::DragAndDrop::clear_payload(&self.context);
         self.context.memory_mut(|memory| {
             if let Some(id) = memory.focused() {
                 memory.surrender_focus(id);
@@ -131,6 +132,7 @@ impl UiHost {
             raw.focused = false;
         }
         if self.reset_input.replace(false) {
+            self.items = item_grid::Interaction::default();
             // PointerGone alone intentionally leaves drag buttons held in egui.
             // Release outside any widget without emitting a synthetic click.
             let mut reset = vec![Event::WindowFocused(false)];
@@ -166,8 +168,26 @@ impl UiHost {
             },
         );
         let mut events = UiEvents::default();
-        let mut pending_transfer = None;
+        let item_input: Vec<_> = if self.items.active()
+            || model.panels().iter().any(|panel| {
+                panel.widgets().iter().any(|widget| {
+                    matches!(
+                        widget,
+                        Widget::ItemGrid { .. } | Widget::EquipmentSlots { .. }
+                    )
+                })
+            }) {
+            raw.events
+                .iter()
+                .filter_map(item_grid::PointerEvent::from_event)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut grids = Vec::new();
+        let mut item_pointer = false;
         let output = self.context.run_ui(raw, |ui| {
+            grids.clear();
             for panel in model.panels() {
                 show_panel(
                     ui.ctx(),
@@ -176,17 +196,20 @@ impl UiHost {
                     panel,
                     accepts_input,
                     &mut events,
-                    &mut pending_transfer,
+                    &mut grids,
                 );
             }
+            if !ui.will_discard() {
+                item_pointer =
+                    self.items
+                        .apply(ui.ctx(), &grids, &mut self.images, &item_input, &mut events);
+            }
         });
-        if let Some(pending) = pending_transfer {
-            pending.deliver(model, &mut events);
-        }
         // A field can lose focus during the pass (for example on Enter or a
         // click elsewhere), but its input still must not leak into the game.
         let capture = UiCapture {
-            pointer: accepts_input && (pointer_before || self.context.egui_wants_pointer_input()),
+            pointer: accepts_input
+                && (item_pointer || pointer_before || self.context.egui_wants_pointer_input()),
             keyboard: accepts_input && (keyboard_before || self.context.text_edit_focused()),
         };
         UiOutput {
@@ -197,14 +220,14 @@ impl UiHost {
     }
 }
 
-fn show_panel(
+fn show_panel<'a>(
     ctx: &Context,
     theme: &UiTheme,
     images: &mut Images,
-    panel: &Panel,
+    panel: &'a Panel,
     accepts_input: bool,
     events: &mut UiEvents,
-    pending_transfer: &mut Option<item_grid::PendingTransfer>,
+    grids: &mut Vec<item_grid::Grid<'a>>,
 ) {
     let (anchor, x, y) = match panel.anchor {
         Anchor::TopLeft => (Align2::LEFT_TOP, 1.0, 1.0),
@@ -264,14 +287,9 @@ fn show_panel(
                     .auto_shrink([panel.width.is_none(), true])
                     .show(ui, |ui| {
                         for widget in panel.widgets() {
-                            if let Some((id, event)) = show_widget(
-                                ui,
-                                images,
-                                panel,
-                                widget,
-                                interactive,
-                                pending_transfer,
-                            ) && interactive
+                            if let Some((id, event)) =
+                                show_widget(ui, images, panel, widget, interactive, grids)
+                                && interactive
                             {
                                 events.insert(id, event);
                             }
@@ -281,13 +299,13 @@ fn show_panel(
         });
 }
 
-fn show_widget(
+fn show_widget<'a>(
     ui: &mut egui::Ui,
     images: &mut Images,
     panel: &Panel,
-    widget: &Widget,
+    widget: &'a Widget,
     interactive: bool,
-    pending_transfer: &mut Option<item_grid::PendingTransfer>,
+    grids: &mut Vec<item_grid::Grid<'a>>,
 ) -> Option<(WidgetId, UiEvent)> {
     match widget {
         Widget::Text(text) => {
@@ -373,7 +391,7 @@ fn show_widget(
             columns,
             cell_size,
         } => {
-            if let Some(transfer) = item_grid::show(
+            if let Some(grid) = item_grid::show(
                 ui,
                 images,
                 panel.widget_id(id),
@@ -382,7 +400,7 @@ fn show_widget(
                 *cell_size,
                 interactive,
             ) {
-                *pending_transfer = Some(transfer);
+                grids.push(grid);
             }
         }
         Widget::EquipmentSlots {
@@ -392,7 +410,7 @@ fn show_widget(
             columns,
             cell_size,
         } => {
-            if let Some(transfer) = item_grid::show(
+            if let Some(grid) = item_grid::show(
                 ui,
                 images,
                 panel.widget_id(id),
@@ -404,7 +422,7 @@ fn show_widget(
                 *cell_size,
                 interactive,
             ) {
-                *pending_transfer = Some(transfer);
+                grids.push(grid);
             }
         }
         Widget::Progress { value, label } => {

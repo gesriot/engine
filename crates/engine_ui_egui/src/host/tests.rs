@@ -517,6 +517,156 @@ fn item_grid_drag_works_both_ways_and_delivers_once_to_the_source() -> anyhow::R
 }
 
 #[test]
+fn item_grid_accepts_coalesced_mouse_motion_and_release_in_either_direction() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let left = item_grid_key(OWNER, "chest", "source");
+    let right = item_grid_key(OWNER, "bag", "target");
+    let model = inventories(
+        Some((left.clone(), vec![inventory_stack("counterweight", 4)])),
+        (right.clone(), vec![inventory_stack("counterweight", 2)]),
+    )?;
+    for split_after_press in [false, true] {
+        let mut host = UiHost::new(temp.path());
+        for _ in 0..3 {
+            let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+        }
+        for (from, to, count) in [(&left, &right, 4), (&right, &left, 2)] {
+            let source = grid_cell(&host, from, 0)?;
+            let target = grid_cell(&host, to, 1)?;
+            let mut events = vec![Event::PointerMoved(source), pointer(source, true)];
+            if split_after_press {
+                let press = present(
+                    &mut host,
+                    raw(std::mem::take(&mut events), 1.0),
+                    &model,
+                    1.0,
+                    true,
+                );
+                assert!(press.events.is_empty());
+            }
+            events.extend([Event::PointerMoved(target), pointer(target, false)]);
+            let mut release = present(&mut host, raw(events, 1.0), &model, 1.0, true);
+            assert_eq!(
+                release.events.take(from),
+                Some(UiEvent::ItemTransfer(Box::new(engine_ui::ItemTransfer {
+                    from: (*from).clone(),
+                    to: (*to).clone(),
+                    index: 0,
+                    count,
+                    item_id: "counterweight".into(),
+                    equipment_source: None,
+                    equipment_target: None,
+                }))),
+                "split after press: {split_after_press}; {from:?} -> {to:?}",
+            );
+            assert!(release.events.is_empty());
+        }
+    }
+    Ok(())
+}
+
+fn click_stack(host: &mut UiHost, model: &UiModel, pos: Pos2, shift: bool) -> UiOutput {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers {
+            shift,
+            ..Modifiers::NONE
+        },
+    };
+    present(
+        host,
+        raw(
+            vec![Event::PointerMoved(pos), button(true), button(false)],
+            1.0,
+        ),
+        model,
+        1.0,
+        true,
+    )
+}
+
+#[test]
+fn item_grid_click_carries_and_shift_click_sends_to_open_inventory() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    let left = item_grid_key(OWNER, "chest", "source");
+    let right = item_grid_key(OWNER, "bag", "target");
+    let model = inventories(
+        Some((left.clone(), vec![inventory_stack("counterweight", 4)])),
+        (right.clone(), vec![inventory_stack("counterweight", 2)]),
+    )?;
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+    for (from, to, count) in [(&left, &right, 4), (&right, &left, 2)] {
+        let source = grid_cell(&host, from, 0)?;
+        let target = grid_cell(&host, to, 1)?;
+        let expected = Some(UiEvent::ItemTransfer(Box::new(engine_ui::ItemTransfer {
+            from: (*from).clone(),
+            to: (*to).clone(),
+            index: 0,
+            count,
+            item_id: "counterweight".into(),
+            equipment_source: None,
+            equipment_target: None,
+        })));
+
+        let pickup = click_stack(&mut host, &model, source, false);
+        assert!(pickup.events.is_empty());
+        assert_eq!(
+            pickup.output.platform_output.cursor_icon,
+            egui::CursorIcon::Grabbing
+        );
+        let mut drop = click_stack(&mut host, &model, target, false);
+        assert_eq!(drop.events.take(from), expected);
+        assert!(drop.events.is_empty());
+
+        let mut quick = click_stack(&mut host, &model, source, true);
+        assert_eq!(quick.events.take(from), expected);
+        assert!(quick.events.is_empty());
+        assert!(!host.items.active());
+    }
+
+    // Leaving the menu between picking up and placing clears the carried item.
+    let source = grid_cell(&host, &left, 0)?;
+    let target = grid_cell(&host, &right, 1)?;
+    assert!(
+        click_stack(&mut host, &model, source, false)
+            .events
+            .is_empty()
+    );
+    assert!(host.items.active());
+    let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, false);
+    assert!(
+        click_stack(&mut host, &model, target, false)
+            .events
+            .is_empty()
+    );
+    assert!(!host.items.active());
+
+    // A refreshed UI model must not transfer a stale click-carried count.
+    assert!(
+        click_stack(&mut host, &model, source, false)
+            .events
+            .is_empty()
+    );
+    let changed = inventories(
+        Some((left, vec![inventory_stack("counterweight", 3)])),
+        (right, Vec::new()),
+    )?;
+    assert!(
+        click_stack(&mut host, &changed, target, false)
+            .events
+            .is_empty()
+    );
+    assert!(!host.items.active());
+    Ok(())
+}
+
+#[test]
 fn item_grid_ignores_own_foreign_and_stale_drops_and_lost_focus() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let left = item_grid_key(OWNER, "chest", "source");
@@ -748,6 +898,71 @@ fn drag_between_item_grid_and_equipment_transfers_one_item_to_matching_slot() ->
                 .is_empty()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn click_carry_works_between_inventory_and_matching_equipment_slot() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    let bag = item_grid_key(OWNER, "bag", "items");
+    let gear = item_grid_key(OWNER, "gear", "outfit");
+    let entity = uuid::Uuid::from_u128(77);
+    let model = equipment_inventory(&bag, &gear, entity, Some("lantern"))?;
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+    }
+
+    let bag_pos = grid_cell(&host, &bag, 0)?;
+    let head_pos = grid_cell(&host, &gear, 0)?;
+    let hand_pos = grid_cell(&host, &gear, 1)?;
+    assert!(
+        click_stack(&mut host, &model, bag_pos, false)
+            .events
+            .is_empty()
+    );
+    assert!(
+        click_stack(&mut host, &model, hand_pos, false)
+            .events
+            .is_empty()
+    );
+    let mut equipped = click_stack(&mut host, &model, head_pos, false);
+    assert_eq!(
+        equipped.events.take(&bag),
+        Some(UiEvent::ItemTransfer(Box::new(engine_ui::ItemTransfer {
+            from: bag.clone(),
+            to: gear.clone(),
+            index: 0,
+            count: 1,
+            item_id: "hat".into(),
+            equipment_source: None,
+            equipment_target: Some("head".into()),
+        })))
+    );
+    assert!(equipped.events.is_empty());
+
+    assert!(
+        click_stack(&mut host, &model, hand_pos, false)
+            .events
+            .is_empty()
+    );
+    let mut removed = click_stack(&mut host, &model, bag_pos, false);
+    assert_eq!(
+        removed.events.take(&gear),
+        Some(UiEvent::ItemTransfer(Box::new(engine_ui::ItemTransfer {
+            from: gear,
+            to: bag,
+            index: 1,
+            count: 1,
+            item_id: "lantern".into(),
+            equipment_source: Some(engine_ui::EquipmentOrigin {
+                entity,
+                slot: "hand".into(),
+            }),
+            equipment_target: None,
+        })))
+    );
+    assert!(removed.events.is_empty());
     Ok(())
 }
 

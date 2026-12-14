@@ -450,8 +450,11 @@ The dialogue expression `item("id")` reads the player count, and
 `give_item("id", n)` and `take_item("id", n)` change it.
 
 `panel:item_grid(id, inventory, options)` shows localized item
-information. Drag between two grids to get a transfer event; use its
-`from`, `to`, `index` and `count` in your own Luau move logic.
+information. Drag a stack, or click to pick it up and click the other
+grid to put it down. **Shift+click** sends it to the open neighboring
+inventory. The same `from`, `to`, `index` and `count` event reaches your
+Luau move logic. For input diagnostics start with `RUST_LOG=engine_ui=debug`
+and look for `Item pointer pressed` and `Item transfer` in the runtime log.
 Alderbrook uses **I** for the player pack and **E** on the mill supply
 chest to open a second grid. The tooltip weight is computed in Luau;
 the engine never enforces a game-specific weight limit. Returning the
@@ -485,7 +488,7 @@ Slot v5 saves game equipment; a v4 slot begins with empty equipment.
 `panel:equipment_slots(id, owner, options)` renders a slot grid. Use the same
 `columns`, `cell_size` and `tooltip` options as `item_grid`, and pass
 localized `labels` keyed by slot ID. Its transfer event arrives at the source
-widget on the next `on_ui`. A drop onto a matching slot transfers one item;
+widget on the next `on_ui`. A drag or click-drop onto a matching slot transfers one item;
 from equipment, `index` is the one-based position in `equipment_slots`.
 
 Open **I** in a new Alderbrook game or press **E** on the mill supply chest.
