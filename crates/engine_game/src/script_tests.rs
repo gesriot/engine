@@ -239,6 +239,13 @@ fn named(scene: &Scene, name: &str) -> Option<Entity> {
 }
 
 fn capture<T>(run: impl FnOnce() -> Result<T>) -> Result<(T, Vec<LogEntry>)> {
+    // Tracing caches whether anyone listens to a log line. With only scoped
+    // subscribers, a parallel test could cache "nobody" for a line that this
+    // test is about to emit. A permanent global listener rules that out.
+    static LISTENER: std::sync::Once = std::sync::Once::new();
+    LISTENER.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+    });
     let logs = LogBuffer::new(64);
     let subscriber = tracing_subscriber::registry().with(logs.clone());
     let output = tracing::subscriber::with_default(subscriber, run)?;
