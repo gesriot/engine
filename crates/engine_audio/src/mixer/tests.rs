@@ -398,3 +398,55 @@ fn silent_backend_is_safe_without_any_device_or_files() -> Result<()> {
     assert_eq!(mixer.active_voice_count(), 0);
     Ok(())
 }
+
+#[test]
+fn walking_and_turning_around_a_loop_does_not_click() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path: AssetPath = "loop.wav".parse()?;
+    // A constant signal: every change in the output comes from the mixer.
+    wav(&directory.path().join("loop.wav"), 24_000, [16_000; 2])?;
+    let mut mixer = with_capture(directory.path())?;
+    let id = mixer
+        .play(
+            &path,
+            VoiceOptions {
+                looping: true,
+                spatial: Some(spatial(Vec3::ZERO, AudioAttenuation::Inverse)),
+                ..Default::default()
+            },
+        )
+        .context("start spatial voice")?;
+    wait_for_voice(&mut mixer, id)?;
+
+    // A brisk 4 m/s walk around the source with quick turns of the head.
+    let pose = |step: usize| {
+        let time = step as f32 * 0.01;
+        let angle = time * 4.0 / 2.5;
+        ListenerPose {
+            position: Vec3::new(angle.cos(), 0.0, angle.sin()) * (2.5 + time.sin()),
+            rotation: Quat::from_rotation_y((time * 3.0).sin() * 3.0),
+        }
+    };
+    // Arrive at the starting point first: a teleport is allowed to be abrupt.
+    mixer.set_listener(pose(0));
+    capture(&mut mixer, 4_800)?;
+
+    let mut previous: Option<[f32; 2]> = None;
+    let mut largest = 0.0_f32;
+    // Ten seconds of ten-millisecond callbacks.
+    for step in 0..1_000 {
+        mixer.set_listener(pose(step));
+        let pcm = capture(&mut mixer, 480)?;
+        for &frame in pcm.as_chunks::<2>().0 {
+            if let Some(last) = previous {
+                for channel in 0..2 {
+                    largest = largest.max((frame[channel] - last[channel]).abs());
+                }
+            }
+            previous = Some(frame);
+        }
+    }
+    // A step of one percent of full scale is an audible click.
+    ensure!(largest < 0.01, "the mixer jumped by {largest}");
+    Ok(())
+}

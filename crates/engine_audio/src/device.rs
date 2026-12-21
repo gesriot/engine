@@ -21,6 +21,10 @@ const PROBE_INTERVAL: Duration = Duration::from_millis(500);
 const OFFLINE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 const SERVICE_INTERVAL: Duration = Duration::from_millis(20);
 const HEALTH_REPORT_INTERVAL: Duration = Duration::from_secs(10);
+// WASAPI's own default queue is about 22 ms, two 10 ms periods. A driver or a
+// busy core can delay the audio thread longer than that, which is heard as a
+// crackle. This is still well below the delay noticeable for a click or a step.
+const WASAPI_QUEUE_MS: u32 = 60;
 
 /// Kira 0.12.6's CPAL backend unwraps failed reopen attempts, cannot recover
 /// from its idle state, and disables default-device migration on macOS.
@@ -199,15 +203,24 @@ fn should_probe(coreaudio: bool, connected: bool, failed: bool, due: bool) -> bo
     failed || (due && !(coreaudio && connected))
 }
 
-fn requested_buffer(wasapi: bool, rate: u32) -> BufferSize {
+fn requested_buffer(wasapi: bool, rate: u32, queue_ms: u32) -> BufferSize {
     // CoreAudio's fixed request affects the whole device, not this stream.
     // In WASAPI shared mode this sets the queue depth, not the callback period.
     // CPAL may report the period as a singleton range, so do not clamp to it.
     if wasapi {
-        BufferSize::Fixed((u64::from(rate) * 25).div_ceil(1000) as u32)
+        BufferSize::Fixed((u64::from(rate) * u64::from(queue_ms)).div_ceil(1000) as u32)
     } else {
         BufferSize::Default
     }
+}
+
+/// `ENGINE_AUDIO_QUEUE_MS` compares queue depths on one machine without a rebuild.
+fn queue_ms() -> u32 {
+    std::env::var("ENGINE_AUDIO_QUEUE_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|ms| (10..=500).contains(ms))
+        .unwrap_or(WASAPI_QUEUE_MS)
 }
 
 fn start_with_buffer<T, E>(
@@ -247,7 +260,7 @@ fn connect(
     }
 
     let sample_format = supported.sample_format();
-    let preferred = requested_buffer(cfg!(windows), config.sample_rate);
+    let preferred = requested_buffer(cfg!(windows), config.sample_rate, queue_ms());
     let failed = Arc::new(AtomicBool::new(false));
     let (stream, buffer_size) = start_with_buffer(
         preferred,
@@ -402,10 +415,10 @@ mod tests {
     }
 
     #[test]
-    fn wasapi_buffer_request_is_25_ms_at_the_device_rate() {
-        assert_eq!(requested_buffer(true, 48_000), BufferSize::Fixed(1200));
-        assert_eq!(requested_buffer(true, 44_100), BufferSize::Fixed(1103));
-        assert_eq!(requested_buffer(false, 48_000), BufferSize::Default);
+    fn wasapi_queue_is_well_above_the_two_period_default() {
+        assert_eq!(requested_buffer(true, 48_000, 60), BufferSize::Fixed(2880));
+        assert_eq!(requested_buffer(true, 44_100, 60), BufferSize::Fixed(2646));
+        assert_eq!(requested_buffer(false, 48_000, 60), BufferSize::Default);
     }
 
     #[test]
