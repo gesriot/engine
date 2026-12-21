@@ -2179,5 +2179,79 @@
                 },
             },
         ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009148",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        0.72,
+                        0.46,
+                    ],
+                    "intensity": 9000.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 11.0,
+                    },
+                },
+                "Tag": "Front mill lamp",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        3.0,
+                        2.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009149",
+            parent: None,
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        0.72,
+                        0.46,
+                    ],
+                    "intensity": 9000.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 11.0,
+                    },
+                },
+                "Tag": "Back mill lamp",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        3.0,
+                        -2.8,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
     ],
 )

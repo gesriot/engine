@@ -106,6 +106,14 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     api.raw_set(
+        "axis_sensitivity",
+        lua.create_function(|lua, axis: String| {
+            with_context(lua, |ctx| {
+                Ok(settings(&mut ctx.presentation)?.axis_sensitivity(&axis))
+            })
+        })?,
+    )?;
+    api.raw_set(
         "set_axis_sensitivity",
         lua.create_function(|lua, (axis, sensitivity): (String, f32)| {
             with_context(lua, |ctx| {

@@ -1021,7 +1021,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
         (5.25, 5.3, 1.15),
         (-6.5, 6.4, 1.28),
         (-5.3, 7.55, 0.95),
-        (-3.25, 7.7, 1.06),
+        (-5.6, 10.2, 1.06),
         (3.4, 8.2, 1.11),
     ] {
         b.tree(x, z, size)?;
@@ -1162,6 +1162,19 @@ fn mill(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile>
     b.sun_and_ui("house", None)?;
     b.item_geometry(weight, DemoItem::Counterweight)?;
     b.mill_chest()?;
+    // The sun through the open roof leaves the far side almost black. Two warm
+    // ceiling lamps make every corner readable and keep the sun shadows.
+    for (name, z) in [("Front mill lamp", 2.4), ("Back mill lamp", -2.8)] {
+        let lamp = b.entity(name, Vec3::new(0.0, 3.0, z))?;
+        b.scene.set_light(
+            lamp,
+            LightComponent {
+                kind: LightKind::Point { range: 11.0 },
+                color: Vec3::new(1.0, 0.72, 0.46),
+                intensity: 9_000.0,
+            },
+        )?;
+    }
     b.file()
 }
 

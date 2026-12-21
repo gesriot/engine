@@ -477,6 +477,25 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     demo.setup_lighting_and_hud("street")?;
     demo.guard_lantern(guard)?;
     demo.street_route()?;
+    // Nothing is drawn here: the edges keep pushed cubes and the player from
+    // falling off the street forever.
+    for (name, position, scale) in [
+        ("West edge", [-6.6, 1.5, 0.0], [0.2, 3.0, 12.4]),
+        ("East edge", [6.6, 1.5, 0.0], [0.2, 3.0, 12.4]),
+        ("North edge", [0.0, 1.5, -6.1], [13.4, 3.0, 0.2]),
+        ("South edge", [0.0, 1.5, 6.1], [13.4, 3.0, 0.2]),
+    ] {
+        let edge = demo.entity(
+            name,
+            Transform {
+                position: Vec3::from(position),
+                scale: Vec3::from(scale),
+                ..Default::default()
+            },
+        )?;
+        demo.scene
+            .set_collider(edge, ColliderComponent::default())?;
+    }
     demo.serialize()
 }
 

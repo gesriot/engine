@@ -312,7 +312,10 @@ fn show_widget<'a>(
             ui.label(text);
         }
         Widget::Button { id, label } => {
-            if ui.push_id(id, |ui| ui.button(label)).inner.clicked() {
+            // Full-width rows: menus and dialogue choices line up.
+            let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
+            let response = ui.push_id(id, |ui| ui.with_layout(layout, |ui| ui.button(label)).inner);
+            if response.inner.clicked() {
                 return Some((panel.widget_id(id), UiEvent::Click));
             }
         }
@@ -458,6 +461,30 @@ fn show_widget<'a>(
     None
 }
 
+/// The label, the bar and the value share one line, and the bars of several
+/// sliders below each other line up.
+fn slider_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let width = ui.available_width();
+        let height = ui.spacing().interact_size.y;
+        let left = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(egui::vec2(width * 0.46, height), left, |ui| {
+            ui.set_min_width(width * 0.46);
+            ui.add(egui::Label::new(label).truncate());
+        });
+        ui.spacing_mut().slider_width = (width * 0.54 - 60.0).max(60.0);
+        let response = ui.add(egui::Slider::new(value, range).show_value(false));
+        ui.label(format!("{value:.2}"));
+        response
+    })
+    .inner
+}
+
 fn slider(
     ui: &mut egui::Ui,
     label: &str,
@@ -467,7 +494,7 @@ fn slider(
 ) -> Option<f32> {
     let mut value = original;
     if !commit_on_release {
-        let response = ui.add(egui::Slider::new(&mut value, range).text(label));
+        let response = slider_row(ui, label, &mut value, range);
         return response.changed().then_some(value);
     }
 
@@ -479,12 +506,7 @@ fn slider(
     if pointer_interacting && let Some(draft) = ui.data(|data| data.get_temp::<f32>(draft_id)) {
         value = draft;
     }
-    let response = ui.add(
-        egui::Slider::new(&mut value, range)
-            .show_value(false)
-            .text(label),
-    );
-    ui.label(format!("{value:.2}"));
+    let response = slider_row(ui, label, &mut value, range);
     if response.is_pointer_button_down_on() {
         ui.data_mut(|data| data.insert_temp(draft_id, value));
         return None;

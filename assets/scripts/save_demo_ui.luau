@@ -9,7 +9,7 @@ local function key(action)
 end
 
 local function hud(ui)
-    local counters = ui:panel("counters", "top-left", 190, true)
+    local counters = ui:panel("counters", "top-left", 190)
     local clock = Clock.time()
     counters:text(Loc.t("save-demo-clock", {
         day = clock.day,
@@ -58,6 +58,21 @@ local function sound_settings(panel)
     end
 end
 
+-- Both look axes share one slider. 1 is the sensitivity from project.ron.
+local base_sensitivity = 0.002
+local function mouse_settings(panel)
+    local sensitivity = Settings.axis_sensitivity("look_x")
+    if not sensitivity then
+        return
+    end
+    local value = sensitivity / base_sensitivity
+    local edited = panel:slider("mouse", Loc.t("save-demo-mouse"), value, 0.2, 3, true)
+    if edited ~= value then
+        Settings.set_axis_sensitivity("look_x", edited * base_sensitivity)
+        Settings.set_axis_sensitivity("look_y", edited * base_sensitivity)
+    end
+end
+
 local function music(self)
     local track = self.props.music
     if track then
@@ -66,7 +81,7 @@ local function music(self)
 end
 
 local function menu(ui)
-    local panel = ui:panel("pause", "center", 320)
+    local panel = ui:panel("pause", "center", 400)
     panel:text(Loc.t("save-demo-paused"))
     if button(panel, "continue", Loc.t("save-demo-continue")) then
         set_paused(false)
@@ -101,6 +116,7 @@ local function menu(ui)
     end
 
     sound_settings(panel)
+    mouse_settings(panel)
 
     if Settings.rebinding() ~= nil then
         panel:text(Loc.t("save-demo-rebind-prompt"))
@@ -269,7 +285,7 @@ return {
                 conversation(ui, current)
                 local unread = Journal.unread()
                 if not self.state.journal_open and unread > 0 then
-                    ui:panel("journal-badge", "top-left", 200, true):text(Loc.t("save-demo-journal-hud-unread", {
+                    ui:panel("journal-badge", "top-left", 200):text(Loc.t("save-demo-journal-hud-unread", {
                         key = key("journal"),
                         count = unread,
                     }))

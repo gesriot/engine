@@ -30,6 +30,7 @@ save-demo-volume-master = Master volume
 save-demo-volume-music = Music volume
 save-demo-volume-sfx = Effects volume
 save-demo-volume-ui = Interface volume
+save-demo-mouse = Mouse sensitivity
 save-demo-talk = Talk
 save-demo-talk-hint = Start a conversation.
 save-demo-guard-name = Town guard

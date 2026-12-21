@@ -25,6 +25,7 @@ village-volume-master = Общая громкость
 village-volume-music = Громкость музыки
 village-volume-sfx = Громкость эффектов
 village-volume-ui = Громкость интерфейса
+village-mouse = Чувствительность мыши
 village-talk = Поговорить
 village-talk-hint = Начать разговор.
 village-dialogue-next = Дальше

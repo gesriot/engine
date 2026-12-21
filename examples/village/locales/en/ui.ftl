@@ -25,6 +25,7 @@ village-volume-master = Master volume
 village-volume-music = Music volume
 village-volume-sfx = Effects volume
 village-volume-ui = Interface volume
+village-mouse = Mouse sensitivity
 village-talk = Talk
 village-talk-hint = Start a conversation.
 village-dialogue-next = Next

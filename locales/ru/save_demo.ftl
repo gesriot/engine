@@ -32,6 +32,7 @@ save-demo-volume-master = Общая громкость
 save-demo-volume-music = Громкость музыки
 save-demo-volume-sfx = Громкость эффектов
 save-demo-volume-ui = Громкость интерфейса
+save-demo-mouse = Чувствительность мыши
 save-demo-talk = Поговорить
 save-demo-talk-hint = Начать разговор.
 save-demo-guard-name = Стражник

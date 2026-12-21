@@ -281,8 +281,9 @@ fn release_only_slider_reports_one_value_after_the_drag() -> anyhow::Result<()> 
         let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
     }
     let extent = panel_rect(&host)?;
-    let start = extent.min + vec2(40.0, 26.0);
-    let end = start + vec2(67.0, 0.0);
+    // The bar follows the label, which takes the left part of the row.
+    let start = egui::pos2(extent.left() + extent.width() * 0.5, extent.min.y + 26.0);
+    let end = egui::pos2(extent.left() + extent.width() * 0.72, start.y);
     for events in [
         vec![Event::PointerMoved(start), pointer(start, true)],
         vec![Event::PointerMoved(end)],

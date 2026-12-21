@@ -236,6 +236,15 @@ impl PlayerSettings {
         self.save(file)
     }
 
+    /// The current mouse sensitivity of an axis; `None` for a keyboard axis.
+    pub fn axis_sensitivity(&self, action: &str) -> Option<f32> {
+        match *self.actions().axes().get(action)? {
+            AxisBinding::MouseDelta { sensitivity, .. }
+            | AxisBinding::MouseWheel { sensitivity } => Some(sensitivity),
+            AxisBinding::Keys { .. } => None,
+        }
+    }
+
     pub fn set_axis_sensitivity(
         &mut self,
         action: &str,
@@ -455,6 +464,8 @@ mod tests {
         let mut settings = PlayerSettings::load_at(&project, path.clone());
         settings.rebind("jump", ButtonBinding::Key(Key::F12))?;
         settings.set_axis_sensitivity("look_y", -0.004)?;
+        assert_eq!(settings.axis_sensitivity("look_y"), Some(-0.004));
+        assert_eq!(settings.axis_sensitivity("move_x"), None);
         settings.set_language("ru")?;
         settings.set_ui_scale(1.5)?;
         let reloaded = PlayerSettings::load_at(&project, path.clone());
