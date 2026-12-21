@@ -69,7 +69,10 @@ local function mouse_settings(panel)
     local edited = panel:slider("mouse", Loc.t("save-demo-mouse"), value, 0.2, 3, true)
     if edited ~= value then
         Settings.set_axis_sensitivity("look_x", edited * base_sensitivity)
-        Settings.set_axis_sensitivity("look_y", edited * base_sensitivity)
+        -- Keep an inverted vertical axis inverted.
+        local vertical = Settings.axis_sensitivity("look_y") or sensitivity
+        local sign = if vertical < 0 then -1 else 1
+        Settings.set_axis_sensitivity("look_y", sign * edited * base_sensitivity)
     end
 end
 

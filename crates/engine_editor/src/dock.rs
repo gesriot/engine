@@ -85,6 +85,27 @@ pub struct ViewportInput {
     pub(crate) placement: crate::placement::ViewportActions,
 }
 
+fn focused_tab(state: &mut DockState<Tab>) -> Option<Tab> {
+    state.find_active_focused().map(|(_, tab)| *tab)
+}
+
+impl ViewportInput {
+    /// egui may lay out a frame more than once. Clicks and gestures belong to
+    /// the first pass, the final geometry to the last one.
+    pub(crate) fn accept_pass(&mut self, pass: Self, first: bool) {
+        *self = if first {
+            pass
+        } else {
+            Self {
+                pixels: pass.pixels,
+                rect: pass.rect,
+                game_focus: pass.game_focus,
+                ..*self
+            }
+        };
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DragMode {
     Orbit,
@@ -194,6 +215,8 @@ impl PointerNavigation {
                     let mode = match button {
                         PointerButton::Middle if modifiers.ctrl => DragMode::Pan,
                         PointerButton::Middle => DragMode::Orbit,
+                        // A trackpad has no middle button.
+                        PointerButton::Primary if modifiers.alt && modifiers.shift => DragMode::Pan,
                         PointerButton::Primary if modifiers.alt => DragMode::Orbit,
                         PointerButton::Secondary => {
                             frame.start_flight = input.pointer.button_down(button);
@@ -541,6 +564,7 @@ impl EditorDock {
             && !viewer.gizmo.dragging()
             && !viewer.editor.terrain_tools.brushing()
             && !viewer.dialogue_visible
+            && focused_tab(&mut self.state) != Some(Tab::Blueprint)
             && let Some(redo) =
                 history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
         {
@@ -565,8 +589,14 @@ impl EditorDock {
                 || viewer.gizmo.dragging()
                 || viewer.editor.terrain_tools.brushing();
             let viewport_visible = !viewer.input.pixels.contains(&0);
+            // Delete or Cmd+D in another panel must not touch the scene: the
+            // user means the asset, node or line in front of them.
+            let scene_focused = matches!(
+                focused_tab(&mut self.state),
+                None | Some(Tab::Viewport | Tab::Hierarchy)
+            );
             let (shortcut, placement) =
-                crate::placement::shortcuts(ui.ctx(), viewport_visible, blocked);
+                crate::placement::shortcuts(ui.ctx(), viewport_visible, blocked || !scene_focused);
             viewer.input.placement = placement;
             viewer.input.placement.drop |= drop_button && !blocked;
             viewer.input.placement.frame |= frame_selection && viewport_visible && !blocked;
@@ -630,6 +660,16 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
+        // The Console is usually behind the Asset Browser, where a failed save
+        // or a broken script would otherwise go unnoticed.
+        if *tab == Tab::Console {
+            let errors = self.editor.console.unseen_errors(&self.editor.logs);
+            if errors > 0 {
+                return egui::RichText::new(format!("Console ({errors})"))
+                    .color(egui::Color32::from_rgb(240, 110, 100))
+                    .into();
+            }
+        }
         tab.title().into()
     }
 
@@ -914,7 +954,7 @@ fn viewport_header(
         let link = crate::waypoints::toolbar_controls(ui, state);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.weak("?").on_hover_text(
-                "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: Shift+F1 returns control to the editor",
+                "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse or Alt + Shift + left mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: Shift+F1 returns control to the editor",
             );
             ui.weak(format!("{} draws", stats.draw_calls)).on_hover_text(format!(
                 "Visible meshes: {}\nScene draws: {}\nShadow draws: {}",
@@ -1111,6 +1151,78 @@ mod tests {
         let (visible, _) = click(rect.center(), "");
         assert_eq!(visible.pick_waypoint, Some(id));
         assert!(visible.pick_uv.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_waypoint_click_survives_an_extra_layout_pass() {
+        let id = engine_scene::Uuid::new_v4();
+        let mut input = ViewportInput::default();
+        let click = ViewportInput {
+            pick_waypoint: Some(id),
+            pixels: [10, 10],
+            ..Default::default()
+        };
+        input.accept_pass(click, true);
+        let settled = ViewportInput {
+            pixels: [20, 20],
+            ..Default::default()
+        };
+        input.accept_pass(settled, false);
+        assert_eq!(input.pick_waypoint, Some(id));
+        assert_eq!(input.pixels, [20, 20]);
+    }
+
+    #[test]
+    fn delete_removes_an_entity_only_from_the_scene_panels() -> anyhow::Result<()> {
+        use egui::{Key, Modifiers};
+
+        for (tab, deletes) in [
+            (Tab::Viewport, true),
+            (Tab::Hierarchy, true),
+            (Tab::Assets, false),
+            (Tab::Blueprint, false),
+            (Tab::Console, false),
+        ] {
+            let mut dock = EditorDock::default();
+            let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+            state.create_entity(None, None)?;
+            assert!(state.selected.is_some());
+            let ctx = egui::Context::default();
+            let mut step = |dock: &mut EditorDock, events| {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(960.0, 640.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let camera = EditorCamera::default();
+                        dock.show(ui, TextureId::User(3), &mut state, false, camera, 8192);
+                    },
+                );
+                output.drop_without_applying_deltas();
+            };
+            step(&mut dock, vec![]);
+            let path = dock.state.find_tab(&tab).expect("every tab is docked");
+            dock.state.set_active_tab(path)?;
+            dock.state.set_focused_node_and_surface(path.node_path());
+            step(
+                &mut dock,
+                vec![Event::Key {
+                    key: Key::Delete,
+                    physical_key: Some(Key::Delete),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            let left = state.scene().roots().len();
+            assert_eq!(left, usize::from(!deletes), "{}", tab.title());
+        }
         Ok(())
     }
 

@@ -57,7 +57,10 @@ enum Replacement {
 }
 
 enum Dialog {
-    ConfirmDiscard(Replacement),
+    ConfirmDiscard {
+        replacement: Replacement,
+        error: Option<String>,
+    },
     CreateTerrain {
         terrain: crate::terrain::NewTerrain,
         error: Option<String>,
@@ -180,13 +183,16 @@ impl Toolbar {
             return;
         };
         match dialog {
-            Dialog::ConfirmDiscard(replacement) => {
+            Dialog::ConfirmDiscard { replacement, error } => {
                 let name = state
                     .scene_path()
                     .map_or_else(|| "this new scene".into(), ToString::to_string);
                 let response = Modal::new(Id::new("scene-discard")).show(ctx, |ui| {
                     ui.heading("Save changes?");
                     ui.label(format!("You have unsaved changes in {name}."));
+                    if let Some(error) = &error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         (
@@ -200,14 +206,21 @@ impl Toolbar {
                 let (save_first, discard, cancel) = response.inner;
                 if save_first {
                     match state.scene_path().cloned() {
-                        // A failed save must not lose the scene.
-                        Some(address) => {
-                            let result =
-                                save(state, address).and_then(|()| replace(state, replacement));
-                            if let Err(error) = result {
-                                tracing::error!(error = %format_args!("{error:#}"), "Could not save the scene");
+                        // A failed save keeps both the scene and the question.
+                        Some(address) => match save(state, address) {
+                            Ok(()) => {
+                                if let Err(error) = replace(state, replacement) {
+                                    tracing::error!(error = %format_args!("{error:#}"), "Could not replace scene");
+                                }
                             }
-                        }
+                            Err(failure) => {
+                                tracing::error!(error = %format_args!("{failure:#}"), "Could not save the scene");
+                                self.dialog = Some(Dialog::ConfirmDiscard {
+                                    replacement,
+                                    error: Some(format!("Could not save: {failure:#}")),
+                                });
+                            }
+                        },
                         None => self.open_save_as(state, Some(replacement)),
                     }
                 } else if discard {
@@ -215,7 +228,7 @@ impl Toolbar {
                         tracing::error!(%error, "Could not replace scene");
                     }
                 } else if !cancel && !response.should_close() {
-                    self.dialog = Some(Dialog::ConfirmDiscard(replacement));
+                    self.dialog = Some(Dialog::ConfirmDiscard { replacement, error });
                 }
             }
             Dialog::SaveAs {
@@ -398,7 +411,10 @@ impl Toolbar {
     ) -> Result<()> {
         state.finish_edit()?;
         if state.is_dirty() {
-            self.dialog = Some(Dialog::ConfirmDiscard(replacement));
+            self.dialog = Some(Dialog::ConfirmDiscard {
+                replacement,
+                error: None,
+            });
             Ok(())
         } else {
             replace(state, replacement)
@@ -417,9 +433,18 @@ impl Toolbar {
 }
 
 fn menu_item(ui: &mut Ui, enabled: bool, label: &str, key: Option<egui::Key>) -> bool {
+    let shortcut = key.map(|key| egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key));
+    menu_item_with(ui, enabled, label, shortcut)
+}
+
+fn menu_item_with(
+    ui: &mut Ui,
+    enabled: bool,
+    label: &str,
+    shortcut: Option<egui::KeyboardShortcut>,
+) -> bool {
     let mut button = Button::new(label);
-    if let Some(key) = key {
-        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key);
+    if let Some(shortcut) = shortcut {
         button = button.shortcut_text(ui.ctx().format_shortcut(&shortcut));
     }
     let clicked = ui.add_enabled(enabled, button).clicked();
@@ -434,7 +459,14 @@ fn edit_menu(ui: &mut Ui, state: &EditorState, action: &mut Option<Action>) {
     if menu_item(ui, undo, "Undo", Some(egui::Key::Z)) {
         *action = Some(Action::Undo);
     }
-    if menu_item(ui, redo, "Redo", Some(egui::Key::Y)) {
+    // Both work everywhere; show the one people expect on their system.
+    let shortcut = if cfg!(target_os = "macos") {
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        egui::KeyboardShortcut::new(modifiers, egui::Key::Z)
+    } else {
+        egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y)
+    };
+    if menu_item_with(ui, redo, "Redo", Some(shortcut)) {
         *action = Some(Action::Redo);
     }
 }
@@ -578,6 +610,8 @@ fn validate_address(address: &AssetPath) -> Result<PathBuf> {
             && !lowercase.ends_with(".bp.ron")
             && !lowercase.ends_with(".props.ron")
             && !lowercase.ends_with(".terrain.ron")
+            && !lowercase.ends_with(".item.ron")
+            && !lowercase.ends_with(".schedule.ron")
             && path
                 .extension()
                 .and_then(|part| part.to_str())
@@ -657,6 +691,8 @@ mod tests {
             "blueprints/mover.bp.ron",
             "blueprints/mover.BP.RON",
             "scripts/lamp.props.ron",
+            "items/lamp.item.ron",
+            "schedules/lamp.schedule.ron",
             "scenes/file.ron#part",
             "dir/file:stream.ron",
         ] {
@@ -676,7 +712,10 @@ mod tests {
         toolbar.act(&mut state, Action::New)?;
         assert!(matches!(
             toolbar.dialog,
-            Some(Dialog::ConfirmDiscard(Replacement::New))
+            Some(Dialog::ConfirmDiscard {
+                replacement: Replacement::New,
+                ..
+            })
         ));
         assert_eq!(state.scene().roots().len(), 1);
         Ok(())

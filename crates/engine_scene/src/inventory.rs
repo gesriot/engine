@@ -14,6 +14,8 @@ pub enum StateValue {
     Number(f64),
     String(String),
     Entity(Uuid),
+    /// A Luau `vector`, for example a Blueprint Vec3 variable.
+    Vector([f32; 3]),
     Table(Vec<(StateValue, StateValue)>),
 }
 
@@ -422,6 +424,7 @@ pub(crate) mod scene_state {
         Number { value: f64 },
         String { value: String },
         Entity { value: Uuid },
+        Vector { value: [f32; 3] },
         Table { entries: Vec<(Wire, Wire)> },
     }
 
@@ -435,6 +438,7 @@ pub(crate) mod scene_state {
                     value: value.clone(),
                 },
                 StateValue::Entity(value) => Self::Entity { value: *value },
+                StateValue::Vector(value) => Self::Vector { value: *value },
                 StateValue::Table(entries) => Self::Table {
                     entries: entries
                         .iter()
@@ -453,6 +457,7 @@ pub(crate) mod scene_state {
                 Wire::Number { value } => Self::Number(value),
                 Wire::String { value } => Self::String(value),
                 Wire::Entity { value } => Self::Entity(value),
+                Wire::Vector { value } => Self::Vector(value),
                 Wire::Table { entries } => Self::Table(
                     entries
                         .into_iter()

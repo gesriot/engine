@@ -909,6 +909,10 @@ fn check_project(project: &Project) -> Result<()> {
     for problem in &terrain_problems {
         tracing::error!(%problem, "Terrain validation");
     }
+    let scene_problems = engine_game::validate_scenes_and_scripts(project);
+    for problem in &scene_problems {
+        tracing::error!(%problem, "Scene and script validation");
+    }
     let item_problems = engine_game::validate_item_project(project);
     for problem in &item_problems {
         tracing::error!(%problem, "Item validation");
@@ -927,6 +931,10 @@ fn check_project(project: &Project) -> Result<()> {
         "Project terrain validation failed"
     );
     anyhow::ensure!(item_problems.is_empty(), "Project item validation failed");
+    anyhow::ensure!(
+        scene_problems.is_empty(),
+        "Project scene or script validation failed"
+    );
     if package::EXPORTED {
         tracing::info!("Project check passed: {}", project.name());
     }
@@ -1069,7 +1077,10 @@ fn run(startup: &mut Startup) -> Result<()> {
         }
     };
     let (assets, world) = load_world(&project, &options)?;
-    if let Err(error) = remember_project(&project) {
+    // A player's exported game is not a project of the engine tools.
+    if !package::EXPORTED
+        && let Err(error) = remember_project(&project)
+    {
         tracing::warn!(%error, "Could not remember project");
     }
     let mut app = RuntimeApp {

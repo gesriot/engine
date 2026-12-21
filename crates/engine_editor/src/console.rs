@@ -34,6 +34,8 @@ pub(crate) struct Console {
     auto_scroll: bool,
     version: Option<u64>,
     entries: Vec<LogEntry>,
+    /// Errors that arrived while the panel was hidden.
+    unseen: usize,
 }
 
 impl Default for Console {
@@ -43,11 +45,32 @@ impl Default for Console {
             auto_scroll: true,
             version: None,
             entries: Vec::new(),
+            unseen: 0,
         }
     }
 }
 
 impl Console {
+    pub(crate) fn unseen_errors(&mut self, buffer: &LogBuffer) -> usize {
+        self.update(buffer);
+        self.unseen
+    }
+
+    fn update(&mut self, buffer: &LogBuffer) {
+        let errors = |entries: &[LogEntry]| {
+            entries
+                .iter()
+                .filter(|entry| entry.level == Level::ERROR)
+                .count()
+        };
+        if let Some((version, entries)) = buffer.snapshot_if_changed(self.version) {
+            // The buffer is bounded, so old errors may have left it.
+            self.unseen += errors(&entries).saturating_sub(errors(&self.entries));
+            self.version = Some(version);
+            self.entries = entries;
+        }
+    }
+
     pub(crate) fn show(&mut self, ui: &mut Ui, buffer: &LogBuffer) {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.filter.info, "INFO");
@@ -59,10 +82,8 @@ impl Console {
             }
         });
         ui.separator();
-        if let Some((version, entries)) = buffer.snapshot_if_changed(self.version) {
-            self.version = Some(version);
-            self.entries = entries;
-        }
+        self.update(buffer);
+        self.unseen = 0;
         ScrollArea::vertical()
             .auto_shrink([false; 2])
             .stick_to_bottom(self.auto_scroll)

@@ -44,3 +44,12 @@ pub use props::{
 };
 pub use resident::{ResidentSystem, ResidentView};
 pub use vm::{ScriptPhase, ScriptRuntime, ScriptingError};
+
+/// Compile a script without running it. The error names the file and line.
+pub fn check_script_syntax(name: &str, source: &str) -> Result<(), mlua::Error> {
+    let lua = mlua::Lua::new();
+    lua.load(source)
+        .set_name(format!("@{name}"))
+        .into_function()
+        .map(|_| ())
+}

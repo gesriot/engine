@@ -476,7 +476,12 @@ impl AssetBrowser {
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(path.to_string());
-            ui.weak(AssetKind::of(&self.root, &path).label());
+            // Known since the last refresh; do not reopen the file every frame.
+            let kind = self.files.iter().find_map(|entry| match &entry.kind {
+                EntryKind::File(file, kind) if *file == path => Some(kind.label()),
+                _ => None,
+            });
+            ui.weak(kind.unwrap_or_default());
             match self.selected_clips(assets) {
                 Some(Ok(clips)) => {
                     for clip in clips {

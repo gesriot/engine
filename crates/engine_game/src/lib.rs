@@ -9,6 +9,7 @@ mod prefab_demo_tests;
 mod prefab_watcher;
 #[cfg(test)]
 mod save_demo_tests;
+mod scene_content;
 #[cfg(test)]
 mod script_tests;
 mod simulation;
@@ -26,5 +27,6 @@ pub use equipment_visuals::EquipmentVisuals;
 pub use item_content::validate_item_project;
 pub use navigation_content::validate_navigation_project;
 pub use prefab_watcher::PrefabWatcher;
+pub use scene_content::validate_scenes_and_scripts;
 pub use simulation::{FIXED_DT, Simulation, SimulationError, SimulationTimings};
 pub use terrain_content::validate_terrain_project;

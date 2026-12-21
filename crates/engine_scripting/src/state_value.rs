@@ -118,6 +118,13 @@ fn portable_scalar(
         }
         Value::Integer(_) | Value::Number(_) => lua.from_value(value).map(StateValue::Number),
         Value::String(_) => lua.from_value(value).map(StateValue::String),
+        Value::Vector(value) => {
+            let value = [value.x(), value.y(), value.z()];
+            if !value.iter().all(|part| part.is_finite()) {
+                return Err(invalid(owner, path, "vector must be finite"));
+            }
+            return Ok(StateValue::Vector(value));
+        }
         _ => {
             return Err(invalid(
                 owner,
@@ -152,6 +159,7 @@ fn restore(lua: &Lua, value: &StateValue, depth: usize) -> mlua::Result<Value> {
         StateValue::Number(_) => return Err(mlua::Error::runtime("saved number is not finite")),
         StateValue::String(value) => lua.to_value(value)?,
         StateValue::Entity(uuid) => Value::UserData(lua.create_userdata(EntityHandle(*uuid))?),
+        StateValue::Vector([x, y, z]) => Value::Vector(mlua::Vector::new(*x, *y, *z)),
         StateValue::Table(entries) => {
             if depth >= MAX_DEPTH {
                 return Err(mlua::Error::runtime("saved tables are nested too deeply"));
@@ -186,5 +194,29 @@ fn invalid(owner: &str, path: &str, problem: impl std::fmt::Display) -> Scriptin
         owner: owner.into(),
         key: path.into(),
         problem: problem.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vector_survives_saving_and_loading() -> anyhow::Result<()> {
+        let lua = Lua::new();
+        let value: Value = lua
+            .load("{ home = vector.create(1.5, -2, 3), name = 'inn' }")
+            .eval()?;
+        let saved = capture_value(&lua, value, "test", "state")?;
+        let text = ron::to_string(&saved)?;
+        let restored: Value = restore_value(&lua, &ron::from_str(&text)?)?;
+        lua.globals().set("restored", restored)?;
+        let same: bool = lua
+            .load("restored.home == vector.create(1.5, -2, 3) and restored.name == 'inn'")
+            .eval()?;
+        assert!(same, "{text}");
+        let infinite: Value = lua.load("vector.create(math.huge, 0, 0)").eval()?;
+        assert!(capture_value(&lua, infinite, "test", "state").is_err());
+        Ok(())
     }
 }

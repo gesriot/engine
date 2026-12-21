@@ -108,6 +108,8 @@ fn untracked_files(checkout: &Path) -> Result<Vec<PathBuf>> {
         String::from_utf8_lossy(&result.stderr).trim()
     );
     let names = String::from_utf8(result.stdout).context("untracked file names")?;
+    // Project roots are resolved, so a symlinked checkout must be too.
+    let checkout = dunce::canonicalize(checkout).context("resolving the source checkout")?;
     Ok(names
         .split_terminator('\0')
         .map(|name| checkout.join(name))

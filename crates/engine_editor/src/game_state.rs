@@ -277,6 +277,7 @@ impl fmt::Display for StateLabel<'_> {
             StateValue::Number(value) => write!(formatter, "{value}"),
             StateValue::String(value) => write!(formatter, "{value:?}"),
             StateValue::Entity(uuid) => write!(formatter, "Entity({uuid})"),
+            StateValue::Vector([x, y, z]) => write!(formatter, "({x}, {y}, {z})"),
             StateValue::Table(_) => formatter.write_str("table"),
         }
     }

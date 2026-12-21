@@ -21,6 +21,46 @@ fn check(project: &Path) -> Result<Output> {
 }
 
 #[test]
+fn check_rejects_a_broken_scene_a_broken_script_and_nothing_else() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("game");
+    let project = Project::create(&path, "Broken", None)?;
+    let assets = project.assets_root();
+    let cave = assets.join("scenes/cave.ron");
+    let door = assets.join("scripts/door.luau");
+    fs::create_dir_all(assets.join("scripts"))?;
+    fs::create_dir_all(assets.join("data"))?;
+    // A project's own data is not a scene.
+    fs::write(assets.join("data/loot.ron"), "(gold: 5)")?;
+    let good_scene = fs::read_to_string(project.startup_scene_path())?;
+    let good_script = "return { on_start = function(self) end }";
+    for (scene, script, broken) in [
+        (good_scene.as_str(), good_script, None),
+        (
+            "(version: 1, entities: [ oops",
+            good_script,
+            Some("cave.ron"),
+        ),
+        (
+            good_scene.as_str(),
+            "return { on_start = function(self end }",
+            Some("door.luau"),
+        ),
+    ] {
+        fs::write(&cave, scene)?;
+        fs::write(&door, script)?;
+        let output = check(&path)?;
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.success(), broken.is_none(), "{text}");
+        if let Some(name) = broken {
+            assert!(text.contains(name), "{text}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn check_passes_for_a_new_project_without_a_display() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("Игры и тесты");

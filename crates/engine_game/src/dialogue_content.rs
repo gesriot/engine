@@ -77,6 +77,14 @@ pub fn dialogue_project_files(project: &Project) -> Vec<PathBuf> {
 }
 
 pub(crate) fn project_files(root: &Path) -> (Vec<PathBuf>, Vec<ProjectProblem>) {
+    files_with_suffix(root, ".ron")
+}
+
+pub(crate) fn script_files(root: &Path) -> (Vec<PathBuf>, Vec<ProjectProblem>) {
+    files_with_suffix(root, ".luau")
+}
+
+fn files_with_suffix(root: &Path, suffix: &str) -> (Vec<PathBuf>, Vec<ProjectProblem>) {
     let mut files = Vec::new();
     let mut problems = Vec::new();
     let canonical_root = match fs::canonicalize(root) {
@@ -107,7 +115,7 @@ pub(crate) fn project_files(root: &Path) -> (Vec<PathBuf>, Vec<ProjectProblem>) 
         for entry in entries {
             let item = entry.and_then(|entry| Ok((entry.path(), entry.file_type()?)));
             match item {
-                Ok((path, kind)) if kind.is_file() && has_suffix(&path, ".ron") => files.push(path),
+                Ok((path, kind)) if kind.is_file() && has_suffix(&path, suffix) => files.push(path),
                 Ok((path, kind)) if kind.is_dir() => {
                     let hidden = path
                         .file_name()

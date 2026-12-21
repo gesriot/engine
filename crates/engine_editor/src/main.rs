@@ -550,17 +550,8 @@ impl EditorWindow {
                 self.camera,
                 max_dimension,
             );
-            interaction.pixels = this_pass.pixels;
-            interaction.rect = this_pass.rect;
-            interaction.game_focus = this_pass.game_focus;
-            if first_pass {
-                interaction.capture_requested = this_pass.capture_requested;
-                interaction.navigation = this_pass.navigation;
-                interaction.pick_uv = this_pass.pick_uv;
-                interaction.pick_toggle = this_pass.pick_toggle;
-                interaction.placement = this_pass.placement;
-                first_pass = false;
-            }
+            interaction.accept_pass(this_pass, first_pass);
+            first_pass = false;
         });
         if let Some(request) = state.items.take_icon_request() {
             let result = request.generate(
