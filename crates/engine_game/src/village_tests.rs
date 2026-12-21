@@ -175,7 +175,7 @@ impl Run {
             0.0
         };
         self.input
-            .add_mouse_delta(Vec2::new((yaw - forward) / 0.002, 0.0));
+            .add_mouse_delta(Vec2::new((yaw - forward) / (0.002 * 0.125), 0.0));
         self.tick()?;
         assert_eq!(
             self.sim

@@ -149,7 +149,7 @@ return {
     simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
     let boom = visible(simulation.scene(), camera)? - visible(simulation.scene(), target)?;
     let boom_dir = (boom - Vec3::Y * 0.5).normalize();
-    let yaw = -0.25_f32;
+    let yaw = -0.03125_f32; // 125 counts at the default 0.00025 radians/count.
     let horizontal = 45_f32.to_radians().cos();
     assert!(
         boom_dir.abs_diff_eq(
@@ -204,5 +204,52 @@ fn standard_camera_wheel_uses_project_axis_and_authored_distance_limits() -> Res
         simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
     }
     assert!((distance(&simulation)? - 6.0).abs() < 1e-4);
+    Ok(())
+}
+
+#[test]
+fn standard_mouse_look_is_slow_on_both_axes_and_independent_of_frame_time() -> Result<()> {
+    // Alderbrook ships its own script schema; keep the two defaults aligned.
+    assert_eq!(
+        PROPS,
+        include_str!("../../../examples/village/assets/scripts/std/third_person_camera.props.ron")
+    );
+    let fixture = Fixture::new()?;
+    for (delta, frames) in [
+        (Vec2::new(80.0, 40.0), [STEP, STEP]),
+        (
+            Vec2::new(80.0, 40.0),
+            [Duration::from_millis(8), Duration::from_millis(32)],
+        ),
+    ] {
+        let mut scene = Scene::new();
+        let target_id = Uuid::from_u128(1);
+        let target = scene.spawn_with_uuid(target_id)?;
+        let camera = Fixture::camera(&mut scene, target_id)?;
+        let mut simulation = Simulation::new(scene);
+        let mut input = InputState::default();
+        for dt in frames {
+            input.add_mouse_delta(delta / 2.0);
+            simulation.tick_with_input(dt, &fixture.assets, &mut input)?;
+        }
+        let boom = visible(simulation.scene(), camera)? - visible(simulation.scene(), target)?;
+        let rotation = simulation
+            .scene()
+            .component::<Transform>(camera)
+            .context("camera transform")?
+            .rotation;
+        assert!(
+            rotation.abs_diff_eq(
+                glam::Quat::from_euler(glam::EulerRot::YXZ, -0.02, -0.01, 0.0),
+                1e-5
+            ),
+            "{rotation:?}"
+        );
+        simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+        assert!(boom.abs_diff_eq(
+            visible(simulation.scene(), camera)? - visible(simulation.scene(), target)?,
+            1e-5
+        ));
+    }
     Ok(())
 }

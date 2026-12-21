@@ -4,7 +4,7 @@
     "min_distance": Number(1.0),
     "max_distance": Number(9.0),
     "height": Number(0.5),
-    "sensitivity": Number(1.0),
+    "sensitivity": Number(0.125),
     "min_pitch": Number(-70.0),
     "max_pitch": Number(45.0),
 }

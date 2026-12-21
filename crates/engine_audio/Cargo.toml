@@ -15,6 +15,10 @@ kira.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+# WASAPI's output thread only requests audio scheduling priority with this feature.
+[target.'cfg(windows)'.dependencies]
+cpal = { workspace = true, features = ["realtime"] }
+
 [dev-dependencies]
 anyhow.workspace = true
 tempfile.workspace = true
