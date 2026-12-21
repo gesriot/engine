@@ -11,7 +11,7 @@ No content from a private game is used.
 | `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations and cloth palettes, derived from the engine's public example pack with a dedicated traveler palette and mesh binding. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
-| Lua scripts and software generators | This repository, including adaptations of the public engine demo. | [MIT](https://gitlab.com/gesriot/engine/-/blob/main/LICENSE) |
+| Lua scripts and software generators | This repository, including adaptations of the public engine demo. | [MIT](https://github.com/gesriot/engine/blob/main/LICENSE) |
 
 ## Play and regenerate
 

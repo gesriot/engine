@@ -52,21 +52,22 @@ Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics sess
 cargo run --locked -p engine_editor
 ```
 
-A development launch from the checkout’s `target/` opens the engine demo project. To start an empty scene with the reference grid, click **New**. Drag the dock dividers to resize the panels, then create a primitive in Hierarchy to see it in Viewport.
+A development launch from the checkout’s `target/` opens the engine demo project. To start an empty scene with the reference grid, choose **File → New Scene**. Drag the dock dividers to resize the panels, then add a primitive from the **Create** menu to see it in Viewport.
 
 - Hold the right mouse button over **Viewport** to enter flight mode. Move the mouse to look around, use **W/A/S/D** to move relative to the view and **Q/E** to move down/up. Release the button to leave flight mode.
 - Hover over **Viewport** and scroll with the mouse wheel or trackpad to move along the viewing direction without entering flight mode.
-- The **Viewport** header provides **MSAA**, **EV100**, culling mode and directional shadow distance, plus draw counters.
+- The **Viewport** header holds the Move, Rotate and Scale tools (**W/E/R**), World/Local axes and snapping. Grid, colliders, waypoints, antialiasing, exposure and shadow options are in the **View** menu.
 - Close the editor with the window controls. Escape does not exit the editor.
 
 ### Edit and save a scene
 
-- Right-click **Hierarchy** to create an entity or primitive. To import glTF, select a `.glb` or `.gltf` in **Asset Browser** and click **Import into Scene** or drag it into **Hierarchy**. See the [FerriteCAD conversion guide](docs/ferritecad.md). Select a row to edit its components in **Inspector**, and drag it onto another row or the empty area to reparent it.
+- Use the **Create** menu or right-click **Hierarchy** to create an entity or primitive. In **Hierarchy**, a triangle folds children, **F2** renames, a double-click frames the entity in Viewport, and the field on top searches by name.
+- **Asset Browser** shows the folder tree on the left and the open folder on the right. Double-click a folder to enter it, or an asset to open it: a scene, prefab, dialogue, blueprint or item. The path on top leads back to any parent folder; the search looks through all assets. To import glTF, right-click a `.glb` or `.gltf` and choose **Add to Scene**, or drag it into **Hierarchy**. See the [FerriteCAD conversion guide](docs/ferritecad.md). Select a row to edit its components in **Inspector**, and drag it onto another row or the empty area to reparent it.
 - Save the active scene, blueprint, or dialogue with Ctrl+S (Cmd+S on macOS).
 - Undo with Ctrl+Z (Cmd+Z on macOS). Redo with Ctrl+Y or Ctrl+Shift+Z (Cmd equivalents on macOS).
-- **Save As** takes a path under the project’s asset root (usually `assets/`), such as `scenes/untitled.ron`. To reopen it, select the file in **Asset Browser** and click **Load**.
+- **File → Save Scene As…** takes a path under the project’s asset root (usually `assets/`), such as `scenes/untitled.ron`. To reopen it, double-click the file in **Asset Browser**. If the current scene has changes, the editor offers to save them first.
 - Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.
-- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, load `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **Collider wireframe** in the toolbar to inspect the collision shapes. Click **Viewport** to focus the demo, then use WASD and Space. Luau files under the project asset root hot reload in Play; edit the acceleration in `player.luau` to try it.
+- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, open `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **View → Colliders** to inspect the collision shapes. Click **Viewport** to focus the demo, then use WASD and Space. Luau files under the project asset root hot reload in Play; edit the acceleration in `player.luau` to try it.
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
@@ -264,7 +265,7 @@ sets the starting time and game seconds per real second. Lua reads
 Pause freeze fixed steps.
 
 Place uniquely named Waypoints at foot height. Turn on **Waypoints** in
-the Edit toolbar to see the graph; select two markers and choose **Link**
+the **View** menu to see the graph; select two markers and choose **Link waypoints**
 or **Unlink** (one Undo). Assign a root CharacterController and Resident
 with a schedule relative to the assets root. For example:
 
@@ -508,14 +509,14 @@ shadows stable between updates. The authored light does not move, and
 loading a slot restores the same visible light from the saved clock.
 
 In Edit, use the light's **Preview time** slider to see daylight without
-entering Play. It does not dirty the scene. The **Post** toolbar toggle
+entering Play. It does not dirty the scene. The **View → Post-processing** toggle
 continues to control the separate camera-effects preview.
 
 ### Camera post-processing
 
 Add **PostProcess** to a camera in the Inspector and enable Bloom, Fog,
 and Grading independently. Put it in a camera prefab to share a look across
-scenes. In Edit, the toolbar's **Post** toggle previews the first scene
+scenes. In Edit, **View → Post-processing** previews the first scene
 camera's look without moving the editor camera or changing the scene.
 A camera with no effects uses the baseline; the game UI is composed afterward.
 
