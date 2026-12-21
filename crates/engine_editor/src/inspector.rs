@@ -264,6 +264,16 @@ enum Update {
 }
 
 pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            // One wide row must not push the others out of view.
+            ui.set_max_width(ui.available_width());
+            contents(ui, state);
+        });
+}
+
+fn contents(ui: &mut Ui, state: &mut EditorState) {
     if state.selected.is_none() && state.items.is_open() {
         let mut items = std::mem::take(&mut state.items);
         let saved = items.show(
@@ -298,68 +308,12 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         if crate::prefab_editor::show_inspector(ui, state, uuid)? {
             return Ok(());
         }
-        ui.weak(uuid.to_string());
         let names = state
             .components
             .entries()
             .iter()
             .map(|entry| entry.type_name())
             .collect::<Vec<_>>();
-        let mut add = None;
-        let mut add_pickup = None;
-        ui.menu_button("Add Component", |ui| {
-            for &name in &names {
-                if matches!(name, "Inventory" | "ItemPickup" | "Equipment")
-                    && state.mode() != crate::state::EditorMode::Edit
-                {
-                    continue;
-                }
-                if name == "Equipment"
-                    && (state.equipment_slots().is_empty()
-                        || animation::attachment_skin(state.scene(), &state.assets, uuid).is_none())
-                {
-                    continue;
-                }
-                if name == "Terrain" {
-                    // New Terrain chooses the required asset and its grid settings.
-                    continue;
-                }
-                if name == "PostProcess" && state.scene().component::<CameraComponent>(entity).is_none() {
-                    continue;
-                }
-                if name == "DayCycle"
-                    && (state.mode() != crate::state::EditorMode::Edit
-                        || !state.scene().component::<LightComponent>(entity)
-                            .is_some_and(|light| light.kind == LightKind::Directional))
-                {
-                    continue;
-                }
-                if state
-                    .components
-                    .get(name)
-                    .is_some_and(|entry| entry.has_component(state.scene(), entity))
-                {
-                    continue;
-                }
-                if name == "ItemPickup" {
-                    if state.mode() == crate::state::EditorMode::Edit {
-                        add_pickup = item_components::choose_pickup(ui, state.assets.root());
-                    }
-                    continue;
-                }
-                if ui.button(name).clicked() {
-                    add = Some(name);
-                    ui.close();
-                }
-            }
-        });
-        if let Some(name) = add {
-            state.add_component(uuid, name)?;
-        }
-        if let Some(id) = add_pickup {
-            state.add_item_pickup(uuid, id)?;
-        }
-
         let mut visited_edit = false;
         for entry in state.inspector.entries {
             let has = state
@@ -372,17 +326,12 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
             let mut remove = false;
             let mut result = Ok(Edit::default());
             ui.push_id(entry.name, |ui| {
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.strong(entry.name);
-                    let removable = entry.name != "Transform"
-                        && (!matches!(entry.name, "DayCycle" | "Inventory" | "ItemPickup" | "Equipment")
-                            || state.mode() == crate::state::EditorMode::Edit);
-                    remove = ui
-                        .add_enabled(removable, egui::Button::new("Remove"))
-                        .clicked();
-                });
-                if !remove {
+                let removable = !matches!(entry.name, "Transform" | "Tag")
+                    && (!matches!(entry.name, "DayCycle" | "Inventory" | "ItemPickup" | "Equipment")
+                        || state.mode() == crate::state::EditorMode::Edit);
+                // The name needs no section around its only field.
+                let open = entry.name == "Tag" || section(ui, entry.name, removable, &mut remove);
+                if open && !remove {
                     result = (entry.draw)(ui, state, uuid);
                 }
             });
@@ -462,9 +411,156 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         if !visited_edit {
             state.finish_edit()?;
         }
+        let mut add = None;
+        let mut add_pickup = None;
+        ui.add_space(8.0);
+        ui.menu_button("Add Component", |ui| {
+            for &name in &names {
+                if matches!(name, "Inventory" | "ItemPickup" | "Equipment")
+                    && state.mode() != crate::state::EditorMode::Edit
+                {
+                    continue;
+                }
+                if name == "Equipment"
+                    && (state.equipment_slots().is_empty()
+                        || animation::attachment_skin(state.scene(), &state.assets, uuid).is_none())
+                {
+                    continue;
+                }
+                if name == "Terrain" {
+                    // New Terrain chooses the required asset and its grid settings.
+                    continue;
+                }
+                if name == "PostProcess" && state.scene().component::<CameraComponent>(entity).is_none() {
+                    continue;
+                }
+                if name == "DayCycle"
+                    && (state.mode() != crate::state::EditorMode::Edit
+                        || !state.scene().component::<LightComponent>(entity)
+                            .is_some_and(|light| light.kind == LightKind::Directional))
+                {
+                    continue;
+                }
+                if state
+                    .components
+                    .get(name)
+                    .is_some_and(|entry| entry.has_component(state.scene(), entity))
+                {
+                    continue;
+                }
+                if name == "ItemPickup" {
+                    if state.mode() == crate::state::EditorMode::Edit {
+                        add_pickup = item_components::choose_pickup(ui, state.assets.root());
+                    }
+                    continue;
+                }
+                if ui.button(component_title(name)).clicked() {
+                    add = Some(name);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(name) = add {
+            state.add_component(uuid, name)?;
+        }
+        if let Some(id) = add_pickup {
+            state.add_item_pickup(uuid, id)?;
+        }
+
+        ui.add_space(4.0);
+        ui.weak("ID")
+            .on_hover_text(format!("{uuid}\nClick to copy"))
+            .interact(egui::Sense::click())
+            .clicked()
+            .then(|| ui.ctx().copy_text(uuid.to_string()));
         Ok(())
     })
     .inner
+}
+
+/// "MeshComponent" is the name in scene files; people see "Mesh".
+fn component_title(name: &str) -> String {
+    let name = name.strip_suffix("Component").unwrap_or(name);
+    let mut title = String::with_capacity(name.len() + 2);
+    for (index, letter) in name.char_indices() {
+        if index != 0 && letter.is_ascii_uppercase() {
+            title.push(' ');
+        }
+        title.push(letter);
+    }
+    title
+}
+
+/// A foldable component header. Returns whether its fields are visible.
+fn section(ui: &mut Ui, name: &str, removable: bool, remove: &mut bool) -> bool {
+    // Remember folded components by kind, not separately for every entity.
+    let id = egui::Id::new(("inspector-section", name));
+    let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
+    ui.add_space(4.0);
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y + 2.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if response.hovered() {
+        ui.visuals().widgets.hovered.weak_bg_fill
+    } else {
+        ui.visuals().widgets.inactive.weak_bg_fill
+    };
+    let color = ui.visuals().widgets.inactive.fg_stroke.color;
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, fill);
+    let arrow = rect.left_center() + egui::vec2(11.0, 0.0);
+    crate::hierarchy::paint_triangle(painter, arrow, open, color);
+    painter.text(
+        rect.left_center() + egui::vec2(22.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        component_title(name),
+        egui::TextStyle::Button.resolve(ui.style()),
+        color,
+    );
+    let menu_area = egui::Rect::from_min_max(
+        egui::pos2(rect.right() - 26.0, rect.top()),
+        rect.right_bottom(),
+    );
+    let mut menu = |ui: &mut Ui| {
+        if ui
+            .add_enabled(removable, egui::Button::new("Remove Component"))
+            .clicked()
+        {
+            *remove = true;
+            ui.close();
+        }
+    };
+    ui.scope_builder(egui::UiBuilder::new().max_rect(menu_area), |ui| {
+        ui.centered_and_justified(|ui| ui.menu_button("…", &mut menu));
+    });
+    response.context_menu(&mut menu);
+    if response.clicked() {
+        open = !open;
+        ui.data_mut(|data| data.insert_temp(id, open));
+    }
+    open
+}
+
+/// Where the editable part of a labelled row starts.
+fn label_width(ui: &Ui) -> f32 {
+    (ui.available_width() * 0.34).clamp(64.0, 130.0)
+}
+
+/// A label in its own column, so that the fields below each other line up.
+fn field_label(ui: &mut Ui, label: &str) {
+    let size = egui::vec2(label_width(ui), ui.spacing().interact_size.y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(size.x);
+    let galley = ui.painter().layout_job(job);
+    let truncated = galley.elided;
+    let top = rect.center().y - galley.size().y * 0.5;
+    ui.painter()
+        .galley(egui::pos2(rect.left(), top), galley, color);
+    if truncated {
+        response.on_hover_text(label);
+    }
 }
 
 fn draw_interactable(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
@@ -565,8 +661,9 @@ fn draw_tag(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
         .clone();
     let mut edit = Edit::default();
     ui.horizontal(|ui| {
-        ui.label("Name");
-        let response = ui.text_edit_singleline(&mut tag);
+        field_label(ui, "Name");
+        let field = egui::TextEdit::singleline(&mut tag).desired_width(f32::INFINITY);
+        let response = ui.add(field);
         if edit.text(&response) {
             edit.update = Some(Update::Tag(Tag(tag)));
         }
@@ -576,14 +673,30 @@ fn draw_tag(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
 
 fn drag_vec3(ui: &mut Ui, label: &str, value: &mut Vec3, speed: f32, edit: &mut Edit) -> bool {
     let mut changed = false;
-    ui.label(label);
     ui.horizontal(|ui| {
+        field_label(ui, label);
+        ui.spacing_mut().button_padding.x = 3.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let gap = ui.spacing().item_spacing.x;
+        let width = ((ui.available_width() - gap * 2.0) / 3.0).max(44.0);
+        let size = egui::vec2(width, ui.spacing().interact_size.y);
         for (axis, component) in [
             ("X ", &mut value.x),
             ("Y ", &mut value.y),
             ("Z ", &mut value.z),
         ] {
-            changed |= edit.drag(&ui.add(DragValue::new(component).speed(speed).prefix(axis)));
+            // Three long numbers must fit side by side. This limits only what is
+            // shown; the value keeps its precision until somebody edits it.
+            let shown = match component.abs() {
+                0.0..10.0 => 3,
+                10.0..100.0 => 2,
+                _ => 1,
+            };
+            let field = DragValue::new(component)
+                .speed(speed)
+                .max_decimals(shown)
+                .prefix(axis);
+            changed |= edit.drag(&ui.add_sized(size, field));
         }
     });
     changed
@@ -618,8 +731,9 @@ fn draw_transform(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Ed
 
 fn drag_float(ui: &mut Ui, label: &str, value: &mut f32, speed: f32, edit: &mut Edit) -> bool {
     ui.horizontal(|ui| {
-        ui.label(label);
-        edit.drag(&ui.add(DragValue::new(value).speed(speed)))
+        field_label(ui, label);
+        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        edit.drag(&ui.add_sized(size, DragValue::new(value).speed(speed)))
     })
     .inner
 }
@@ -1218,8 +1332,10 @@ fn draw_collider(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edi
 
 fn drag_positive(ui: &mut Ui, label: &str, value: &mut f32, edit: &mut Edit) -> bool {
     ui.horizontal(|ui| {
-        ui.label(label);
-        edit.drag(&ui.add(DragValue::new(value).range(0.001..=10_000.0).speed(0.02)))
+        field_label(ui, label);
+        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let field = DragValue::new(value).range(0.001..=10_000.0).speed(0.02);
+        edit.drag(&ui.add_sized(size, field))
     })
     .inner
 }
@@ -1239,14 +1355,6 @@ fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit>
         *field = (uuid, saved.clone(), saved.clone());
     }
     let mut edit = Edit::default();
-    ui.label("Luau path (relative to assets/)");
-    let response = ui.text_edit_singleline(&mut field.2);
-    edit.text(&response);
-    let enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-    if enter {
-        response.surrender_focus();
-        edit.finished = true;
-    }
     let choice = state
         .asset_browser
         .selected()
@@ -1256,16 +1364,15 @@ fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit>
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("luau"))
         });
-    let use_browser = ui
-        .add_enabled(
-            choice.is_some(),
-            egui::Button::new("Use Asset Browser path"),
-        )
-        .clicked();
-    if use_browser && let Some(choice) = choice {
-        field.2 = choice;
-    }
-    let changed = (response.lost_focus() || enter || use_browser) && field.2 != saved;
+    let committed = asset_path_field(
+        ui,
+        "Script",
+        &mut field.2,
+        choice.as_deref(),
+        &[],
+        &mut edit,
+    );
+    let changed = committed && field.2 != saved;
     if changed {
         script.path.clone_from(&field.2);
     }
@@ -1291,36 +1398,47 @@ fn asset_path_field(
 ) -> bool {
     let mut committed = false;
     ui.push_id(label, |ui| {
-        ui.label(label);
-        ComboBox::from_id_salt("builtins")
-            .selected_text("Built-in")
-            .show_ui(ui, |ui| {
-                for &builtin in builtins {
-                    if ui.selectable_label(path == builtin, builtin).clicked() {
-                        *path = builtin.to_owned();
-                        committed = true;
+        ui.horizontal(|ui| {
+            field_label(ui, label);
+            let button = 26.0;
+            let width = ui.available_width() - button - ui.spacing().item_spacing.x;
+            let response = ui.add(egui::TextEdit::singleline(path).desired_width(width - 8.0));
+            edit.text(&response);
+            let enter =
+                response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if enter {
+                response.surrender_focus();
+                edit.finished = true;
+            }
+            committed |= response.lost_focus() || enter;
+            response.on_hover_text(path.as_str());
+            ui.menu_button("…", |ui| {
+                let mut choices = Vec::new();
+                match browser {
+                    Some(browser) => choices.push((format!("Use {browser}"), browser)),
+                    None => {
+                        ui.weak("Select an asset in Asset Browser to use it here.");
                     }
                 }
-            });
-        let response = ui.text_edit_singleline(path);
-        edit.text(&response);
-        let enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        if enter {
-            response.surrender_focus();
-            edit.finished = true;
-        }
-        committed |= response.lost_focus() || enter;
-        if ui
-            .add_enabled(
-                browser.is_some(),
-                egui::Button::new("Use Asset Browser path"),
-            )
-            .clicked()
-            && let Some(browser) = browser
-        {
-            *path = browser.to_owned();
-            committed = true;
-        }
+                choices.extend(
+                    builtins
+                        .iter()
+                        .map(|&builtin| (builtin.to_owned(), builtin)),
+                );
+                for (index, (text, value)) in choices.iter().enumerate() {
+                    if index != 0 && browser.is_some() && index == 1 {
+                        ui.separator();
+                    }
+                    if ui.selectable_label(path == value, text.as_str()).clicked() {
+                        *path = (*value).to_owned();
+                        committed = true;
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Choose an asset");
+        });
     });
     committed
 }

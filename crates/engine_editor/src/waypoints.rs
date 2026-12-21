@@ -178,35 +178,20 @@ pub(crate) fn normalize_copied_points(
     Ok(())
 }
 
+/// Link buttons, shown only while exactly two waypoints are selected.
 pub(crate) fn toolbar_controls(
     ui: &mut Ui,
     editor: &EditorState,
-    shown: &mut bool,
-    enabled: bool,
 ) -> Option<crate::toolbar::Action> {
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.checkbox(shown, "Waypoints")
-            .on_hover_text("Show route points and links in Edit.");
-        let points = editor.selected_waypoints();
-        let link = ui
-            .add_enabled(
-                points.is_some_and(|(_, _, all, _)| !all),
-                egui::Button::new("Link"),
-            )
-            .on_disabled_hover_text("Select two waypoints without a complete link.")
-            .clicked();
-        let unlink = ui
-            .add_enabled(
-                points.is_some_and(|(_, _, _, any)| any),
-                egui::Button::new("Unlink"),
-            )
-            .on_disabled_hover_text("Select two linked waypoints.")
-            .clicked();
-        points.and_then(|(a, b, _, _)| {
-            (link || unlink).then_some(crate::toolbar::Action::WaypointLink { a, b, linked: link })
-        })
-    })
-    .inner
+    if editor.mode() != EditorMode::Edit {
+        return None;
+    }
+    let (a, b, all, any) = editor.selected_waypoints()?;
+    let link = ui
+        .add_enabled(!all, egui::Button::new("Link waypoints"))
+        .clicked();
+    let unlink = ui.add_enabled(any, egui::Button::new("Unlink")).clicked();
+    (link || unlink).then_some(crate::toolbar::Action::WaypointLink { a, b, linked: link })
 }
 
 /// Draw a clipped editor overlay and return the nearest marker to a pick,

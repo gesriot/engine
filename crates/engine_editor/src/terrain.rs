@@ -305,14 +305,15 @@ pub(crate) fn controls(ui: &mut Ui, state: &mut EditorState) -> bool {
             Some(state.assets.terrain(&terrain.path)?.info.layers.len())
         })
         .unwrap_or(0);
-    let valid_target = layer_count != 0;
-    ui.add_enabled(
-        valid_target,
-        egui::Checkbox::new(&mut state.terrain_tools.enabled, "Terrain"),
-    )
-    .on_disabled_hover_text("Select a terrain entity in the Hierarchy.");
-    let active = valid_target && state.terrain_tools.enabled;
-    if !active {
+    // The brush makes sense only for a selected terrain.
+    if layer_count == 0 {
+        return false;
+    }
+    ui.selectable_label(state.terrain_tools.enabled, "🗺 Sculpt")
+        .on_hover_text("Shape and paint the selected terrain.")
+        .clicked()
+        .then(|| state.terrain_tools.enabled = !state.terrain_tools.enabled);
+    if !state.terrain_tools.enabled {
         return false;
     }
     let tool = &mut state.terrain_tools.brush;
@@ -365,7 +366,7 @@ pub(crate) fn controls(ui: &mut Ui, state: &mut EditorState) -> bool {
             .speed(0.04)
             .prefix("Falloff "),
     );
-    active
+    true
 }
 
 pub(crate) struct BrushViewport {

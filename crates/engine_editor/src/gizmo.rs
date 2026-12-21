@@ -29,9 +29,9 @@ enum Tool {
 impl Tool {
     fn label(self) -> &'static str {
         match self {
-            Self::Translate => "Translate [W]",
-            Self::Rotate => "Rotate [E]",
-            Self::Scale => "Scale [R]",
+            Self::Translate => "Move",
+            Self::Rotate => "Rotate",
+            Self::Scale => "Scale",
         }
     }
 }
@@ -75,11 +75,28 @@ impl ViewportGizmo {
 
     pub(crate) fn controls(&mut self, ui: &mut Ui) {
         ui.add_enabled_ui(!self.dragging(), |ui| {
-            ui.weak(self.tool.label());
-            ui.selectable_value(&mut self.local, false, "World axes");
-            ui.selectable_value(&mut self.local, true, "Local axes");
+            for (tool, key) in [
+                (Tool::Translate, "W"),
+                (Tool::Rotate, "E"),
+                (Tool::Scale, "R"),
+            ] {
+                ui.selectable_value(&mut self.tool, tool, tool.label())
+                    .on_hover_text(format!("Shortcut: {key}"));
+            }
+            ui.separator();
+            let axes = if self.local { "Local" } else { "World" };
+            if ui
+                .button(axes)
+                .on_hover_text("Axes of the handles. Click to switch between World and Local.")
+                .clicked()
+            {
+                self.local = !self.local;
+            }
             self.snap.controls(ui);
-            self.drop_requested |= ui.button("Drop [End]").clicked();
+            self.drop_requested |= ui
+                .button("Drop to ground")
+                .on_hover_text("Shortcut: End")
+                .clicked();
         });
     }
 

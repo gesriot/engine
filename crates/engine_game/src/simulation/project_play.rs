@@ -165,6 +165,22 @@ impl Simulation {
         &self.context().game.facts
     }
 
+    /// Every fact a script can read, with its value and whether the game has
+    /// already changed it from the default in `facts.ron`.
+    pub fn current_facts(&self) -> impl Iterator<Item = (&str, &engine_gameplay::Fact, bool)> {
+        let game = &self.context().game;
+        let defaults = game
+            .catalog
+            .facts
+            .iter()
+            .filter(|(key, _)| game.facts.get(key).is_ok_and(|fact| fact.is_none()))
+            .map(|(key, fact)| (key.as_str(), fact, false));
+        game.facts
+            .iter()
+            .map(|(key, fact)| (key, fact, true))
+            .chain(defaults)
+    }
+
     pub fn game_inventory(&self, name: &str) -> Option<&Inventory> {
         self.context().game.inventories.get(name)
     }

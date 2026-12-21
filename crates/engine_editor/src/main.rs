@@ -158,7 +158,9 @@ impl EditorWindow {
                 .create_window(
                     WindowAttributes::default()
                         .with_title(title.as_str())
-                        .with_inner_size(LogicalSize::new(1100.0, 720.0)),
+                        .with_inner_size(LogicalSize::new(1440.0, 900.0))
+                        .with_min_inner_size(LogicalSize::new(800.0, 500.0))
+                        .with_maximized(true),
                 )
                 .context("creating the editor window")
                 .map_err(WindowFailure::Other)?,
@@ -177,6 +179,7 @@ impl EditorWindow {
 
         tracing::info!(format = ?surface.format(), "Editor framebuffer selected");
         let egui_ctx = egui::Context::default();
+        engine_launch::install_tool_theme(&egui_ctx);
         let egui_winit = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -246,8 +249,14 @@ impl EditorWindow {
     fn confirm_close_project(&mut self, state: &mut EditorState) -> Result<bool> {
         self.reset_gameplay_focus();
         self.cancel_navigation();
-        let dirty = self.dock.prepare_project_change(state)?;
-        Ok(!dirty || engine_launch::confirm_discard(Some(self.window.as_ref())))
+        if !self.dock.prepare_project_change(state)? {
+            return Ok(true);
+        }
+        match engine_launch::ask_unsaved(Some(self.window.as_ref())) {
+            engine_launch::UnsavedChoice::Save => self.dock.save_all(state),
+            engine_launch::UnsavedChoice::Discard => Ok(true),
+            engine_launch::UnsavedChoice::Cancel => Ok(false),
+        }
     }
 
     fn report_project_error(&self, error: &anyhow::Error) {
@@ -1124,7 +1133,10 @@ impl ApplicationHandler for EditorApp {
             }
             WindowEvent::Focused(focused) => {
                 window.focused = focused;
-                if !focused {
+                if focused {
+                    // Pick up files changed in another program.
+                    self.state.asset_browser.refresh();
+                } else {
                     window.keys.release_all();
                     window.shift_down = false;
                     if let Some(sim) = self.state.simulation_mut() {

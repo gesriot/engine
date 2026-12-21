@@ -247,7 +247,26 @@ impl NewProject {
 fn project_rows(ui: &mut egui::Ui, choices: &[Choice]) -> Option<PathBuf> {
     let mut selected = None;
     for choice in choices {
-        let response = ui.button(&choice.label);
+        let size = egui::vec2(ui.available_width(), 40.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let visuals = ui.style().interact(&response);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
+        let text = |content: String, style: egui::TextStyle, color| {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(content, style.resolve(ui.style()), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.0);
+            painter.layout_job(job)
+        };
+        let color = visuals.text_color();
+        let name = text(choice.label.clone(), egui::TextStyle::Body, color);
+        let path = text(
+            choice.root.display().to_string(),
+            egui::TextStyle::Small,
+            ui.visuals().weak_text_color(),
+        );
+        painter.galley(rect.min + egui::vec2(10.0, 4.0), name, color);
+        painter.galley(rect.min + egui::vec2(10.0, 22.0), path, color);
         if response.clicked() {
             selected = Some(choice.root.clone());
         }
@@ -369,6 +388,7 @@ impl ChooserWindow {
         ))
         .map_err(|error| LaunchError::Graphics(error.into_boxed_dyn_error()))?;
         let context = egui::Context::default();
+        crate::install_tool_theme(&context);
         let input = egui_winit::State::new(
             context.clone(),
             egui::ViewportId::ROOT,

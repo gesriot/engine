@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use egui::{Color32, Pos2, Ui};
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, OutPinId, Snarl,
-    ui::{PinInfo, SnarlPin, SnarlViewer, SnarlWidget},
+    ui::{PinInfo, PinPlacement, SnarlPin, SnarlStyle, SnarlViewer, SnarlWidget},
 };
 use engine_assets::AssetPath;
 use engine_gameplay::{BranchCase, DIALOGUE_END, DialogueGraph, DialogueNode, SayNext};
@@ -52,14 +52,31 @@ pub(super) fn show(
     status: &mut Option<String>,
 ) {
     let size = ui.available_size().max(egui::Vec2::ZERO);
+    let salt = ("dialogue-canvas", address.to_string());
+    let shown = ui.id().with(&salt);
+    let first = ui.data(|data| data.get_temp::<()>(shown)).is_none();
+    // Fitting a large graph makes its text unreadable. Open it at a readable
+    // zoom instead, with the start node at the left edge.
+    let reading_start = (first && size.min_elem() > 0.0).then(|| {
+        ui.data_mut(|data| data.insert_temp(shown, ()));
+        ui.next_widget_position() + egui::vec2(24.0, size.y * 0.35)
+    });
     let mut viewer = Viewer {
         graph,
         address,
         selected,
         status,
+        reading_start,
+    };
+    // Pins on the edge of a node leave its labels readable.
+    let style = SnarlStyle {
+        pin_placement: Some(PinPlacement::Edge),
+        pin_size: Some(9.0),
+        ..SnarlStyle::new()
     };
     SnarlWidget::new()
-        .id_salt(("dialogue-canvas", address.to_string()))
+        .style(style)
+        .id_salt(salt)
         .min_size(size)
         .max_size(size)
         .show(view, &mut viewer, ui);
@@ -172,9 +189,27 @@ struct Viewer<'a> {
     address: &'a AssetPath,
     selected: &'a mut Option<String>,
     status: &'a mut Option<String>,
+    /// Where to put the start node when the graph is shown for the first time.
+    reading_start: Option<egui::Pos2>,
 }
 
+const READABLE_ZOOM: f32 = 0.85;
+
 impl SnarlViewer<String> for Viewer<'_> {
+    fn current_transform(
+        &mut self,
+        to_global: &mut egui::emath::TSTransform,
+        view: &mut Snarl<String>,
+    ) {
+        if let Some(target) = self.reading_start.take()
+            && to_global.scaling < READABLE_ZOOM
+            && let Some((start, _)) = view.nodes_pos().find(|(_, id)| **id == self.graph.start)
+        {
+            to_global.scaling = READABLE_ZOOM;
+            to_global.translation = target.to_vec2() - start.to_vec2() * READABLE_ZOOM;
+        }
+    }
+
     fn title(&mut self, id: &String) -> String {
         let kind = match self.graph.nodes[id] {
             DialogueNode::Say { .. } => "Say",

@@ -277,8 +277,8 @@ impl Default for EditorDock {
             NodeIndex::root(),
             0.74,
             vec![
-                Tab::Console,
                 Tab::Assets,
+                Tab::Console,
                 Tab::Blueprint,
                 Tab::Problems,
                 Tab::Stats,
@@ -286,7 +286,7 @@ impl Default for EditorDock {
             ],
         );
         let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
-        tree.split_right(center, 0.75, vec![Tab::Inspector]);
+        tree.split_right(center, 0.72, vec![Tab::Inspector]);
         Self {
             state,
             hierarchy: Hierarchy::default(),
@@ -376,6 +376,29 @@ impl EditorDock {
             || editor.items.is_dirty())
     }
 
+    /// Save every open document. Returns false when one of them still needs
+    /// attention, such as a name for a new scene.
+    pub(crate) fn save_all(&mut self, editor: &mut EditorState) -> anyhow::Result<bool> {
+        if editor.mode() != EditorMode::Edit {
+            editor.stop();
+        }
+        if self.blueprint.is_dirty() {
+            self.blueprint.save_open(editor.asset_browser.root());
+        }
+        if self.dialogue.is_dirty()
+            && let Some(project) = editor.project()
+        {
+            self.dialogue.save_open(project);
+        }
+        if editor.items.is_dirty() {
+            editor.save_item_asset();
+        }
+        if editor.is_dirty() {
+            self.toolbar.save_scene(editor)?;
+        }
+        Ok(!self.prepare_project_change(editor)?)
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -388,14 +411,15 @@ impl EditorDock {
         editor.reconcile_selection();
         let action = egui::Panel::top(Id::new("toolbar"))
             .show(ui, |ui| {
-                self.toolbar
-                    .file_menu(ui, editor, !self.game_capture && !flying);
-                self.toolbar.buttons(
+                self.toolbar.show(
                     ui,
                     editor,
-                    &mut self.viewport_settings.collider_wireframe,
-                    &mut self.show_waypoints,
-                    &mut self.preview_post,
+                    crate::toolbar::ViewOptions {
+                        settings: &mut self.viewport_settings,
+                        waypoints: &mut self.show_waypoints,
+                        post: &mut self.preview_post,
+                    },
+                    !self.game_capture && !flying,
                 )
             })
             .inner;
@@ -413,7 +437,6 @@ impl EditorDock {
             game_capture: self.game_capture,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             navigation: &mut self.navigation,
-            settings: &mut self.viewport_settings,
             show_waypoints: self.show_waypoints,
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
@@ -436,11 +459,12 @@ impl EditorDock {
         // The dock may visit Hierarchy before Viewport. Apply the tree's
         // pointer actions only after the viewport has claimed this frame's
         // navigation gesture, so a second button can't change selection.
-        if !flying && !viewer.input.navigation.blocked && !viewer.editor.terrain_tools.brushing() {
-            viewer
+        let frame_selection = !flying
+            && !viewer.input.navigation.blocked
+            && !viewer.editor.terrain_tools.brushing()
+            && viewer
                 .hierarchy
                 .apply(viewer.editor, std::mem::take(&mut viewer.hierarchy_actions));
-        }
         for (requested, tab) in [
             (viewer.focus_blueprint, Tab::Blueprint),
             (viewer.focus_dialogue, Tab::Dialogue),
@@ -466,7 +490,7 @@ impl EditorDock {
                 tracing::error!(%error, "Could not finish hidden gizmo edit");
             }
         }
-        let mut action = viewer.editor.take_prefab_document().or(action);
+        let mut action = viewer.editor.take_document().or(action);
         if action.is_none()
             && viewer.input_allowed
             && !viewer.game_capture
@@ -545,6 +569,7 @@ impl EditorDock {
                 crate::placement::shortcuts(ui.ctx(), viewport_visible, blocked);
             viewer.input.placement = placement;
             viewer.input.placement.drop |= drop_button && !blocked;
+            viewer.input.placement.frame |= frame_selection && viewport_visible && !blocked;
             if let Err(error) = viewer.editor.apply_placement_shortcut(shortcut) {
                 tracing::warn!(error = %format_args!("{error:#}"), "Placement edit rejected");
             }
@@ -565,7 +590,6 @@ struct Viewer<'a> {
     input_allowed: bool,
     game_capture: bool,
     navigation: &'a mut PointerNavigation,
-    settings: &'a mut ViewportSettings,
     show_waypoints: bool,
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
@@ -620,7 +644,13 @@ impl TabViewer for Viewer<'_> {
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
         [!matches!(
             tab,
-            Tab::Viewport | Tab::Console | Tab::Blueprint | Tab::Dialogue
+            Tab::Viewport
+                | Tab::Hierarchy
+                | Tab::Inspector
+                | Tab::Console
+                | Tab::Assets
+                | Tab::Blueprint
+                | Tab::Dialogue
         ); 2]
     }
 
@@ -639,7 +669,12 @@ impl TabViewer for Viewer<'_> {
             Tab::Stats => return self.stats_panel.show(ui),
             Tab::GameState => return game_state::show(ui, self.editor.simulation()),
             Tab::Assets => {
-                let request = match self.editor.asset_browser.show(ui, &mut self.editor.assets) {
+                let editable = self.editor.mode() == EditorMode::Edit;
+                let request = match self.editor.asset_browser.show(
+                    ui,
+                    &mut self.editor.assets,
+                    editable,
+                ) {
                     Some(AssetAction::Import(path)) => {
                         if let Err(error) = self.editor.import_gltf(&path, None) {
                             tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
@@ -647,9 +682,13 @@ impl TabViewer for Viewer<'_> {
                         None
                     }
                     Some(AssetAction::OpenBlueprint(path)) => Some(OpenRequest::Existing(path)),
-                    Some(AssetAction::OpenPrefab(path)) => {
-                        self.editor
-                            .queue_prefab_document(crate::toolbar::Action::Load(path));
+                    Some(AssetAction::OpenScene(path)) => {
+                        if editable {
+                            self.editor
+                                .queue_document(crate::toolbar::Action::Load(path));
+                        } else {
+                            tracing::warn!(%path, "Stop Play before opening a scene");
+                        }
                         None
                     }
                     Some(AssetAction::NewBlueprint) => Some(OpenRequest::New),
@@ -705,7 +744,10 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        let brush_mode = viewport_header(ui, self.settings, self.stats, self.gizmo, self.editor);
+        let (brush_mode, link) = viewport_header(ui, self.stats, self.gizmo, self.editor);
+        if let Some(link) = link {
+            self.editor.queue_document(link);
+        }
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.rect = Some(rect);
@@ -857,60 +899,29 @@ impl TabViewer for Viewer<'_> {
     }
 }
 
+/// Tools for the selection on the left, numbers about the frame on the right.
 fn viewport_header(
     ui: &mut Ui,
-    settings: &mut ViewportSettings,
     stats: RenderStats,
     gizmo: &mut ViewportGizmo,
     state: &mut EditorState,
-) -> bool {
+) -> (bool, Option<crate::toolbar::Action>) {
     ui.horizontal_wrapped(|ui| {
         let brush_mode = terrain::controls(ui, state);
         if !brush_mode {
             gizmo.controls(ui);
         }
-        ui.separator();
-        ui.label("?").on_hover_text(
-            "Right mouse + mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nPlay: Shift+F1 returns control to the editor",
-        );
-        ui.separator();
-        ui.label("MSAA");
-        ui.selectable_value(&mut settings.msaa, false, "1×");
-        ui.selectable_value(&mut settings.msaa, true, "4×");
-        ui.add(
-            egui::Slider::new(&mut settings.ev100, 0.0..=16.0)
-                .text("EV100")
-                .max_decimals(1),
-        );
-        ui.checkbox(&mut settings.grid, "Grid");
-        egui::ComboBox::from_id_salt("frustum-culling")
-            .selected_text(if settings.parallel_culling {
-                "Cull: Rayon"
-            } else {
-                "Cull: single"
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut settings.parallel_culling, false, "Single thread");
-                ui.selectable_value(&mut settings.parallel_culling, true, "Rayon");
-            });
-        ui.add(
-            egui::DragValue::new(&mut settings.shadow_distance)
-                .range(0.0..=1000.0)
-                .speed(1.0)
-                .prefix("Shadows ")
-                .suffix(" m"),
-        )
-        .on_hover_text("Directional shadow distance. Set to 0 to disable.");
-        ui.checkbox(&mut settings.shadow_debug_cascades, "Cascade colors")
-            .on_hover_text("Tint the viewport by directional shadow cascade for debugging.");
-        ui.weak(format!(
-            "Visible: {}  ·  Draws: {}  ·  Shadow: {}",
-            stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
-        ))
-        .on_hover_text(
-            "Scene mesh entities and indexed scene/shadow draws; excludes sky and editor grid.",
-        );
-        brush_mode
+        let link = crate::waypoints::toolbar_controls(ui, state);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.weak("?").on_hover_text(
+                "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: Shift+F1 returns control to the editor",
+            );
+            ui.weak(format!("{} draws", stats.draw_calls)).on_hover_text(format!(
+                "Visible meshes: {}\nScene draws: {}\nShadow draws: {}",
+                stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
+            ));
+        });
+        (brush_mode, link)
     })
     .inner
 }
@@ -982,9 +993,7 @@ mod tests {
             shadow_distance: 320.0,
             ..Default::default()
         };
-        let mut gizmo = ViewportGizmo::default();
-        let mut editor = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
-        let mut draw_header = |events| {
+        let mut draw_options = |events| {
             let full = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
@@ -995,17 +1004,11 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    viewport_header(
-                        ui,
-                        &mut settings,
-                        RenderStats::default(),
-                        &mut gizmo,
-                        &mut editor,
-                    );
+                    crate::toolbar::rendering_options(ui, &mut settings);
                 },
             );
             let position = full.shapes.iter().find_map(|paint| match &paint.shape {
-                Shape::Text(text) if text.galley.text() == "Cascade colors" => {
+                Shape::Text(text) if text.galley.text() == "Color shadow cascades" => {
                     Some(text.visual_bounding_rect().center())
                 }
                 _ => None,
@@ -1018,7 +1021,7 @@ mod tests {
             )
         };
 
-        let (checkbox, enabled, distance) = draw_header(vec![]);
+        let (checkbox, enabled, distance) = draw_options(vec![]);
         assert!(!enabled);
         assert_eq!(distance, 320.0);
         let pos = checkbox.ok_or_else(|| anyhow::anyhow!("cascade checkbox was not painted"))?;
@@ -1028,9 +1031,9 @@ mod tests {
             pressed,
             modifiers: Modifiers::NONE,
         };
-        draw_header(vec![Event::PointerMoved(pos)]);
-        draw_header(vec![pointer_button(true)]);
-        let (_, enabled, distance) = draw_header(vec![pointer_button(false)]);
+        draw_options(vec![Event::PointerMoved(pos)]);
+        draw_options(vec![pointer_button(true)]);
+        let (_, enabled, distance) = draw_options(vec![pointer_button(false)]);
         assert!(enabled);
         assert_eq!(distance, 320.0);
         Ok(())
@@ -1060,7 +1063,7 @@ mod tests {
             },
         )?;
         let ctx = egui::Context::default();
-        let mut step = |events| {
+        let mut step = |label: &str, events| {
             let mut viewport = ViewportInput::default();
             let output = ctx.run_ui(
                 egui::RawInput {
@@ -1072,37 +1075,40 @@ mod tests {
                     viewport = dock.show(ui, TextureId::User(3), &mut state, false, camera, 8192);
                 },
             );
-            let toggle = output.shapes.iter().find_map(|paint| match &paint.shape {
-                Shape::Text(text) if text.galley.text() == "Waypoints" => {
+            let found = output.shapes.iter().find_map(|paint| match &paint.shape {
+                Shape::Text(text) if text.galley.text() == label => {
                     Some(text.visual_bounding_rect().center())
                 }
                 _ => None,
             });
             output.drop_without_applying_deltas();
-            (viewport, toggle)
+            (viewport, found)
         };
-        let (viewport, toggle) = step(vec![]);
-        let toggle = toggle.context("the toolbar paints a Waypoints toggle")?;
-        let click = |pos, pressed| Event::PointerButton {
+        let press = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
         };
-        let point = viewport.rect.context("the viewport is visible")?.center();
-        step(vec![Event::PointerMoved(point)]);
-        step(vec![click(point, true)]);
-        let (hidden, _) = step(vec![click(point, false)]);
+        let mut click = |pos, next: &str| {
+            step(next, vec![Event::PointerMoved(pos)]);
+            step(next, vec![press(pos, true)]);
+            let (viewport, _) = step(next, vec![press(pos, false)]);
+            // A menu that has just opened is laid out on the following frame.
+            (viewport, step(next, vec![]).1)
+        };
+        let menu = click(Pos2::ZERO, "View").1.context("the View menu")?;
+        let point = egui::pos2(480.0, 250.0);
+        let (hidden, _) = click(point, "");
         assert!(hidden.pick_waypoint.is_none());
         assert!(hidden.pick_uv.is_some());
 
-        step(vec![Event::PointerMoved(toggle)]);
-        step(vec![click(toggle, true)]);
-        let (viewport, _) = step(vec![click(toggle, false)]);
-        let point = viewport.rect.context("the viewport is visible")?.center();
-        step(vec![Event::PointerMoved(point)]);
-        step(vec![click(point, true)]);
-        let (visible, _) = step(vec![click(point, false)]);
+        let toggle = click(menu, "Waypoints").1.context("the Waypoints item")?;
+        click(toggle, "");
+        // The first click outside only closes the menu.
+        click(egui::pos2(950.0, 5.0), "");
+        let rect = hidden.rect.context("the viewport is visible")?;
+        let (visible, _) = click(rect.center(), "");
         assert_eq!(visible.pick_waypoint, Some(id));
         assert!(visible.pick_uv.is_none());
         Ok(())

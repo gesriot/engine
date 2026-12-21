@@ -7,12 +7,20 @@ use anyhow::{Context, Result, ensure};
 use egui::{Button, Id, Modal, Ui};
 use engine_assets::AssetPath;
 use engine_project::RecentProject;
+use engine_render::ViewportSettings;
 use engine_scene::{PrefabAsset, SceneFile, Uuid};
 
 use crate::{
     prefab_editor,
-    state::{EditorMode, EditorState},
+    state::{EditorMode, EditorState, Primitive},
 };
+
+/// Display options that belong to the View menu, not to a scene.
+pub(crate) struct ViewOptions<'a> {
+    pub(crate) settings: &'a mut ViewportSettings,
+    pub(crate) waypoints: &'a mut bool,
+    pub(crate) post: &'a mut bool,
+}
 
 #[derive(Default)]
 pub(crate) struct Toolbar {
@@ -33,7 +41,10 @@ pub(crate) enum Action {
     SaveAs,
     Load(AssetPath),
     CreatePrefab(Uuid),
+    CreateEntity(Option<Primitive>),
     CreateTerrain,
+    Undo,
+    Redo,
     WaypointLink { a: Uuid, b: Uuid, linked: bool },
     Play,
     Pause,
@@ -54,6 +65,8 @@ enum Dialog {
     SaveAs {
         input: String,
         error: Option<String>,
+        /// What to open after an unsaved scene has been written.
+        then: Option<Replacement>,
     },
     CreatePrefab {
         entity: Uuid,
@@ -75,116 +88,80 @@ impl Toolbar {
         self.project_request.take()
     }
 
-    pub(crate) fn file_menu(&mut self, ui: &mut Ui, state: &EditorState, input_allowed: bool) {
-        ui.add_enabled_ui(input_allowed && !self.modal_open(), |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("Open Project…").clicked() {
-                        self.project_request = Some(ProjectRequest::OpenFolder);
-                        ui.close();
-                    }
-                    if ui.button("New Project…").clicked() {
-                        self.project_request = Some(ProjectRequest::NewProject);
-                        ui.close();
-                    }
-                    ui.menu_button("Recent", |ui| {
-                        if self.recent_projects.is_empty() {
-                            ui.weak("No recent projects");
-                        }
-                        for recent in &self.recent_projects {
-                            let current = state
-                                .project()
-                                .is_some_and(|project| project.root() == recent.root.as_path());
-                            if ui
-                                .add_enabled(!current, Button::new(recent.name.as_str()))
-                                .on_hover_text(recent.root.display().to_string())
-                                .clicked()
-                            {
-                                self.project_request =
-                                    Some(ProjectRequest::Recent(recent.root.clone()));
-                                ui.close();
-                            }
-                        }
-                    });
+    /// The top bar: menus, transport buttons and the current mode.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        state: &EditorState,
+        view: ViewOptions<'_>,
+        input_allowed: bool,
+    ) -> Option<Action> {
+        let mut action = None;
+        let enabled = input_allowed && !self.modal_open();
+        ui.horizontal(|ui| {
+            let bar = ui.max_rect();
+            ui.add_enabled_ui(enabled, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.menu_button("File", |ui| self.file_menu(ui, state, &mut action));
+                    ui.menu_button("Edit", |ui| edit_menu(ui, state, &mut action));
+                    ui.menu_button("Create", |ui| create_menu(ui, state, &mut action));
+                    ui.menu_button("View", |ui| view_menu(ui, state, view));
+                });
+            });
+            // Keep the transport in the middle of the window, whatever the
+            // widths of the menus and of the mode label are.
+            let width = 180.0;
+            let area = egui::Rect::from_center_size(bar.center(), egui::vec2(width, bar.height()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                ui.horizontal_centered(|ui| transport(ui, state, self.modal_open(), &mut action));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = egui::RichText::new(state.mode().label()).strong();
+                ui.label(match mode_color(state.mode()) {
+                    Some(color) => text.color(color),
+                    None => text,
                 });
             });
         });
+        action
     }
 
-    pub(crate) fn buttons(
-        &self,
-        ui: &mut Ui,
-        state: &EditorState,
-        collider_wireframe: &mut bool,
-        show_waypoints: &mut bool,
-        preview_post: &mut bool,
-    ) -> Option<Action> {
-        let mode = state.mode();
-        let edit = mode == EditorMode::Edit;
-        let available = !self.modal_open();
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(mode.label());
-            ui.checkbox(collider_wireframe, "Collider wireframe");
-            ui.add_enabled(edit, egui::Checkbox::new(preview_post, "Post"))
-                .on_hover_text("Preview the active scene camera's post-processing in Edit.");
-            action =
-                crate::waypoints::toolbar_controls(ui, state, show_waypoints, edit && available);
-            ui.separator();
-            for (label, operation) in [
-                ("New", Action::New),
-                ("Save", Action::Save),
-                ("Save As", Action::SaveAs),
-                ("New Terrain", Action::CreateTerrain),
-            ] {
+    fn file_menu(&mut self, ui: &mut Ui, state: &EditorState, action: &mut Option<Action>) {
+        let edit = state.mode() == EditorMode::Edit;
+        for (label, shortcut, operation) in [
+            ("New Scene", None, Action::New),
+            ("Save Scene", Some(egui::Key::S), Action::Save),
+            ("Save Scene As…", None, Action::SaveAs),
+        ] {
+            if menu_item(ui, edit, label, shortcut) {
+                *action = Some(operation);
+            }
+        }
+        ui.separator();
+        if menu_item(ui, true, "Open Project…", None) {
+            self.project_request = Some(ProjectRequest::OpenFolder);
+        }
+        if menu_item(ui, true, "New Project…", None) {
+            self.project_request = Some(ProjectRequest::NewProject);
+        }
+        ui.menu_button("Recent Projects", |ui| {
+            if self.recent_projects.is_empty() {
+                ui.weak("No recent projects");
+            }
+            for recent in &self.recent_projects {
+                let current = state
+                    .project()
+                    .is_some_and(|project| project.root() == recent.root.as_path());
                 if ui
-                    .add_enabled(edit && available, Button::new(label))
+                    .add_enabled(!current, Button::new(recent.name.as_str()))
+                    .on_hover_text(recent.root.display().to_string())
                     .clicked()
                 {
-                    action = Some(operation);
+                    self.project_request = Some(ProjectRequest::Recent(recent.root.clone()));
+                    ui.close();
                 }
             }
-            let selected = state
-                .asset_browser
-                .selected()
-                .filter(|address| validate_address(address).is_ok());
-            let load = ui
-                .add_enabled(edit && available && selected.is_some(), Button::new("Load"))
-                .on_disabled_hover_text("Select a .ron file in Asset Browser.");
-            if load.clicked()
-                && let Some(selected) = selected
-            {
-                action = Some(Action::Load(selected.clone()));
-            }
-            ui.separator();
-            let play_label = if mode == EditorMode::Paused {
-                "Play (Resume)"
-            } else {
-                "Play"
-            };
-            if ui
-                .add_enabled(
-                    available && mode != EditorMode::Play,
-                    Button::new(play_label),
-                )
-                .clicked()
-            {
-                action = Some(Action::Play);
-            }
-            if ui
-                .add_enabled(available && mode == EditorMode::Play, Button::new("Pause"))
-                .clicked()
-            {
-                action = Some(Action::Pause);
-            }
-            if ui
-                .add_enabled(available && !edit, Button::new("Stop"))
-                .clicked()
-            {
-                action = Some(Action::Stop);
-            }
         });
-        action
     }
 
     pub(crate) fn show_dialogs(
@@ -204,23 +181,36 @@ impl Toolbar {
         };
         match dialog {
             Dialog::ConfirmDiscard(replacement) => {
+                let name = state
+                    .scene_path()
+                    .map_or_else(|| "this new scene".into(), ToString::to_string);
                 let response = Modal::new(Id::new("scene-discard")).show(ctx, |ui| {
-                    ui.heading("Discard unsaved edits?");
-                    ui.label(match replacement {
-                        Replacement::New => "Create a new scene without saving this one.",
-                        Replacement::Load(_) => {
-                            "Open the selected document without saving this one."
-                        }
-                    });
+                    ui.heading("Save changes?");
+                    ui.label(format!("You have unsaved changes in {name}."));
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let cancel = ui.button("Cancel").clicked();
-                        let discard = ui.button("Discard").clicked();
-                        (cancel, discard)
+                        (
+                            ui.button("Save").clicked(),
+                            ui.button("Don't Save").clicked(),
+                            ui.button("Cancel").clicked(),
+                        )
                     })
                     .inner
                 });
-                let (cancel, discard) = response.inner;
-                if discard {
+                let (save_first, discard, cancel) = response.inner;
+                if save_first {
+                    match state.scene_path().cloned() {
+                        // A failed save must not lose the scene.
+                        Some(address) => {
+                            let result =
+                                save(state, address).and_then(|()| replace(state, replacement));
+                            if let Err(error) = result {
+                                tracing::error!(error = %format_args!("{error:#}"), "Could not save the scene");
+                            }
+                        }
+                        None => self.open_save_as(state, Some(replacement)),
+                    }
+                } else if discard {
                     if let Err(error) = replace(state, replacement) {
                         tracing::error!(%error, "Could not replace scene");
                     }
@@ -231,6 +221,7 @@ impl Toolbar {
             Dialog::SaveAs {
                 mut input,
                 mut error,
+                then,
             } => {
                 let response = Modal::new(Id::new("scene-save-as")).show(ctx, |ui| {
                     ui.heading("Save As");
@@ -255,7 +246,14 @@ impl Toolbar {
                         .map_err(anyhow::Error::from)
                         .and_then(|address| save(state, address))
                     {
-                        Ok(()) => return,
+                        Ok(()) => {
+                            if let Some(replacement) = then
+                                && let Err(error) = replace(state, replacement)
+                            {
+                                tracing::error!(%error, "Could not replace scene");
+                            }
+                            return;
+                        }
                         Err(failure) => {
                             tracing::error!(error = %failure, "Save As failed");
                             error = Some(format!("{failure:#}"));
@@ -264,7 +262,7 @@ impl Toolbar {
                 } else if cancel || response.should_close() {
                     return;
                 }
-                self.dialog = Some(Dialog::SaveAs { input, error });
+                self.dialog = Some(Dialog::SaveAs { input, error, then });
             }
             Dialog::CreateTerrain {
                 mut terrain,
@@ -346,6 +344,9 @@ impl Toolbar {
         match action {
             Action::New => self.confirm_or_replace(state, Replacement::New),
             Action::Load(address) => self.confirm_or_replace(state, Replacement::Load(address)),
+            Action::CreateEntity(primitive) => state.create_entity(None, primitive),
+            Action::Undo => state.undo_or_redo(false),
+            Action::Redo => state.undo_or_redo(true),
             Action::CreateTerrain => {
                 state.finish_terrain_stroke();
                 state.finish_edit()?;
@@ -364,16 +365,9 @@ impl Toolbar {
                 });
                 Ok(())
             }
-            Action::Save => {
-                if let Some(address) = state.scene_path().cloned() {
-                    save(state, address)
-                } else {
-                    self.open_save_as(state);
-                    Ok(())
-                }
-            }
+            Action::Save => self.save_scene(state),
             Action::SaveAs => {
-                self.open_save_as(state);
+                self.open_save_as(state, None);
                 Ok(())
             }
             Action::WaypointLink { a, b, linked } => state.set_waypoint_link(a, b, linked),
@@ -381,6 +375,17 @@ impl Toolbar {
             Action::Pause => state.pause(),
             Action::Stop => {
                 state.stop();
+                Ok(())
+            }
+        }
+    }
+
+    /// Save the scene, or ask for its name first when it has none.
+    pub(crate) fn save_scene(&mut self, state: &mut EditorState) -> Result<()> {
+        match state.scene_path().cloned() {
+            Some(address) => save(state, address),
+            None => {
+                self.open_save_as(state, None);
                 Ok(())
             }
         }
@@ -400,13 +405,142 @@ impl Toolbar {
         }
     }
 
-    fn open_save_as(&mut self, state: &EditorState) {
+    fn open_save_as(&mut self, state: &EditorState, then: Option<Replacement>) {
         self.dialog = Some(Dialog::SaveAs {
             input: state
                 .scene_path()
                 .map_or_else(|| "scenes/untitled.ron".into(), ToString::to_string),
             error: None,
+            then,
         });
+    }
+}
+
+fn menu_item(ui: &mut Ui, enabled: bool, label: &str, key: Option<egui::Key>) -> bool {
+    let mut button = Button::new(label);
+    if let Some(key) = key {
+        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key);
+        button = button.shortcut_text(ui.ctx().format_shortcut(&shortcut));
+    }
+    let clicked = ui.add_enabled(enabled, button).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+fn edit_menu(ui: &mut Ui, state: &EditorState, action: &mut Option<Action>) {
+    let (undo, redo) = state.history_available();
+    if menu_item(ui, undo, "Undo", Some(egui::Key::Z)) {
+        *action = Some(Action::Undo);
+    }
+    if menu_item(ui, redo, "Redo", Some(egui::Key::Y)) {
+        *action = Some(Action::Redo);
+    }
+}
+
+fn create_menu(ui: &mut Ui, state: &EditorState, action: &mut Option<Action>) {
+    let edit = state.mode() == EditorMode::Edit;
+    for (label, primitive) in [
+        ("Empty Entity", None),
+        ("Cube", Some(Primitive::Cube)),
+        ("Sphere", Some(Primitive::Sphere)),
+        ("Plane", Some(Primitive::Plane)),
+    ] {
+        if menu_item(ui, edit, label, None) {
+            *action = Some(Action::CreateEntity(primitive));
+        }
+    }
+    ui.separator();
+    if menu_item(ui, edit, "Terrain…", None) {
+        *action = Some(Action::CreateTerrain);
+    }
+}
+
+fn view_menu(ui: &mut Ui, state: &EditorState, view: ViewOptions<'_>) {
+    let ViewOptions {
+        settings,
+        waypoints,
+        post,
+    } = view;
+    let edit = state.mode() == EditorMode::Edit;
+    ui.checkbox(&mut settings.grid, "Grid");
+    ui.checkbox(&mut settings.collider_wireframe, "Colliders");
+    ui.add_enabled(edit, egui::Checkbox::new(waypoints, "Waypoints"))
+        .on_hover_text("Show route points and links in Edit.");
+    ui.add_enabled(edit, egui::Checkbox::new(post, "Post-processing"))
+        .on_hover_text("Preview the active scene camera's post-processing in Edit.");
+    ui.separator();
+    ui.menu_button("Rendering", |ui| rendering_options(ui, settings));
+}
+
+pub(crate) fn rendering_options(ui: &mut Ui, settings: &mut ViewportSettings) {
+    ui.checkbox(&mut settings.msaa, "Antialiasing (MSAA 4×)");
+    ui.add(
+        egui::Slider::new(&mut settings.ev100, 0.0..=16.0)
+            .text("Exposure (EV100)")
+            .max_decimals(1),
+    );
+    ui.add(
+        egui::DragValue::new(&mut settings.shadow_distance)
+            .range(0.0..=1000.0)
+            .speed(1.0)
+            .prefix("Shadow distance ")
+            .suffix(" m"),
+    )
+    .on_hover_text("Set to 0 to disable directional shadows.");
+    ui.checkbox(&mut settings.shadow_debug_cascades, "Color shadow cascades");
+    ui.checkbox(&mut settings.parallel_culling, "Multithreaded culling");
+}
+
+fn transport(ui: &mut Ui, state: &EditorState, modal: bool, action: &mut Option<Action>) {
+    let mode = state.mode();
+    let size = egui::vec2(34.0, ui.spacing().interact_size.y);
+    for (icon, hint, enabled, active, operation) in [
+        (
+            "▶",
+            if mode == EditorMode::Paused {
+                "Resume"
+            } else {
+                "Play"
+            },
+            mode != EditorMode::Play,
+            mode == EditorMode::Play,
+            Action::Play,
+        ),
+        (
+            "⏸",
+            "Pause",
+            mode == EditorMode::Play,
+            mode == EditorMode::Paused,
+            Action::Pause,
+        ),
+        (
+            "⏹",
+            "Stop and return to Edit",
+            mode != EditorMode::Edit,
+            false,
+            Action::Stop,
+        ),
+    ] {
+        let button = Button::new(icon).selected(active).min_size(size);
+        if ui
+            .add_enabled(enabled && !modal, button)
+            .on_hover_text(hint)
+            .on_disabled_hover_text(hint)
+            .clicked()
+        {
+            *action = Some(operation);
+        }
+    }
+}
+
+/// Edits made outside Edit mode are lost on Stop, so make the mode obvious.
+pub(crate) fn mode_color(mode: EditorMode) -> Option<egui::Color32> {
+    match mode {
+        EditorMode::Edit => None,
+        EditorMode::Play => Some(egui::Color32::from_rgb(104, 190, 120)),
+        EditorMode::Paused => Some(egui::Color32::from_rgb(228, 178, 84)),
     }
 }
 
@@ -545,6 +679,60 @@ mod tests {
             Some(Dialog::ConfirmDiscard(Replacement::New))
         ));
         assert_eq!(state.scene().roots().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn unsaved_dialog_can_save_before_opening_another_scene() -> Result<()> {
+        use engine_core::logging::LogBuffer;
+        use engine_project::Project;
+
+        let folder = tempfile::tempdir()?;
+        let project = Project::create(folder.path(), "Unsaved", None)?;
+        let assets = project.assets_root().to_owned();
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        let current = state.scene_path().context("the start scene")?.clone();
+        let before = SceneFile::read(&assets.join(current.to_string()))?;
+        state.create_entity(None, None)?;
+
+        let mut toolbar = Toolbar::default();
+        toolbar.act(&mut state, Action::New)?;
+        let ctx = egui::Context::default();
+        let mut frame = |events, state: &mut EditorState| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| toolbar.show_dialogs(ui.ctx(), state, None),
+            );
+            output.textures_delta.clear();
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Save" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        frame(vec![], &mut state);
+        let save = frame(vec![], &mut state).context("a Save button")?;
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos: save,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(save), button], &mut state);
+        }
+        let saved = SceneFile::read(&assets.join(current.to_string()))?;
+        assert_eq!(saved.entities.len(), before.entities.len() + 1);
+        assert_eq!(state.scene_path(), None, "the new scene is open");
+        assert!(!state.is_dirty());
         Ok(())
     }
 

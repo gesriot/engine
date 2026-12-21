@@ -3,13 +3,14 @@
 mod chooser;
 mod native;
 mod process;
+mod theme;
 
 use std::path::PathBuf;
 
 use engine_project::ProjectError;
 
 pub use chooser::{Choice, StartupMode, choose_project};
-pub use native::{confirm_discard, create_project, pick_project_folder, show_error};
+pub use native::{UnsavedChoice, ask_unsaved, create_project, pick_project_folder, show_error};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -28,3 +29,4 @@ pub enum LaunchError {
 }
 
 pub use process::{attach_parent_console, open_rotating_log};
+pub use theme::install_tool_theme;

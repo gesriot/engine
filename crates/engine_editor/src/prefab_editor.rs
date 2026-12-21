@@ -276,7 +276,7 @@ pub(crate) fn show_inspector(
             });
             match operation {
                 Some(0) => {
-                    state.queue_prefab_document(toolbar::Action::Load(instance.path.clone()));
+                    state.queue_document(toolbar::Action::Load(instance.path.clone()));
                     return Ok(false);
                 }
                 Some(1) => state.apply_prefab(node.root_uuid)?,

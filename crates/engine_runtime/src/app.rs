@@ -1041,13 +1041,17 @@ fn run(startup: &mut Startup) -> Result<()> {
                 Choice { root, label }
             }).collect();
             let events = event_loop.insert(EventLoop::new().context("creating the runtime event loop")?);
-            choose_project(events, StartupMode::Runtime, &choices, &[])?
-                .context("No project selected. Open a project folder or pass --project PATH.")?
+            let Some(project) = choose_project(events, StartupMode::Runtime, &choices, &[])? else {
+                return Ok(());
+            };
+            project
         }
         ProjectResolution::Choose => {
             let events = event_loop.insert(EventLoop::new().context("creating the runtime event loop")?);
-            choose_project(events, StartupMode::Runtime, &[], &[])?
-                .context("No project selected. Open a project folder or pass --project PATH.")?
+            let Some(project) = choose_project(events, StartupMode::Runtime, &[], &[])? else {
+                return Ok(());
+            };
+            project
         }
     };
     startup.log_to(project.data_dir())?;
@@ -1154,9 +1158,6 @@ mod tests {
             .context("project launch requested")?;
         let project = Project::open(options.project.as_ref().context("project flag")?)?;
         let (assets, world) = load_world(&project, &options)?;
-    if let Err(error) = remember_project(&project) {
-        tracing::warn!(%error, "Could not remember project");
-    }
         assert_eq!(assets.root(), project.assets_root());
         let GameWorld::Game(mut simulation) = world else {
             anyhow::bail!("project should load a scene, not the stress generator");
@@ -1192,9 +1193,6 @@ mod tests {
         ])?
         .context("legacy launch requested")?;
         let (assets, world) = load_world(&project, &options)?;
-    if let Err(error) = remember_project(&project) {
-        tracing::warn!(%error, "Could not remember project");
-    }
         assert_eq!(assets.root(), override_assets);
         assert!(matches!(world, GameWorld::Game(_)));
         Ok(())

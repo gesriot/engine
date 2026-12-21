@@ -87,12 +87,21 @@ pub(crate) fn show(ui: &mut Ui, simulation: Option<&Simulation>) {
     }
     ui.separator();
     ui.label("Facts");
-    let mut facts = simulation.facts().iter().peekable();
-    if facts.peek().is_none() {
-        ui.weak("No facts set.");
+    let mut facts: Vec<_> = simulation.current_facts().collect();
+    facts.sort_unstable_by_key(|&(key, ..)| key);
+    if facts.is_empty() {
+        ui.weak("This project declares no facts.");
     }
-    for (key, fact) in facts {
-        ui.monospace(format!("{key}: {}", fact_value(fact)));
+    for (key, fact, changed) in facts {
+        let mut text = egui::RichText::new(format!("{key}: {}", fact_value(fact))).monospace();
+        if !changed {
+            text = text.weak();
+        }
+        ui.label(text).on_hover_text(if changed {
+            "Changed in this game"
+        } else {
+            "Initial value from facts.ron"
+        });
     }
 
     ui.separator();

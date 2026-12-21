@@ -12,11 +12,11 @@ use crate::{
 };
 
 impl EditorState {
-    pub(crate) fn queue_prefab_document(&mut self, action: toolbar::Action) {
+    pub(crate) fn queue_document(&mut self, action: toolbar::Action) {
         self.prefab_document_action = Some(action);
     }
 
-    pub(crate) fn take_prefab_document(&mut self) -> Option<toolbar::Action> {
+    pub(crate) fn take_document(&mut self) -> Option<toolbar::Action> {
         self.prefab_document_action.take()
     }
 

@@ -520,6 +520,14 @@ impl EditorState {
         }
     }
 
+    /// Whether there is something to undo and to redo.
+    pub(crate) fn history_available(&self) -> (bool, bool) {
+        if self.runtime.is_some() {
+            return (false, false);
+        }
+        (self.undo.can_undo(), self.undo.can_redo())
+    }
+
     pub(crate) fn undo_or_redo(&mut self, redo: bool) -> Result<()> {
         if self.runtime.is_some() {
             return Ok(());
@@ -593,6 +601,13 @@ impl EditorState {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn rename_entity(&mut self, uuid: Uuid, name: String) -> Result<()> {
+        self.begin_edit(uuid, "Tag")?;
+        let entity = self.resolve(uuid)?;
+        self.scene_mut().set_tag(entity, Tag(name))?;
+        self.finish_edit()
     }
 
     pub(crate) fn create_entity(

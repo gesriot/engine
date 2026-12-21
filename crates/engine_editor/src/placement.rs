@@ -56,6 +56,9 @@ impl SnapSettings {
     pub(crate) fn controls(&mut self, ui: &mut Ui) {
         ui.checkbox(&mut self.enabled, "Snap")
             .on_hover_text("Hold Shift during a gizmo drag to temporarily invert snapping.");
+        if !self.enabled {
+            return;
+        }
         for (value, prefix, suffix, range) in [
             (&mut self.distance, "Move ", " m", 0.001..=1000.0),
             (&mut self.angle, "Turn ", "°", 0.1..=180.0),
