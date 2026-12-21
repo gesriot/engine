@@ -36,6 +36,7 @@ impl Fixture {
                 "settings.ron",
                 "src/sensitive.rs",
                 "assets/scenes/main.recovered.ron",
+                "assets/models/my-scratch.glb",
             ] {
                 let file = project.root().join(path);
                 fs::create_dir_all(file.parent().context("fixture source file has parent")?)?;
@@ -75,14 +76,18 @@ impl Fixture {
     fn package(&self, force: bool, zip: bool) -> Result<(PathBuf, Option<PathBuf>)> {
         let destination = self.destination(force)?;
         let archive = zip.then(|| destination.path.with_extension("zip"));
+        let untracked = self
+            .projects
+            .each_ref()
+            .map(|project| project.root().join("assets/models/my-scratch.glb"));
         package(
             &self.projects,
+            &untracked,
             &destination,
             &self.binaries,
             archive.as_deref(),
             force,
-            COMMIT,
-            "2026-12-14",
+            &build_info(COMMIT, "2026-12-14"),
         )?;
         Ok((destination.path, archive))
     }
@@ -122,6 +127,7 @@ fn packs_two_self_contained_projects_sizes_and_licenses() -> Result<()> {
             "settings.ron",
             "src",
             "assets/scenes/main.recovered.ron",
+            "assets/models/my-scratch.glb",
         ] {
             assert!(!project.join(name).exists(), "{name}");
             assert!(

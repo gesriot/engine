@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    process::Command,
     time::SystemTime,
 };
 
@@ -46,14 +47,15 @@ pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
         &["--package", "engine_editor", "--package", "engine_runtime"],
         BINARIES,
     )?;
+    let untracked = untracked_files(&checkout)?;
     package(
         &projects,
+        &untracked,
         &destination,
         &binaries,
         archive.as_deref(),
         options.force,
-        &commit,
-        &utc_date(SystemTime::now())?,
+        &build_info(&commit, &utc_date(SystemTime::now())?),
     )?;
     Ok((destination.path, archive))
 }
@@ -88,14 +90,38 @@ fn destination_name(destination: &Destination) -> Result<&str> {
         .context("distribution path has no UTF-8 package name")
 }
 
+fn build_info(commit: &str, date: &str) -> String {
+    format!("Engine commit: {commit}\nTarget: {TARGET}\nDistribution date (UTC): {date}\n")
+}
+
+/// Local files in the checkout must not travel with the bundled projects.
+fn untracked_files(checkout: &Path) -> Result<Vec<PathBuf>> {
+    let result = Command::new("git")
+        .args(["ls-files", "--others", "-z"])
+        .args(["--", "assets", "locales", "fonts", "examples/village"])
+        .current_dir(checkout)
+        .output()
+        .context("running git to find untracked project files")?;
+    ensure!(
+        result.status.success(),
+        "listing untracked files failed: {}",
+        String::from_utf8_lossy(&result.stderr).trim()
+    );
+    let names = String::from_utf8(result.stdout).context("untracked file names")?;
+    Ok(names
+        .split_terminator('\0')
+        .map(|name| checkout.join(name))
+        .collect())
+}
+
 fn package(
     projects: &[Project; 2],
+    untracked: &[PathBuf],
     destination: &Destination,
     binaries: &[PathBuf; 2],
     archive_path: Option<&Path>,
     force: bool,
-    commit: &str,
-    date: &str,
+    build_info: &str,
 ) -> Result<()> {
     let staged = tempfile::Builder::new()
         .prefix(".engine-dist-")
@@ -117,12 +143,19 @@ fn package(
     for (project, id) in projects.iter().zip(PROJECTS) {
         let packaged = root.join("projects").join(id);
         copy_project(project, &packaged)?;
+        for relative in untracked
+            .iter()
+            .filter_map(|path| path.strip_prefix(project.root()).ok())
+        {
+            let copy = packaged.join(relative);
+            if copy.is_file() {
+                eprintln!("skipping untracked {}", relative.display());
+                fs::remove_file(&copy).with_context(|| format!("removing {}", copy.display()))?;
+            }
+        }
         Project::open(&packaged).with_context(|| format!("validating packaged project {id}"))?;
     }
-    fs::write(
-        root.join("BUILD.txt"),
-        format!("Engine commit: {commit}\nTarget: {TARGET}\nDistribution date (UTC): {date}\n"),
-    )?;
+    fs::write(root.join("BUILD.txt"), build_info)?;
     fs::write(
         root.join("ENGINE-LICENSE.txt"),
         include_str!("../../LICENSE"),
