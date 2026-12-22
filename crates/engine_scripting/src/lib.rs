@@ -16,6 +16,7 @@ mod inventory_api;
 mod journal;
 mod loader;
 mod localization_api;
+mod message;
 mod post_process_api;
 mod presentation;
 mod props;

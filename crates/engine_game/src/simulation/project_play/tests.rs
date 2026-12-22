@@ -973,6 +973,142 @@ fn animation_events_reach_the_script_after_the_pose_and_before_late_update() -> 
     Ok(())
 }
 
+fn scripted(f: &Fixture, scene: &mut Scene, name: &str, source: &str) -> Result<Uuid> {
+    let entity = tagged(scene, name)?;
+    let path = format!("scripts/{name}.luau");
+    fs::create_dir_all(f.assets.root().join("scripts"))?;
+    fs::write(f.assets.root().join(&path), source)?;
+    scene.set_script(entity, engine_scene::ScriptComponent::new(path))?;
+    scene.uuid(entity).context("scripted entity UUID")
+}
+
+/// The receiver writes what it gets into `Game.state`.
+const RECEIVER: &str = r#"return {
+    on_start = function() Game.state.log = {} end,
+    on_message = function(self, name, data, sender)
+        table.insert(Game.state.log, name)
+        Game.state.last = data
+        Game.state.sender = sender
+        if name == "ping" then self.entity:send("echo") end
+    end,
+}"#;
+
+fn game_text(sim: &Simulation) -> Result<String> {
+    Ok(format!("{:?}", sim.game_state_snapshot()?))
+}
+
+#[test]
+fn messages_arrive_in_order_at_the_boundary_and_replies_at_the_next_one() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let mut scene = Scene::new();
+    scripted(&f, &mut scene, "receiver", RECEIVER)?;
+    let sender = scripted(
+        &f,
+        &mut scene,
+        "sender",
+        r#"
+        local frame = 0
+        return {
+            on_update = function(self)
+                frame += 1
+                local to = Scene.find_by_name("receiver")
+                if frame == 1 then
+                    local data = { damage = 12.5, from = self.entity, list = { 1, 2 } }
+                    to:send("hit", data)
+                    data.damage = 0
+                    to:send("ping")
+                    assert(#Game.state.log == 0, "nothing arrives inside a hook")
+                elseif frame == 2 then
+                    assert(table.concat(Game.state.log, " ") == "hit ping", table.concat(Game.state.log, " "))
+                elseif frame == 3 then
+                    assert(table.concat(Game.state.log, " ") == "hit ping echo")
+                    to:send("last", { damage = 3, at = self.entity })
+                elseif frame == 4 then
+                    assert(Game.state.last.damage == 3 and Game.state.last.at == self.entity)
+                    assert(Game.state.sender == self.entity)
+                    for _, bad in { function() end, { [{}] = 1 }, 0 / 0 } do
+                        assert(not pcall(function() to:send("bad", bad) end))
+                    end
+                    assert(not pcall(function() to:send("") end))
+                    -- Removed before the boundary, and gone afterwards.
+                    to:send("lost")
+                    to:destroy()
+                elseif frame == 5 then
+                    assert(not to and not self.gone)
+                    self.state.done = true
+                end
+            end,
+        }"#,
+    )?;
+    let mut sim = f.simulation(scene);
+    let mut input = InputState::default();
+    for _ in 0..5 {
+        sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+        assert!(!sim.is_script_faulted(sender));
+    }
+    let state = game_text(&sim)?;
+    assert!(!state.contains("lost") && state.contains("last"), "{state}");
+    Ok(())
+}
+
+#[test]
+fn a_message_waits_for_the_script_of_a_new_entity_but_not_for_a_new_scene() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let mut scene = Scene::new();
+    let spawner = scripted(
+        &f,
+        &mut scene,
+        "spawner",
+        r#"
+        local frame = 0
+        local old
+        return {
+            on_start = function(self)
+                local child = Scene.spawn_prefab("prefabs/child.prefab.ron", 0, 0, 0)
+                child:send("welcome", 7)
+            end,
+            on_update = function(self)
+                frame += 1
+                if frame == 3 then
+                    assert(table.concat(Game.state.log, " ") == "welcome" and Game.state.last == 7)
+                    -- Its echo would arrive after the scene is gone.
+                    Scene.find_by_name("receiver"):send("ping")
+                    Game.change_scene("scenes/next.ron", "Arrival")
+                end
+            end,
+        }"#,
+    )?;
+    let mut child = Scene::new();
+    scripted(&f, &mut child, "receiver", RECEIVER)?;
+    fs::create_dir_all(f.assets.root().join("prefabs"))?;
+    f.write_scene("prefabs/child.prefab.ron", &child)?;
+    let mut next = Scene::new();
+    tagged(&mut next, "Arrival")?;
+    // The same entity lives on in the next scene.
+    let receiver = scripted(&f, &mut next, "receiver", RECEIVER)?;
+    f.write_scene("scenes/next.ron", &next)?;
+    let mut sim = f.simulation(scene);
+    let mut input = InputState::default();
+    for _ in 0..3 {
+        sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+        assert!(!sim.is_script_faulted(spawner));
+    }
+    assert!(game_text(&sim)?.contains("ping"));
+    assert!(
+        sim.scene().entity_by_uuid(receiver).is_some(),
+        "changed scene"
+    );
+    for _ in 0..3 {
+        sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+    }
+    let state = game_text(&sim)?;
+    assert!(
+        !state.contains("echo") && !state.contains("ping"),
+        "{state}"
+    );
+    Ok(())
+}
+
 #[test]
 fn overlay_lua_checks_its_options_and_reports_the_clip_in_charge() -> Result<()> {
     let mut f = Fixture::new()?;

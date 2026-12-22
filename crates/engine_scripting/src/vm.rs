@@ -16,6 +16,7 @@ use crate::{
     dialogue::{DialogueEvent, PendingCheck},
     game::install_game_api,
     loader::ModuleLoader,
+    message::Message,
     props::{ScriptPropSchema, ScriptSelf, make_writers, parse_schema, sidecar_path},
     source::parse_script_path,
     state_value::{capture_value, restore_value},
@@ -63,6 +64,8 @@ pub enum ScriptPhase {
     SceneEnter(Uuid),
     Arrivals,
     EquipmentChanges,
+    /// Deliver what scripts sent to each other before this boundary.
+    Messages,
     Interact(crate::InteractionTarget),
     Update(f32),
     Fixed(f32),
@@ -92,6 +95,7 @@ enum Hook<'a> {
     Arrive(&'a crate::resident::Arrival),
     EquipmentChanged(&'a crate::equipment::EquipmentChange),
     AnimationEvent(&'a AnimationEvent),
+    Message(&'a Message),
 }
 
 struct Hooks {
@@ -109,6 +113,7 @@ struct Hooks {
     arrive: Option<Function>,
     equipment_changed: Option<Function>,
     animation_event: Option<Function>,
+    message: Option<Function>,
 }
 
 impl Hooks {
@@ -128,6 +133,7 @@ impl Hooks {
             arrive: table.raw_get("on_arrive")?,
             equipment_changed: table.raw_get("on_equipment_changed")?,
             animation_event: table.raw_get("on_animation_event")?,
+            message: table.raw_get("on_message")?,
         })
     }
 
@@ -147,6 +153,7 @@ impl Hooks {
             Hook::Arrive(_) => self.arrive.as_ref(),
             Hook::EquipmentChanged(_) => self.equipment_changed.as_ref(),
             Hook::AnimationEvent(_) => self.animation_event.as_ref(),
+            Hook::Message(_) => self.message.as_ref(),
         }
     }
 }
@@ -501,6 +508,7 @@ impl ScriptRuntime {
             ScriptPhase::Dialogue => self.dispatch_dialogue(),
             ScriptPhase::Arrivals => self.dispatch_arrivals(),
             ScriptPhase::EquipmentChanges => self.dispatch_equipment_changes(),
+            ScriptPhase::Messages => self.dispatch_messages(),
         }
         let mut context = self
             .lua
@@ -710,6 +718,43 @@ impl ScriptRuntime {
             Ok(())
         })
         .expect("equipment dispatch owns the phase context");
+    }
+
+    fn dispatch_messages(&mut self) {
+        use crate::api::with_context;
+        let mut messages = with_context(&self.lua, |ctx| Ok(std::mem::take(&mut ctx.messages)))
+            .expect("message dispatch owns the phase context");
+        messages.retain(|message| {
+            // The script of an entity spawned this frame starts in the next
+            // one, and so does its mail.
+            let waits = !self.instances.contains_key(&message.to)
+                && with_context(&self.lua, |ctx| {
+                    let receiver = ctx.scene.entity_by_uuid(message.to);
+                    Ok(receiver.is_some_and(|entity| {
+                        ctx.scene.component::<ScriptComponent>(entity).is_some()
+                    }))
+                })
+                .expect("message dispatch owns the phase context");
+            if !waits {
+                dispatch(
+                    &self.lua,
+                    &self.budget,
+                    &self.modules,
+                    &mut self.instances,
+                    message.to,
+                    Hook::Message(message),
+                );
+            }
+            waits
+        });
+        // Replies wait for the next boundary, so two scripts cannot lock a
+        // frame by answering each other.
+        with_context(&self.lua, |ctx| {
+            messages.append(&mut ctx.messages);
+            ctx.messages = messages;
+            Ok(())
+        })
+        .expect("message dispatch owns the phase context");
     }
 
     fn dispatch_animation_events(&mut self) {
@@ -928,6 +973,16 @@ fn invoke(
         }),
         Hook::AnimationEvent(event) => budget
             .run_hook(|| function.call::<()>((table.public.clone(), &*event.clip, event.marker()))),
+        Hook::Message(message) => (|| {
+            let data = restore_value(lua, &message.data)?;
+            let sender = message
+                .sender
+                .map(|uuid| lua.create_userdata(EntityHandle(uuid)))
+                .transpose()?;
+            budget.run_hook(|| {
+                function.call::<()>((table.public.clone(), message.name.as_str(), data, sender))
+            })
+        })(),
         Hook::Arrive(event) => budget.run_hook(|| {
             function.call::<()>((
                 table.public.clone(),

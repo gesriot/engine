@@ -233,6 +233,9 @@ impl Simulation {
                 if self.context().game.pending_equipment_changes() {
                     self.run_phase(ScriptPhase::EquipmentChanges, &mut assets)?;
                 }
+                if self.context().pending_messages() {
+                    self.run_phase(ScriptPhase::Messages, &mut assets)?;
+                }
                 if self.context_mut().game.clock.take_advanced() {
                     self.select_resident_schedules(true);
                     self.dispatch_arrivals(&mut assets)?;

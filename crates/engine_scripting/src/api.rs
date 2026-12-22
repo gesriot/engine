@@ -33,6 +33,7 @@ pub struct ScriptContext {
     pub audio: crate::ScriptAudio,
     pub interaction: Option<crate::InteractionTarget>,
     pub residents: crate::ResidentSystem,
+    pub(crate) messages: Vec<crate::message::Message>,
     pub(crate) prefab_root: Option<PathBuf>,
     terrains: Vec<(Entity, Arc<TerrainData>)>,
     pub(crate) commands: CommandBuffer,
@@ -56,11 +57,16 @@ impl ScriptContext {
             audio: crate::ScriptAudio::default(),
             interaction: None,
             residents: crate::ResidentSystem::default(),
+            messages: Vec::new(),
             prefab_root: None,
             terrains: Vec::new(),
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
         }
+    }
+
+    pub fn pending_messages(&self) -> bool {
+        !self.messages.is_empty()
     }
 
     pub(crate) fn script_input(&self) -> &InputState<Key> {
@@ -317,6 +323,7 @@ impl UserData for EntityHandle {
             })
         });
         crate::animation_api::install(methods);
+        crate::message::install(methods);
         crate::post_process_api::install(methods);
         crate::resident::install(methods);
         methods.add_method("play_sound", |lua, handle, args| {
