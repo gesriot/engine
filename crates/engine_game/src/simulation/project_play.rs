@@ -37,6 +37,7 @@ pub(super) struct ProjectPlay {
     runtime_camera_required: bool,
     prefab_watcher: crate::PrefabWatcher,
     item_watcher: ItemCatalogWatcher,
+    watch_files: bool,
 }
 
 struct PreparedScene {
@@ -135,6 +136,7 @@ impl Simulation {
             runtime_camera_required: false,
             prefab_watcher: crate::PrefabWatcher::default(),
             item_watcher: ItemCatalogWatcher::default(),
+            watch_files: true,
         });
         simulation
     }
@@ -144,6 +146,18 @@ impl Simulation {
     pub fn require_runtime_camera(&mut self) {
         if let Some(project) = &mut self.project {
             project.runtime_camera_required = true;
+        }
+    }
+
+    /// Look for changed project files while the game runs (the default). Each
+    /// look costs several milliseconds of a frame on Windows, so hosts turn it
+    /// off while the player holds the mouse: nobody can edit a file then.
+    pub fn set_watch_files(&mut self, watch: bool) {
+        if let Some(project) = &mut self.project {
+            project.watch_files = watch;
+        }
+        if let Some(context) = &mut self.context {
+            context.residents.set_watch_files(watch);
         }
     }
 
@@ -233,7 +247,8 @@ impl Simulation {
     ) -> Result<(), SimulationError> {
         // Publish authored prefab changes before the first gameplay hook of
         // the frame, never while Luau or Rapier is borrowing the document.
-        if let (Some(project), Some(context)) = (&mut self.project, &mut self.context) {
+        let watch = self.project.as_ref().is_some_and(|play| play.watch_files);
+        if watch && let (Some(project), Some(context)) = (&mut self.project, &mut self.context) {
             if project.prefab_watcher.refresh(&mut context.scene, assets) > 0 {
                 project.revision = project.revision.wrapping_add(1);
             }
@@ -255,8 +270,10 @@ impl Simulation {
                     Ok::<(), String>(())
                 });
         }
-        assets.poll_terrain_changes();
-        self.presentation_mut().refresh_catalogs();
+        if watch {
+            assets.poll_terrain_changes();
+            self.presentation_mut().refresh_catalogs();
+        }
         self.tick_with_assets_and_input(raw_dt, TickAssets::Project(assets), input)?;
         let revision = self.scene_revision();
         self.finish_project_tick(assets);

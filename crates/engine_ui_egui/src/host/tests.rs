@@ -315,6 +315,40 @@ fn release_only_slider_reports_one_value_after_the_drag() -> anyhow::Result<()> 
 }
 
 #[test]
+fn a_long_slider_label_is_shown_in_full() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let label = "Чувствительность мыши по обеим осям";
+    let mut model = UiModel::default();
+    let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Center, Some(260.0), false)?;
+    panel.add(Widget::Slider {
+        id: "mouse".into(),
+        label: label.into(),
+        value: 1.0,
+        min: 0.2,
+        max: 3.0,
+        commit_on_release: true,
+    })?;
+    model.add(panel)?;
+    let mut host = UiHost::new(temp.path());
+    let mut rendered = None;
+    for _ in 0..3 {
+        rendered = Some(present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true));
+    }
+    let extent = panel_rect(&host)?;
+    let shapes = rendered.expect("three frames were drawn").output.shapes;
+    let text = shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow::anyhow!("the label is drawn"))?;
+    assert!(!text.galley.elided);
+    assert!(extent.contains_rect(text.visual_bounding_rect()));
+    Ok(())
+}
+
+#[test]
 fn text_area_keeps_keyboard_focus_for_enter_cyrillic_and_tab() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let make = |value: &str| -> anyhow::Result<UiModel> {

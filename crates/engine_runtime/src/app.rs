@@ -197,7 +197,7 @@ impl GameWindow {
                 )
                 .context("creating the runtime window")?,
         );
-        let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
+        let descriptor = engine_render::window_instance_descriptor(Box::new(
             event_loop.owned_display_handle(),
         ));
         let (gpu, mut surface) = pollster::block_on(GpuContext::for_window_with_options(
@@ -405,6 +405,10 @@ impl GameWindow {
                 .unwrap_or(false)
         });
 
+        if let Some(game) = world.game_mut() {
+            // Hot reload is for people who edit the project next to the game.
+            game.set_watch_files(!package::EXPORTED && !self.cursor.captured());
+        }
         let simulation = world.tick(dt, assets, &mut self.input)?;
         if menu_requested && world.game().is_some_and(|game| !game.presentation().has_ui) {
             self.fallback_menu = true;

@@ -462,20 +462,32 @@ fn show_widget<'a>(
 }
 
 /// The label, the bar and the value share one line, and the bars of several
-/// sliders below each other line up.
+/// sliders below each other line up. A long translation gets its own line.
 fn slider_row(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
 ) -> egui::Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let label_width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::WHITE)
+        .size()
+        .x;
+    let own_line = label_width > ui.available_width() * 0.46;
+    if own_line {
+        ui.label(label);
+    }
     ui.horizontal(|ui| {
         let width = ui.available_width();
         let height = ui.spacing().interact_size.y;
         let left = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(width * 0.46, height), left, |ui| {
             ui.set_min_width(width * 0.46);
-            ui.add(egui::Label::new(label).truncate());
+            if !own_line {
+                ui.label(label);
+            }
         });
         ui.spacing_mut().slider_width = (width * 0.54 - 60.0).max(60.0);
         let response = ui.add(egui::Slider::new(value, range).show_value(false));

@@ -34,6 +34,8 @@ fn check_rejects_a_broken_scene_a_broken_script_and_nothing_else() -> Result<()>
     fs::write(assets.join("data/loot.ron"), "(gold: 5)")?;
     let good_scene = fs::read_to_string(project.startup_scene_path())?;
     let good_script = "return { on_start = function(self) end }";
+    let missing_model = good_scene.replace("builtin://", "models/gone.glb#");
+    assert_ne!(missing_model, good_scene);
     for (scene, script, broken) in [
         (good_scene.as_str(), good_script, None),
         (
@@ -41,6 +43,7 @@ fn check_rejects_a_broken_scene_a_broken_script_and_nothing_else() -> Result<()>
             good_script,
             Some("cave.ron"),
         ),
+        (missing_model.as_str(), good_script, Some("gone.glb")),
         (
             good_scene.as_str(),
             "return { on_start = function(self end }",

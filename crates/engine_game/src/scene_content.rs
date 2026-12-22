@@ -50,11 +50,14 @@ pub fn validate_scenes_and_scripts(project: &Project) -> Vec<ProjectProblem> {
         if !looks_like_scene {
             continue;
         }
-        let loaded = SceneFile::read(&file).and_then(|scene| {
-            scene.into_scene(&mut DeserializeContext::new(&mut assets), &registry)
-        });
+        let mut context = DeserializeContext::new(&mut assets);
+        let loaded =
+            SceneFile::read(&file).and_then(|scene| scene.into_scene(&mut context, &registry));
         if let Err(error) = loaded {
             problems.push(issue(&file, error_with_causes(&error)));
+        }
+        for missing in context.unavailable() {
+            problems.push(issue(&file, format!("unavailable asset, {missing}")));
         }
     }
     let (scripts, script_problems) = script_files(root);

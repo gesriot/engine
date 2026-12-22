@@ -20,7 +20,6 @@ const STUCK_SECONDS: f32 = 3.0;
 const SCHEDULE_POLL: Duration = Duration::from_millis(250);
 const TURN_RADIANS_PER_SECOND: f32 = 240.0_f32.to_radians();
 
-#[derive(Default)]
 pub struct ResidentSystem {
     graph: WaypointGraph,
     assets_root: PathBuf,
@@ -32,6 +31,25 @@ pub struct ResidentSystem {
     ancestors: Vec<Entity>,
     arrivals: Vec<Arrival>,
     catch_up: bool,
+    watch_files: bool,
+}
+
+impl Default for ResidentSystem {
+    fn default() -> Self {
+        Self {
+            graph: WaypointGraph::default(),
+            assets_root: PathBuf::new(),
+            schedules: HashMap::new(),
+            states: HashMap::new(),
+            warned_goals: HashMap::new(),
+            actors: Vec::new(),
+            peers: Vec::new(),
+            ancestors: Vec::new(),
+            arrivals: Vec::new(),
+            catch_up: false,
+            watch_files: true,
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -215,6 +233,11 @@ impl ResidentSystem {
         self.arrivals = arrivals;
     }
 
+    /// Without watching, a schedule is read until it is valid, then kept.
+    pub fn set_watch_files(&mut self, watch: bool) {
+        self.watch_files = watch;
+    }
+
     /// Cache this scene's authored graph and schedules before running scripts,
     /// so a synchronous go_to request in on_start can already validate a route.
     pub fn refresh(&mut self, scene: &Scene, root: &Path) {
@@ -242,7 +265,9 @@ impl ResidentSystem {
             }
             self.actors.push((uuid, entity));
             if let Some(schedule) = self.schedules.get_mut(&config.schedule) {
-                schedule.refresh(root, &config.schedule, &self.graph, now);
+                if self.watch_files || schedule.last_good.is_none() {
+                    schedule.refresh(root, &config.schedule, &self.graph, now);
+                }
             } else {
                 let mut schedule = CachedSchedule::new(now);
                 schedule.refresh(root, &config.schedule, &self.graph, now);

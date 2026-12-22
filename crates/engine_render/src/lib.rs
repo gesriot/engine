@@ -165,6 +165,21 @@ impl WindowFrame {
     }
 }
 
+/// Options for an instance that draws to a window. `WGPU_BACKEND` still selects
+/// any backend.
+pub fn window_instance_descriptor(
+    display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>,
+) -> wgpu::InstanceDescriptor {
+    let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(display);
+    // The OpenGL backend keeps a hidden window on a thread that never reads its
+    // messages. Windows waits for every window when the keyboard layout
+    // changes, so the whole application could hang.
+    if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
+        descriptor.backends.remove(wgpu::Backends::GL);
+    }
+    descriptor
+}
+
 impl GpuContext {
     pub async fn for_window<W>(
         descriptor: wgpu::InstanceDescriptor,

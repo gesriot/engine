@@ -81,6 +81,23 @@ fn load(slot: &str) -> GameCommand {
 }
 
 #[test]
+fn changed_files_wait_until_the_host_watches_again() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let mut sim = f.simulation(Scene::new());
+    let mut input = InputState::default();
+    sim.set_watch_files(false);
+    sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+    write_item_fixture(&f, false)?;
+    std::thread::sleep(Duration::from_millis(275));
+    sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+    assert!(sim.context().game.items.get("ribbon").is_none());
+    sim.set_watch_files(true);
+    sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+    assert!(sim.context().game.items.get("ribbon").is_some());
+    Ok(())
+}
+
+#[test]
 fn project_clock_survives_scene_changes_and_new_game_resets_it() -> Result<()> {
     let mut f = Fixture::new()?;
     let manifest = f.project.root().join("project.ron");
