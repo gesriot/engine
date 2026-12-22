@@ -16,8 +16,20 @@ local function set_menu(open)
     Game.set_ui_mode(if open then "menu" else "game")
 end
 
+local mouse_buttons = {
+    MouseLeft = "village-mouse-left",
+    MouseRight = "village-mouse-right",
+    MouseMiddle = "village-mouse-middle",
+    MouseBack = "village-mouse-back",
+    MouseForward = "village-mouse-forward",
+}
 local function key(action)
-    return Settings.binding(action) or Loc.t("village-unbound")
+    local binding = Settings.binding(action)
+    if binding == nil then
+        return Loc.t("village-unbound")
+    end
+    local mouse = mouse_buttons[binding]
+    return if mouse then Loc.t(mouse) else binding
 end
 
 local function hud(ui)
@@ -49,7 +61,7 @@ local function hud(ui)
 
     local foe = Game.state.foe
     if foe ~= nil then
-        local panel = ui:panel("foe", "top", 380)
+        local panel = ui:panel("foe", "top", 500)
         panel:progress(foe.health, Loc.t(foe.name))
         panel:text(Loc.t("village-fight-hint", { attack = key("attack"), block = key("block") }))
     end

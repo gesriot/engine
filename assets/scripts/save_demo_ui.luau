@@ -4,8 +4,20 @@ local function set_paused(paused)
     Game.set_ui_mode(if paused then "menu" else "game")
 end
 
+local mouse_buttons = {
+    MouseLeft = "save-demo-mouse-left",
+    MouseRight = "save-demo-mouse-right",
+    MouseMiddle = "save-demo-mouse-middle",
+    MouseBack = "save-demo-mouse-back",
+    MouseForward = "save-demo-mouse-forward",
+}
 local function key(action)
-    return Settings.binding(action) or Loc.t("save-demo-unbound")
+    local binding = Settings.binding(action)
+    if binding == nil then
+        return Loc.t("save-demo-unbound")
+    end
+    local mouse = mouse_buttons[binding]
+    return if mouse then Loc.t(mouse) else binding
 end
 
 local function hud(ui)

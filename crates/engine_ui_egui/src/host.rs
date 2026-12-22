@@ -430,6 +430,10 @@ fn show_widget<'a>(
         }
         Widget::Progress { value, label } => {
             let mut progress = egui::ProgressBar::new(value.clamp(0.0, 1.0));
+            if *value <= 0.0 {
+                // The fill is at least as wide as its round ends.
+                progress = progress.fill(egui::Color32::TRANSPARENT);
+            }
             if let Some(label) = label {
                 progress = progress.text(label);
             }

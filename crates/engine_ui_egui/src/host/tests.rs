@@ -1,4 +1,4 @@
-use egui::{Modifiers, PointerButton, Pos2, Rect, ViewportId};
+use egui::{Color32, Modifiers, PointerButton, Pos2, Rect, ViewportId};
 use engine_ui::{Panel, WidgetId};
 
 use super::*;
@@ -98,6 +98,38 @@ fn anchors_scale_and_input_match_in_both_hosts() -> anyhow::Result<()> {
         (rect.bottom() - (SCREEN.height() / 1.5 - 14.0)).abs() < 0.5,
         "{rect:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_bar_is_filled_only_above_zero() -> anyhow::Result<()> {
+    fn fills(shape: &egui::Shape, color: Color32) -> bool {
+        match shape {
+            egui::Shape::Rect(rect) => rect.fill == color,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| fills(shape, color)),
+            _ => false,
+        }
+    }
+    let temp = tempfile::tempdir()?;
+    let mut host = UiHost::new(temp.path());
+    for (value, filled) in [(0.5, true), (0.0, false), (0.02, true)] {
+        let mut model = UiModel::default();
+        let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Top, Some(180.0), false)?;
+        panel.add(Widget::Progress {
+            value,
+            label: Some("Bandit".into()),
+        })?;
+        model.add(panel)?;
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+        let shown = present(&mut host, raw(Vec::new(), 1.0), &model, 1.0, true);
+        let color = host.context().global_style().visuals.selection.bg_fill;
+        let shapes = &shown.output.shapes;
+        assert_eq!(
+            shapes.iter().any(|clipped| fills(&clipped.shape, color)),
+            filled,
+            "value {value}"
+        );
+    }
     Ok(())
 }
 
