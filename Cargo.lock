@@ -1146,6 +1146,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine_navigation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine_assets",
+ "engine_physics",
+ "engine_scene",
+ "glam 0.32.1",
+ "rerecast",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "engine_physics"
 version = "0.1.0"
 dependencies = [
@@ -1155,6 +1169,7 @@ dependencies = [
  "engine_scene",
  "glam 0.32.1",
  "rapier3d",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
@@ -1767,6 +1782,12 @@ dependencies = [
  "mint",
  "serde_core",
 ]
+
+[[package]]
+name = "glam"
+version = "0.33.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 
 [[package]]
 name = "glam"
@@ -3692,6 +3713,19 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+[[package]]
+name = "rerecast"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71fb021f09acc9f578681db0a54ba16e952565fdc07ab963278d0f93a6b07b14"
+dependencies = [
+ "bitflags 2.13.2",
+ "glam 0.33.12",
+ "slotmap",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "rfd"

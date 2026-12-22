@@ -6,6 +6,7 @@ members = [
     "crates/engine_scene",
     "crates/engine_render",
     "crates/engine_physics",
+    "crates/engine_navigation",
     "crates/engine_scripting",
     "crates/engine_game",
     "crates/engine_gameplay",
@@ -33,6 +34,7 @@ engine_assets = { path = "crates/engine_assets" }
 engine_scene = { path = "crates/engine_scene" }
 engine_render = { path = "crates/engine_render" }
 engine_physics = { path = "crates/engine_physics" }
+engine_navigation = { path = "crates/engine_navigation" }
 engine_game = { path = "crates/engine_game" }
 engine_gameplay = { path = "crates/engine_gameplay" }
 engine_project = { path = "crates/engine_project" }
@@ -55,6 +57,7 @@ naga = { version = "=30.0.2", features = ["wgsl-in"] }
 pollster = "0.4"
 rayon = "1"
 rapier3d = "0.30"
+rerecast = { version = "=1.0.0", default-features = false, features = ["std"] }
 mlua = { version = "0.11", features = ["luau", "vendored", "error-send"] }
 notify = "8"
 tracing = "0.1"
@@ -91,3 +94,14 @@ transform-gizmo-egui = "=0.11.0"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Tests build the maps of large scenes and walk over their terrain, where plain
+# debug code is too slow.
+[profile.dev.package.rerecast]
+opt-level = 3
+[profile.dev.package.engine_navigation]
+opt-level = 3
+[profile.dev.package.rapier3d]
+opt-level = 3
+[profile.dev.package.parry3d]
+opt-level = 3

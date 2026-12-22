@@ -1,0 +1,18 @@
+[package]
+name = "engine_navigation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+engine_assets.workspace = true
+engine_physics.workspace = true
+engine_scene.workspace = true
+glam.workspace = true
+rerecast.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
