@@ -200,7 +200,11 @@ fn build(
             done.push((tile, build_tile(&geometry, &grid, &bins[tile], tile)));
         }
     };
-    let helpers = thread::available_parallelism().map_or(1, usize::from) - 1;
+    // This thread works too, and one core stays free for whoever started the
+    // build: the editor goes on drawing, the game goes on loading.
+    let helpers = thread::available_parallelism()
+        .map_or(0, usize::from)
+        .saturating_sub(2);
     let mut done = thread::scope(|scope| {
         let helpers: Vec<_> = (0..helpers.min(grid.tile_count()))
             .filter_map(|_| thread::Builder::new().spawn_scoped(scope, work).ok())
