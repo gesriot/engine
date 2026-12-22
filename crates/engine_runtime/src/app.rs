@@ -157,6 +157,9 @@ struct GameWindow {
     ui: Option<game_ui::GameUi>,
     fallback_menu: bool,
     focused: bool,
+    /// Set from gaining the focus to the next frame. A press in between is the
+    /// click that focused the window, not an action in the game.
+    focus_click: bool,
     title: String,
     occluded: bool,
     stress_reported: bool,
@@ -264,6 +267,7 @@ impl GameWindow {
             cursor: game_input::GameCursor::default(),
             ui,
             fallback_menu: false,
+            focus_click: false,
             focused,
             title: title.to_owned(),
             occluded: false,
@@ -358,7 +362,9 @@ impl GameWindow {
             self.capture(true);
             return;
         }
-        if !self.accepts_script_input(menu_visible) {
+        if !self.accepts_script_input(menu_visible)
+            || self.focus_click && state == ElementState::Pressed
+        {
             return;
         }
         let button = game_input::map_mouse(button);
@@ -724,6 +730,7 @@ impl ApplicationHandler for RuntimeApp {
             }
             WindowEvent::Focused(focused) => {
                 window.focused = focused;
+                window.focus_click = focused;
                 if focused {
                     window.sync_cursor(&self.world);
                 } else {
@@ -753,6 +760,7 @@ impl ApplicationHandler for RuntimeApp {
                     .add_mouse_wheel(game_input::wheel_lines(delta, window.window.scale_factor()));
             }
             WindowEvent::RedrawRequested => {
+                window.focus_click = false;
                 let time_gpu_frame = self
                     .profile
                     .as_ref()
