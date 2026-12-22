@@ -67,8 +67,17 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
     assert_eq!(influenced.len(), bones.len());
 
     let animations: Vec<_> = model.animations().collect();
-    assert_eq!(animations.len(), 2);
-    for (clip, name) in animations.into_iter().zip(["idle", "walk"]) {
+    // Only the fallen do not come back to the pose they started from.
+    let expected = [
+        ("idle", 5),
+        ("walk", 5),
+        ("attack", 8),
+        ("block", 3),
+        ("hurt", 4),
+        ("death", 7),
+    ];
+    assert_eq!(animations.len(), expected.len());
+    for (clip, (name, keys)) in animations.into_iter().zip(expected) {
         assert_eq!(clip.name(), Some(name));
         let mut moves = false;
         for channel in clip.channels() {
@@ -77,14 +86,21 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
                 .read_inputs()
                 .context("missing timestamps")?
                 .collect();
-            assert_eq!(times.len(), 5);
+            assert_eq!(times.len(), keys);
             assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
-            let Some(ReadOutputs::Rotations(rotations)) = reader.read_outputs() else {
-                anyhow::bail!("fixture channels animate joint rotations");
+            let rotations = match reader.read_outputs() {
+                Some(ReadOutputs::Rotations(rotations)) => rotations,
+                Some(ReadOutputs::Translations(shift)) if name == "death" => {
+                    assert_eq!(shift.len(), times.len());
+                    continue;
+                }
+                _ => anyhow::bail!("{name} animates joint rotations"),
             };
             let values: Vec<_> = rotations.into_f32().collect();
             assert_eq!(values.len(), times.len());
-            assert_eq!(values.first(), values.last(), "must loop without a snap");
+            if name != "death" {
+                assert_eq!(values.first(), values.last(), "{name} must end as it began");
+            }
             moves |= values.windows(2).any(|p| p[0] != p[1]);
         }
         assert!(moves, "{name} must move at least one joint");

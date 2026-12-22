@@ -1,0 +1,13 @@
+// Named moments of the clips, in seconds at speed 1.
+(
+    version: 1,
+    clips: {
+        "attack": [
+            (name: "swing", time: 0.32),
+            (name: "hit", time: 0.44),
+        ],
+        "death": [
+            (name: "fall", time: 0.92),
+        ],
+    },
+)

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Synthesize the save demo's small CC0 sound set; requires FFmpeg/libvorbis."""
+"""Synthesize the CC0 sounds of the examples; the music requires FFmpeg/libvorbis.
+
+`--combat` writes only the four combat sounds of Alderbrook, without FFmpeg.
+"""
 
 import array
 import math
@@ -12,7 +15,9 @@ import wave
 
 RATE = 24_000
 TAU = math.tau
-OUT = Path(__file__).resolve().parents[1] / "assets/audio/save_demo"
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "assets/audio/save_demo"
+VILLAGE = ROOT / "examples/village/assets/audio"
 
 
 def sine(hz, t):
@@ -83,7 +88,73 @@ def note(midi):
     return 440 * 2 ** ((midi - 69) / 12)
 
 
+def write_combat():
+    rng = random.Random(1206)
+
+    def noise(low, high):
+        """White noise between two one-pole filters, given in hertz."""
+        soft = slow = 0
+
+        def sample(sweep=1.0):
+            nonlocal soft, slow
+            soft += (1 - math.exp(-TAU * high * sweep / RATE)) * (rng.uniform(-1, 1) - soft)
+            slow += (1 - math.exp(-TAU * low * sweep / RATE)) * (soft - slow)
+            return soft - slow
+
+        return sample
+
+    def thud(age, start, end, decay):
+        # The pitch drops while the sound dies away, like a soft heavy body.
+        if age < 0:
+            return 0
+        phase = end * age + (start - end) * (1 - math.exp(-30 * age)) / 30
+        return min(1, age * 700) * math.exp(-decay * age) * math.sin(TAU * phase)
+
+    def fade(t, length):
+        return min(1, (length - t) / 0.03)
+
+    air = noise(500, 1900)
+
+    def swing(t):
+        # The loudest and brightest moment is when the weapon is fastest.
+        rise = math.sin(math.pi * min(1, t / 0.3)) ** 2.4
+        return 0.9 * rise * air(0.55 + 0.9 * rise)
+
+    skin = noise(180, 2600)
+
+    def hit(t):
+        slap = min(1, t * 900) * math.exp(-48 * t) * skin()
+        return fade(t, 0.26) * (0.66 * thud(t, 210, 72, 17) + 0.6 * slap)
+
+    chip = noise(900, 5200)
+
+    def block(t):
+        ring = sum(
+            gain * math.exp(-decay * t) * sine(hz, t)
+            for hz, gain, decay in [(412, 0.30, 24), (1093, 0.24, 30), (1874, 0.13, 38)]
+        )
+        return fade(t, 0.3) * min(1, t * 1200) * (ring + 0.6 * math.exp(-85 * t) * chip())
+
+    cloth = noise(250, 1500)
+
+    def fall(t):
+        rustle = 0.5 * math.sin(math.pi * min(1, t / 0.6)) * cloth()
+        weight = 0.7 * thud(t, 130, 52, 13) + 0.36 * thud(t - 0.15, 160, 66, 19)
+        return fade(t, 0.6) * (weight + rustle)
+
+    for name, duration, signal in [
+        ("swing", 0.3, swing),
+        ("hit", 0.26, hit),
+        ("block", 0.3, block),
+        ("fall", 0.6, fall),
+    ]:
+        write_wave(VILLAGE / f"{name}.wav", duration, signal)
+
+
 def main():
+    write_combat()
+    if "--combat" in sys.argv[1:]:
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     rng = random.Random(207)
     rolling_noise = 0

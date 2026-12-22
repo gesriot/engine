@@ -39,7 +39,7 @@ fn check_reports_marker_files_that_do_not_fit_their_model() -> Result<()> {
     let stdout = String::from_utf8(invalid.stdout)?;
     for line in [
         "walker.markers.ron",
-        r#"unknown clip "swim"; available clips: idle, walk"#,
+        r#"unknown clip "swim"; available clips: idle, walk, attack, block, hurt, death"#,
         r#"marker 1 is named "end""#,
         "marker 2 has an empty name",
         r#"marker "" at 9 s is outside 0..=1 s"#,

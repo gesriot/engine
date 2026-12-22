@@ -47,6 +47,17 @@ const TRAVELER: [[u8; 3]; 8] = [
     [28, 24, 28],
 ];
 
+const BANDIT: [[u8; 3]; 8] = [
+    [74, 71, 58],
+    [52, 45, 42],
+    [205, 150, 116],
+    [92, 52, 32],
+    [44, 34, 30],
+    [117, 84, 56],
+    [235, 227, 215],
+    [28, 24, 28],
+];
+
 // sin(k * π / 48), k = 0..24. Fixed constants rather than the platform's libm
 // keep byte-equality tests portable. Every segment count divides a full turn.
 const QUARTER_SINE: [f32; 25] = [
@@ -247,6 +258,19 @@ struct Limb {
     thigh: u16,
     shin: u16,
     toes: u16,
+    /// Three joints per finger from here on, the thumb first.
+    fingers: u16,
+}
+
+impl Limb {
+    /// A closed hand, held through the whole clip. `x` is the side.
+    fn fist(&self, x: i32, keys: usize) -> impl Iterator<Item = (u16, Vec<[f32; 4]>)> {
+        let first = self.fingers;
+        (0..15).map(move |index| {
+            let curl = if index < 3 { 4 } else { 9 };
+            (first + index, vec![turn([0, 0, -curl * x]); keys])
+        })
+    }
 }
 
 fn side(figure: &mut Figure, name: &str, x: f32, pelvis: u16, chest: u16) -> Limb {
@@ -324,6 +348,7 @@ fn side(figure: &mut Figure, name: &str, x: f32, pelvis: u16, chest: u16) -> Lim
         thigh,
         shin,
         toes,
+        fingers: toes + 1,
     }
 }
 
@@ -336,21 +361,52 @@ fn floats<const N: usize>(geometry: &mut Geometry, values: &[[f32; N]], kind: &s
     geometry.accessor(&bytes, None, 5126, values.len(), kind)
 }
 
+/// Steps of 7.5 degrees about one axis, a key each.
+fn about<const N: usize>(axis: Vec3, steps: [i32; N]) -> Vec<[f32; 4]> {
+    steps
+        .map(|step| (sine(step) * axis).extend(sine(step + 24)).to_array())
+        .into()
+}
+
+/// Steps of 7.5 degrees about the model's axes: Z first, then X, then Y.
+/// Written out, because a vectorized product may round differently elsewhere.
+fn turn([x, y, z]: [i32; 3]) -> [f32; 4] {
+    let ([sx, sy, sz], [cx, cy, cz]) = ([x, y, z].map(sine), [x, y, z].map(|k| sine(k + 24)));
+    [
+        cy * sx * cz + sy * cx * sz,
+        sy * cx * cz - cy * sx * sz,
+        cy * cx * sz - sy * sx * cz,
+        cy * cx * cz + sy * sx * sz,
+    ]
+}
+
+fn turns<const N: usize>(keys: [[i32; 3]; N]) -> Vec<[f32; 4]> {
+    keys.map(turn).into()
+}
+
 fn clip(
     geometry: &mut Geometry,
     name: &str,
-    times: [f32; 5],
-    rotations: &[(u16, Vec3, [i32; 5])],
+    times: &[f32],
+    rotations: impl IntoIterator<Item = (u16, Vec<[f32; 4]>)>,
+    shift: Option<(u16, Vec<[f32; 3]>)>,
 ) -> Value {
-    let input = floats(geometry, &times.map(|t| [t]), "SCALAR");
-    geometry.bounds(input, &times[..1], &times[4..]);
+    let keys: Vec<_> = times.iter().map(|&time| [time]).collect();
+    let input = floats(geometry, &keys, "SCALAR");
+    geometry.bounds(input, &times[..1], &times[times.len() - 1..]);
     let mut samplers = Vec::new();
     let mut channels = Vec::new();
-    for &(bone, axis, steps) in rotations {
-        let rotations = steps.map(|step| (sine(step) * axis).extend(sine(step + 24)).to_array());
-        let output = floats(geometry, &rotations, "VEC4");
-        channels.push(json!({"sampler":samplers.len(),"target":{"node":bone+1,"path":"rotation"}}));
+    let mut channel = |bone: u16, path: &str, output: usize| {
+        channels.push(json!({"sampler":samplers.len(),"target":{"node":bone+1,"path":path}}));
         samplers.push(json!({"input":input,"output":output,"interpolation":"LINEAR"}));
+    };
+    for (bone, values) in rotations {
+        assert_eq!(values.len(), times.len(), "{name}: a key for each time");
+        channel(bone, "rotation", floats(geometry, &values, "VEC4"));
+    }
+    if let Some((bone, values)) = shift {
+        assert_eq!(values.len(), times.len(), "{name}: a key for each time");
+        channel(bone, "translation", floats(geometry, &values, "VEC3"));
     }
     json!({"name":name,"samplers":samplers,"channels":channels})
 }
@@ -497,33 +553,390 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
     let idle = clip(
         &mut geometry,
         "idle",
-        [0.0, 0.6, 1.2, 1.8, 2.4],
-        &[
-            (spine, Vec3::Z, [0, -1, 0, 1, 0]),
-            (chest, Vec3::Y, [0, 1, 0, -1, 0]),
-            (head, Vec3::Y, [-1, 2, 1, -2, -1]),
-            (left.arm, Vec3::X, [0, -1, 0, 1, 0]),
-            (right.arm, Vec3::X, [1, 2, 1, 0, 1]),
-            (right.elbow, Vec3::X, [-1, -3, -2, -1, -1]),
-            (right.hand, Vec3::Z, [0, 1, 0, -1, 0]),
+        &[0.0, 0.6, 1.2, 1.8, 2.4],
+        [
+            (spine, about(Vec3::Z, [0, -1, 0, 1, 0])),
+            (chest, about(Vec3::Y, [0, 1, 0, -1, 0])),
+            (head, about(Vec3::Y, [-1, 2, 1, -2, -1])),
+            (left.arm, about(Vec3::X, [0, -1, 0, 1, 0])),
+            (right.arm, about(Vec3::X, [1, 2, 1, 0, 1])),
+            (right.elbow, about(Vec3::X, [-1, -3, -2, -1, -1])),
+            (right.hand, about(Vec3::Z, [0, 1, 0, -1, 0])),
         ],
+        None,
     );
     let walk = clip(
         &mut geometry,
         "walk",
-        [0.0, 0.25, 0.5, 0.75, 1.0],
-        &[
-            (pelvis, Vec3::Y, [1, 0, -1, 0, 1]),
-            (chest, Vec3::Y, [-1, 0, 1, 0, -1]),
-            (left.thigh, Vec3::X, [-4, 0, 4, 0, -4]),
-            (right.thigh, Vec3::X, [4, 0, -4, 0, 4]),
-            (left.shin, Vec3::X, [1, 5, 0, 2, 1]),
-            (right.shin, Vec3::X, [0, 2, 1, 5, 0]),
-            (left.toes, Vec3::X, [0, 0, 2, 1, 0]),
-            (right.toes, Vec3::X, [2, 1, 0, 0, 2]),
-            (left.arm, Vec3::X, [3, 0, -3, 0, 3]),
-            (right.arm, Vec3::X, [-3, 0, 3, 0, -3]),
+        &[0.0, 0.25, 0.5, 0.75, 1.0],
+        [
+            (pelvis, about(Vec3::Y, [1, 0, -1, 0, 1])),
+            (chest, about(Vec3::Y, [-1, 0, 1, 0, -1])),
+            (left.thigh, about(Vec3::X, [-4, 0, 4, 0, -4])),
+            (right.thigh, about(Vec3::X, [4, 0, -4, 0, 4])),
+            (left.shin, about(Vec3::X, [1, 5, 0, 2, 1])),
+            (right.shin, about(Vec3::X, [0, 2, 1, 5, 0])),
+            (left.toes, about(Vec3::X, [0, 0, 2, 1, 0])),
+            (right.toes, about(Vec3::X, [2, 1, 0, 0, 2])),
+            (left.arm, about(Vec3::X, [3, 0, -3, 0, 3])),
+            (right.arm, about(Vec3::X, [-3, 0, 3, 0, -3])),
         ],
+        None,
+    );
+    // A wind-up over the shoulder, a fast blow that lands with the arm out
+    // ahead at 0.44 s, and a slower way back.
+    let times = [0.0, 0.14, 0.3, 0.36, 0.44, 0.54, 0.68, 0.9];
+    let attack = clip(
+        &mut geometry,
+        "attack",
+        &times,
+        [
+            (
+                spine,
+                turns([
+                    [0, 0, 0],
+                    [0, 1, 0],
+                    [-1, 2, 0],
+                    [-1, 2, 0],
+                    [1, 0, 0],
+                    [2, -2, 0],
+                    [1, -1, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                chest,
+                turns([
+                    [0, 0, 0],
+                    [0, 2, 0],
+                    [-1, 4, 0],
+                    [-1, 4, 0],
+                    [1, -1, 0],
+                    [2, -4, 0],
+                    [1, -2, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                head,
+                turns([
+                    [0, 0, 0],
+                    [0, -2, 0],
+                    [1, -5, 0],
+                    [1, -5, 0],
+                    [-1, 2, 0],
+                    [-2, 4, 0],
+                    [-1, 2, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.arm,
+                turns([
+                    [0, 0, 0],
+                    [-7, 0, 2],
+                    [-15, 2, 3],
+                    [-16, 2, 3],
+                    [-11, 1, 0],
+                    [-5, -3, 0],
+                    [-3, -1, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.elbow,
+                turns([
+                    [0, 0, 0],
+                    [-7, 0, 0],
+                    [-12, 0, 0],
+                    [-13, 0, 0],
+                    [-2, 0, 0],
+                    [-2, 0, 0],
+                    [-3, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.hand,
+                turns([
+                    [0, 0, 0],
+                    [0, 0, 0],
+                    [2, 0, 0],
+                    [2, 0, 0],
+                    [9, 0, 0],
+                    [8, 0, 0],
+                    [4, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                left.arm,
+                turns([
+                    [0, 0, 0],
+                    [-3, 0, -1],
+                    [-6, 0, -1],
+                    [-6, 0, -1],
+                    [-1, 0, -2],
+                    [3, 0, -2],
+                    [1, 0, -1],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                left.elbow,
+                turns([
+                    [0, 0, 0],
+                    [-5, 0, 0],
+                    [-9, 0, 0],
+                    [-9, 0, 0],
+                    [-8, 0, 0],
+                    [-6, 0, 0],
+                    [-3, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+        ]
+        .into_iter()
+        .chain(left.fist(-1, times.len()))
+        .chain(right.fist(1, times.len())),
+        None,
+    );
+    let times = [0.0, 0.6, 1.2];
+    let block = clip(
+        &mut geometry,
+        "block",
+        &times,
+        [
+            (spine, turns([[1, 1, 0], [1, 1, 0], [1, 1, 0]])),
+            (chest, turns([[0, 2, 0], [1, 2, 0], [0, 2, 0]])),
+            (head, turns([[0, -3, 0], [-1, -3, 0], [0, -3, 0]])),
+            (right.arm, turns([[-6, -4, 0], [-6, -4, 0], [-6, -4, 0]])),
+            (right.elbow, turns([[-9, 0, 0], [-9, 0, 0], [-9, 0, 0]])),
+            (right.hand, turns([[1, -6, 0], [1, -6, 0], [1, -6, 0]])),
+            (left.arm, turns([[-5, 2, 0], [-5, 2, 0], [-5, 2, 0]])),
+            (left.elbow, turns([[-10, 0, 0], [-10, 0, 0], [-10, 0, 0]])),
+        ]
+        .into_iter()
+        .chain(left.fist(-1, times.len()))
+        .chain(right.fist(1, times.len())),
+        None,
+    );
+    let times = [0.0, 0.08, 0.22, 0.42];
+    let hurt = clip(
+        &mut geometry,
+        "hurt",
+        &times,
+        [
+            (
+                spine,
+                turns([[0, 0, 0], [-2, -1, 0], [-1, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                chest,
+                turns([[0, 0, 0], [-3, -2, 0], [-1, -1, 0], [0, 0, 0]]),
+            ),
+            (head, turns([[0, 0, 0], [-3, 2, 1], [2, 1, 0], [0, 0, 0]])),
+            (
+                right.arm,
+                turns([[0, 0, 0], [-2, 0, 4], [-1, 0, 2], [0, 0, 0]]),
+            ),
+            (
+                right.elbow,
+                turns([[0, 0, 0], [-6, 0, 0], [-4, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                left.arm,
+                turns([[0, 0, 0], [-3, 0, -4], [-1, 0, -2], [0, 0, 0]]),
+            ),
+            (
+                left.elbow,
+                turns([[0, 0, 0], [-7, 0, 0], [-4, 0, 0], [0, 0, 0]]),
+            ),
+        ]
+        .into_iter()
+        .chain(left.fist(-1, times.len()))
+        .chain(right.fist(1, times.len())),
+        None,
+    );
+    // Knees give way, then the body falls on its back. The pelvis comes down
+    // with it: the lowest point stays on the ground.
+    let times = [0.0, 0.16, 0.42, 0.7, 0.92, 1.04, 1.2];
+    let death = clip(
+        &mut geometry,
+        "death",
+        &times,
+        [
+            (
+                pelvis,
+                turns([
+                    [0, 0, 0],
+                    [-1, 0, 0],
+                    [-2, 0, 0],
+                    [-7, 0, 0],
+                    [-12, 0, 0],
+                    [-11, 0, 0],
+                    [-12, 0, 0],
+                ]),
+            ),
+            (
+                spine,
+                turns([
+                    [0, 0, 0],
+                    [-1, 0, 0],
+                    [2, 0, 0],
+                    [2, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                chest,
+                turns([
+                    [0, 0, 0],
+                    [-2, 1, 0],
+                    [2, 1, 0],
+                    [2, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                head,
+                turns([
+                    [0, 0, 0],
+                    [-3, 0, 0],
+                    [3, 0, 0],
+                    [3, 0, 0],
+                    [-1, 0, 0],
+                    [1, 0, 0],
+                    [0, 2, 0],
+                ]),
+            ),
+            (
+                right.arm,
+                turns([
+                    [0, 0, 0],
+                    [-3, 0, 3],
+                    [-4, 0, 3],
+                    [-3, 0, 5],
+                    [2, 0, 6],
+                    [1, 0, 6],
+                    [2, 0, 6],
+                ]),
+            ),
+            (
+                right.elbow,
+                turns([
+                    [0, 0, 0],
+                    [-5, 0, 0],
+                    [-4, 0, 0],
+                    [-4, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.hand,
+                turns([
+                    [0, 0, 0],
+                    [2, 0, 0],
+                    [6, 0, 0],
+                    [10, 0, 0],
+                    [12, 0, 0],
+                    [12, 0, 0],
+                    [12, 0, 0],
+                ]),
+            ),
+            (
+                left.arm,
+                turns([
+                    [0, 0, 0],
+                    [-3, 0, -3],
+                    [-4, 0, -4],
+                    [-3, 0, -6],
+                    [2, 0, -8],
+                    [1, 0, -8],
+                    [2, 0, -8],
+                ]),
+            ),
+            (
+                left.elbow,
+                turns([
+                    [0, 0, 0],
+                    [-5, 0, 0],
+                    [-4, 0, 0],
+                    [-4, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                left.thigh,
+                turns([
+                    [0, 0, 0],
+                    [-1, 0, 0],
+                    [-7, 0, 0],
+                    [-6, 0, 0],
+                    [-1, 0, -1],
+                    [-1, 0, -1],
+                    [0, 0, -1],
+                ]),
+            ),
+            (
+                right.thigh,
+                turns([
+                    [0, 0, 0],
+                    [0, 0, 0],
+                    [-6, 0, 0],
+                    [-7, 0, 0],
+                    [-3, 0, 1],
+                    [-3, 0, 1],
+                    [-3, 0, 1],
+                ]),
+            ),
+            (
+                left.shin,
+                turns([
+                    [0, 0, 0],
+                    [2, 0, 0],
+                    [12, 0, 0],
+                    [11, 0, 0],
+                    [1, 0, 0],
+                    [1, 0, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.shin,
+                turns([
+                    [0, 0, 0],
+                    [2, 0, 0],
+                    [11, 0, 0],
+                    [13, 0, 0],
+                    [6, 0, 0],
+                    [6, 0, 0],
+                    [6, 0, 0],
+                ]),
+            ),
+        ],
+        Some((
+            pelvis,
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, -0.02, -0.04],
+                [0.0, -0.22, -0.1],
+                [0.0, -0.49, -0.25],
+                [0.0, -0.7, -0.42],
+                [0.0, -0.68, -0.42],
+                [0.0, -0.7, -0.42],
+            ]
+            .map(|offset| (figure.pos(pelvis) + Vec3::from_array(offset)).to_array())
+            .into(),
+        )),
     );
     let mut scene_nodes = vec![0, 1];
     let mut images = vec![image(&mut geometry, GUARD)?, image(&mut geometry, CITIZEN)?];
@@ -540,16 +953,19 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         // 0.15 m when used on the origin of the taller player capsule.
         scene_nodes.push(nodes.len());
         nodes.push(json!({"name":"Traveler bind","mesh":0,"skin":0,"translation":[0,0.15,0]}));
-        images.push(image(&mut geometry, TRAVELER)?);
-        textures.push(json!({"source":2,"sampler":0}));
-        materials.push(json!({"name":"Traveler palette","pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":2}}}));
+        for (name, colors) in [("Traveler palette", TRAVELER), ("Bandit palette", BANDIT)] {
+            let index = images.len();
+            images.push(image(&mut geometry, colors)?);
+            textures.push(json!({"source":index,"sampler":0}));
+            materials.push(json!({"name":name,"pbrMetallicRoughness":{"metallicFactor":0.0,"roughnessFactor":0.82,"baseColorTexture":{"index":index}}}));
+        }
     }
     geometry.into_glb(json!({
         "asset":{"version":"2.0","generator":"engine skinned townsfolk fixture","extras":{"license":"CC0-1.0"}},
         "scene":0, "scenes":[{"nodes":scene_nodes}], "nodes":nodes,
         "skins":[{"name":"Townsfolk rig","skeleton":1,
             "joints":(1..=figure.bones.len()).collect::<Vec<_>>(), "inverseBindMatrices":inverse_bind}],
-        "animations":[idle,walk],
+        "animations":[idle,walk,attack,block,hurt,death],
         "images":images,
         "samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],
         "textures":textures,
