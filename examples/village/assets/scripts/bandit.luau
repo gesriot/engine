@@ -1,6 +1,8 @@
--- Guards a spot on the meadow. The state says what the bandit is doing; the
--- position, the inventory and the switches of the components are saved with
--- the scene, so only the pose of the fallen has to be restored here.
+-- Guards a spot on the meadow. The engine knows the way around fences and over
+-- the bridge; whom to chase, and for how long, is decided here. The state says
+-- what the bandit is doing; the position, the inventory and the switches of the
+-- components are saved with the scene, so only the pose of the fallen has to be
+-- restored here.
 local combat = require("scripts/combat")
 
 local chase_speed = 3.1 -- m/s, slower than the player
@@ -11,8 +13,9 @@ local sight_cone = math.cos(math.rad(65)) -- half the field of view
 local aim_cone = math.cos(math.rad(18)) -- half the sector for starting a blow
 local rest_seconds = 1.1 -- between blows
 local memory_seconds = 4 -- out of sight before giving up
+local lost_seconds = 1.5 -- without a way before giving up
 local stuck_seconds = 1.5
-local ledge = 0.35 -- meters down that are not worth following
+local pause_seconds = 2 -- after somebody stood in the way
 
 local function stand(self)
     self.entity:set_move_velocity(0, 0)
@@ -26,34 +29,37 @@ local function turn(self, dx, dz, dt)
     self.entity:set_rotation_euler(0, yaw + math.clamp(delta, -step, step), 0)
 end
 
--- One frame of walking straight in a direction. False once it leads nowhere.
-local function walk(self, dx, dz, speed, dt)
-    local e, state = self.entity, self.state
-    local x, y, z = e:get_world_position()
-    local length = math.sqrt(dx * dx + dz * dz)
-    dx, dz = dx / length, dz / length
-    turn(self, dx, dz, dt)
-    local ground = Terrain.height_at(x + dx * 0.7, z + dz * 0.7)
-    if ground and ground > y - self.props.height / 2 - ledge then
-        e:set_move_velocity(dx * speed, dz * speed)
-        e:play_animation("walk", 0.18, speed / walking_reference, true)
-    else
+-- One frame of the way to a point. Returns the rest of it in meters, or nil if
+-- there is no way.
+local function walk(self, x, y, z, speed, dt)
+    local e = self.entity
+    local dx, dz, left = e:route_to(x, y, z)
+    if not left or left == 0 then
         stand(self)
+        return left
     end
+    turn(self, dx, dz, dt)
+    speed = math.min(speed, left / dt)
+    e:set_move_velocity(dx * speed, dz * speed)
+    e:play_animation("walk", 0.18, speed / walking_reference, true)
+    return left
+end
 
-    state.walked = (state.walked or 0) + dt
-    if state.walked == dt then
-        state.from_x, state.from_z = x, z
-    elseif state.walked >= stuck_seconds then
-        local mx, mz = x - state.from_x, z - state.from_z
-        state.walked = nil
-        return mx * mx + mz * mz > 0.09
+-- Whether walking has led nowhere for a while: somebody is in the way.
+local function stuck(self, dt)
+    local state = self.state
+    local x, _, z = self.entity:get_world_position()
+    local from = state.from
+    if not from or (x - from.x) ^ 2 + (z - from.z) ^ 2 > 0.09 then
+        state.from, state.walked = { x = x, z = z }, 0
     end
-    return true
+    state.walked += dt
+    return state.walked > stuck_seconds
 end
 
 local function set_mode(self, mode)
-    self.state.mode, self.state.walked, self.state.unseen, self.state.close = mode, nil, nil, nil
+    local state = self.state
+    state.mode, state.from, state.unseen, state.lost, state.close = mode, nil, nil, nil, nil
 end
 
 local function sees(self, player)
@@ -61,6 +67,17 @@ local function sees(self, player)
     return distance <= self.props.sight
         and combat.faces(self.entity, player, sight_cone)
         and combat.clear(self.entity, player)
+end
+
+-- Two steps away or nearer.
+local function at_hand(self, player)
+    local _, _, distance = combat.toward(self.entity, player)
+    return distance <= 2 * combat.weapon(self.entity).reach
+end
+
+-- The way may be long, but not for a guard.
+local function near(self, left)
+    return left ~= nil and left <= 2.5 * self.props.sight
 end
 
 local function chase(self, player, home_distance, dt)
@@ -74,33 +91,48 @@ local function chase(self, player, home_distance, dt)
     local reach = combat.weapon(e).reach
     state.unseen = if combat.clear(e, player) then 0 else (state.unseen or 0) + dt
     if distance > 1.5 * self.props.sight or state.unseen > memory_seconds
-        or home_distance > self.props.leash and distance > 2 * reach then
+        or home_distance > self.props.leash and not at_hand(self, player) then
         set_mode(self, "return")
         return
     end
 
     -- A target's surface is nearer than its center; stop well within reach.
-    state.close = distance <= (if state.close then reach + 0.2 else reach)
-    if not state.close then
-        if not walk(self, dx, dz, chase_speed, dt) then
-            set_mode(self, "return")
+    state.close = state.unseen == 0 and distance <= (if state.close then reach + 0.2 else reach)
+    if state.close then
+        state.from, state.lost = nil, nil
+        stand(self)
+        turn(self, dx, dz, dt)
+        if state.rest <= 0 and combat.faces(e, player, aim_cone) then
+            combat.swing(e, self.props.pace)
+            state.rest = rest_seconds
         end
         return
     end
-    state.walked = nil
+
+    local x, y, z = player:get_world_position()
+    if near(self, walk(self, x, y, z, chase_speed, dt)) then
+        state.lost = nil
+        if stuck(self, dt) then
+            set_mode(self, "return")
+            state.pause = pause_seconds
+        end
+        return
+    end
+    -- On a roof or in the brook. Look at the player and wait a little.
+    state.from = nil
     stand(self)
     turn(self, dx, dz, dt)
-    if state.rest <= 0 and state.unseen == 0 and combat.faces(e, player, aim_cone) then
-        combat.swing(e, self.props.pace)
-        state.rest = rest_seconds
+    state.lost = (state.lost or 0) + dt
+    if state.lost > lost_seconds then
+        set_mode(self, "return")
     end
 end
 
 return {
     on_start = function(self)
-        local x, _, z = self.entity:get_world_position()
+        local x, y, z = self.entity:get_world_position()
         local _, yaw = self.entity:get_rotation_euler()
-        self.state.home = { x = x, z = z, yaw = yaw }
+        self.state.home = { x = x, y = y, z = z, yaw = yaw }
         self.state.health = self.props.health
         self.state.rest = 0
         set_mode(self, "guard")
@@ -120,10 +152,12 @@ return {
         if not combat.playing(e, "attack") then
             state.rest = math.max(0, state.rest - dt)
         end
+        state.pause = math.max(0, (state.pause or 0) - dt)
         local player = Scene.find_by_name("Player")
         local alive = player and (Game.state.player_health or combat.player_health) > 0
-        local x, _, z = e:get_world_position()
-        local hx, hz = state.home.x - x, state.home.z - z
+        local x, y, z = e:get_world_position()
+        local home = state.home
+        local hx, hz = home.x - x, home.z - z
         local home_distance = math.sqrt(hx * hx + hz * hz)
 
         if state.mode == "chase" then
@@ -132,15 +166,29 @@ return {
             else
                 set_mode(self, "return")
             end
-        elseif alive and home_distance < 0.5 * self.props.leash and sees(self, player) then
-            set_mode(self, "chase")
-        elseif state.mode == "return" then
-            if home_distance < 0.25 or not walk(self, hx, hz, return_speed, dt) then
-                set_mode(self, "guard")
+            return
+        end
+        -- Far from home only a player who stands in the way is attacked.
+        if alive and state.pause == 0 and sees(self, player)
+            and (home_distance < 0.5 * self.props.leash or at_hand(self, player)) then
+            local _, _, left = e:route_to(player:get_world_position())
+            if near(self, left) then
+                set_mode(self, "chase")
+                return
             end
-        else
-            stand(self)
-            turn(self, math.sin(state.home.yaw), math.cos(state.home.yaw), dt)
+        end
+        if state.mode == "return" then
+            local left = walk(self, home.x, home.y or y, home.z, return_speed, dt)
+            if not left or left == 0 or stuck(self, dt) then
+                set_mode(self, "guard")
+                state.pause = if left == 0 then 0 else pause_seconds
+            end
+            return
+        end
+        stand(self)
+        turn(self, math.sin(home.yaw), math.cos(home.yaw), dt)
+        if home_distance > 0.5 and state.pause == 0 then
+            set_mode(self, "return")
         end
     end,
     on_animation_event = function(self, clip, marker)

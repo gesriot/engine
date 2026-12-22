@@ -7,6 +7,8 @@ use engine_scene::{
 
 use super::*;
 
+mod chase;
+
 const BANDIT: &str = "Meadow bandit";
 const FULL: f64 = 100.0;
 
@@ -80,6 +82,16 @@ impl Run {
         self.tick()?;
         self.input.release_mouse(button);
         self.tick()
+    }
+
+    /// What the bandit is doing, by his own words.
+    fn mode(&self) -> Result<String> {
+        let uuid = self.scene().uuid(self.entity(BANDIT)?).context("UUID")?;
+        let state = self.sim.script_state(uuid).context("his state")?;
+        match field(&state, "mode") {
+            Some(StateValue::String(mode)) => Ok(mode.clone()),
+            other => anyhow::bail!("unexpected mode {other:?}"),
+        }
     }
 
     fn overlay(&self, name: &str) -> Result<Option<String>> {
@@ -524,31 +536,25 @@ fn village_blows_stop_at_a_wall_behind_the_back_and_with_the_fighter() -> Result
 }
 
 #[test]
-fn village_bandit_gives_up_at_the_bank_and_forgets_a_player_in_the_mill() -> Result<()> {
+fn village_bandit_turns_back_at_the_bridge_and_forgets_a_player_in_the_mill() -> Result<()> {
     let slots = tempfile::tempdir()?;
     let (mut run, _) = open(&slots)?;
     let home = run.position(BANDIT)?;
-    // Across the brook, in sight but out of reach.
     run.stand(9.6, -1.5)?;
     run.until(4.0, "the chase", |run| {
         Ok(run.position(BANDIT)?.distance(home) > 1.5)
     })?;
-    run.stand(5.0, -1.5)?;
-    let mut lowest = f32::MAX;
+    // Across the brook: he comes over the bridge, but not far from his place.
+    run.stand(4.6, -1.5)?;
+    let (mut lowest, mut farthest) = (f32::MAX, f32::MAX);
     run.until(20.0, "the way back", |run| {
         let at = run.position(BANDIT)?;
         lowest = lowest.min(at.y);
-        assert!(at.x > 8.0, "he does not cross the brook: {at:?}");
-        Ok(
-            at.distance(home) > 1.0 && run.clip(BANDIT)?.0 == "walk" && {
-                let speed = run
-                    .scene()
-                    .animation(run.entity(BANDIT)?)
-                    .map(|now| now.speed);
-                speed.is_some_and(|speed| speed < 1.0)
-            },
-        )
+        farthest = farthest.min(at.x);
+        Ok(run.mode()? == "return")
     })?;
+    assert!(farthest < 9.0, "he has not reached the bridge: {farthest}");
+    assert!(farthest > 5.0, "he went too far: {farthest}");
     assert!(lowest > 0.8, "he stays out of the water: {lowest}");
 
     // A door in the middle of a chase.

@@ -6121,9 +6121,9 @@
                 "Tag": "Waypoint: well",
                 "Transform": {
                     "position": [
-                        -3.65,
+                        -3.25,
                         0.0,
-                        0.15,
+                        0.5,
                     ],
                     "rotation": [
                         0.0,
@@ -7950,6 +7950,666 @@
                         1.0,
                         1.0,
                     ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081fa",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.05,
+                            0.36,
+                            5.1,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "Tag": "Meadow fence",
+                "Transform": {
+                    "position": [
+                        11.4,
+                        0.36,
+                        -4.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081fb",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence rail",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.09,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.045,
+                        0.11,
+                        10.2,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081fc",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence rail",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.23,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.045,
+                        0.11,
+                        10.2,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081fd",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        -5.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081fe",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        -3.642857,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081ff",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        -2.185714,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008200",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        -0.72857136,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008201",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        0.72857165,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008202",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        2.1857145,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008203",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        3.642857,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008204",
+            parent: Some("00000000-0000-0000-0000-0000000081fa"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        5.1,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008205",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.05,
+                            0.36,
+                            1.4,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "Tag": "Meadow fence",
+                "Transform": {
+                    "position": [
+                        11.4,
+                        0.36,
+                        3.9,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008206",
+            parent: Some("00000000-0000-0000-0000-000000008205"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence rail",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.09,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.045,
+                        0.11,
+                        2.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008207",
+            parent: Some("00000000-0000-0000-0000-000000008205"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence rail",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.23,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.045,
+                        0.11,
+                        2.8,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008208",
+            parent: Some("00000000-0000-0000-0000-000000008205"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        -1.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008209",
+            parent: Some("00000000-0000-0000-0000-000000008205"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000820a",
+            parent: Some("00000000-0000-0000-0000-000000008205"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Fence post",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.07,
+                        1.4,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.86,
+                        0.1,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000820b",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "Ball",
+                        "radius": 0.95,
+                    },
+                },
+                "Tag": "Haystack",
+                "Transform": {
+                    "position": [
+                        12.8,
+                        0.35,
+                        -0.7,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000820c",
+            parent: Some("00000000-0000-0000-0000-00000000820b"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Hay",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.9,
+                        1.9,
+                        1.9,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000820d",
+            parent: Some("00000000-0000-0000-0000-00000000820b"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Top of the hay",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.62,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.3,
+                        1.2,
+                        1.3,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000820e",
+            parent: Some("00000000-0000-0000-0000-00000000820b"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Haystack pole",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        1.35,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.07,
+                        0.5,
+                        0.07,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000820f",
+            parent: None,
+            components: {
+                "Tag": "Waypoint: well_side",
+                "Transform": {
+                    "position": [
+                        -4.5,
+                        0.0,
+                        0.75,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+                "Waypoint": {
+                    "name": "well_side",
                 },
             },
         ),

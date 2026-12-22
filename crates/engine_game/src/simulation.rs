@@ -192,6 +192,17 @@ impl Simulation {
         self.use_fixture_clock = false;
     }
 
+    /// What a script keeps in `self.state`.
+    #[cfg(test)]
+    pub(crate) fn script_state(&self, uuid: Uuid) -> Option<engine_gameplay::StateValue> {
+        let mut states = self
+            .scripts
+            .as_ref()?
+            .capture_script_states(self.scene())
+            .ok()?;
+        states.remove(&uuid).map(|state| state.state)
+    }
+
     fn tick_with_assets(
         &mut self,
         raw_dt: Duration,

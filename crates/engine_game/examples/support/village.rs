@@ -7,10 +7,11 @@ use engine_assets::{AssetServer, GltfModel, Handle};
 use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
-    CharacterController, ColliderComponent, ColorGrading, ComponentRegistry, DayCycle, Entity,
-    Equipment, EquippedItem, Fog, Interactable, Interactor, Inventory, ItemPickup, ItemStack,
-    LightComponent, LightKind, MeshComponent, PostProcess, Resident, Scene, SceneFile,
-    ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform, Uuid, Waypoint,
+    CharacterController, ColliderComponent, ColliderShape, ColorGrading, ComponentRegistry,
+    DayCycle, Entity, Equipment, EquippedItem, Fog, Interactable, Interactor, Inventory,
+    ItemPickup, ItemStack, LightComponent, LightKind, MeshComponent, PostProcess, Resident, Scene,
+    SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform, Uuid,
+    Waypoint,
 };
 use glam::{Quat, Vec3};
 
@@ -600,6 +601,50 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// A low fence with a gate opposite the bridge, and a haystack between the
+    /// gate and the bandit. He sees over the fence but has to go around.
+    fn meadow(&mut self) -> Result<()> {
+        for (z, length) in [(-4.4_f32, 10.2_f32), (3.9, 2.8)] {
+            let fence = self.entity("Meadow fence", Vec3::new(11.4, 0.36, z))?;
+            self.solid(
+                fence,
+                ColliderShape::Cuboid {
+                    half_extents: Vec3::new(0.05, 0.36, 0.5 * length),
+                },
+            )?;
+            let mut parts = Vec::new();
+            for y in [-0.09, 0.23] {
+                parts.push(self.trim("Fence rail", [0.0, y, 0.0], [0.045, 0.11, length], Oak)?);
+            }
+            let spans = (length / 1.4).round() as usize;
+            for post in 0..=spans {
+                let z = length * (post as f32 / spans as f32 - 0.5);
+                parts.push(self.trim("Fence post", [0.0, 0.07, z], [0.1, 0.86, 0.1], Oak)?);
+            }
+            for part in parts {
+                self.scene.set_parent(part, Some(fence))?;
+            }
+        }
+        let stack = self.entity("Haystack", Vec3::new(12.8, 0.35, -0.7))?;
+        self.solid(stack, ColliderShape::Ball { radius: 0.95 })?;
+        for part in [
+            self.round("Hay", [0.0, 0.0, 0.0], [1.9, 1.9, 1.9], Brass)?,
+            self.round("Top of the hay", [0.0, 0.62, 0.0], [1.3, 1.2, 1.3], Brass)?,
+            self.trim("Haystack pole", [0.0, 1.35, 0.0], [0.07, 0.5, 0.07], Oak)?,
+        ] {
+            self.scene.set_parent(part, Some(stack))?;
+        }
+        Ok(())
+    }
+
+    fn solid(&mut self, entity: Entity, shape: ColliderShape) -> Result<()> {
+        let collider = ColliderComponent {
+            shape,
+            ..Default::default()
+        };
+        Ok(self.scene.set_collider(entity, collider)?)
+    }
+
     fn sun_and_ui(&mut self, track: &str, day_cycle: Option<DayCycle>) -> Result<()> {
         let sun = self.entity("Sunlight", Vec3::ZERO)?;
         self.rotate(
@@ -874,14 +919,19 @@ impl<'a> Builder<'a> {
             ("mill_yard", 1.95, -1.35, 1),
             ("bridge", 4.0, 1.55, 0),
             ("orchard", -4.25, 5.1, 2),
-            ("well", -3.65, 0.15, 0),
+            ("well", -3.25, 0.5, 0),
         ] {
-            let entity = self.entity(&format!("Waypoint: {name}"), Vec3::new(x, 0.0, z))?;
-            self.scene
-                .set_waypoint(entity, Waypoint { name: name.into() })?;
+            self.place(name, x, z)?;
             self.next += unused;
         }
         Ok(())
+    }
+
+    fn place(&mut self, name: &str, x: f32, z: f32) -> Result<()> {
+        let entity = self.entity(&format!("Waypoint: {name}"), Vec3::new(x, 0.0, z))?;
+        Ok(self
+            .scene
+            .set_waypoint(entity, Waypoint { name: name.into() })?)
     }
 
     fn waterwheel(&mut self) -> Result<()> {
@@ -1136,6 +1186,9 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     }
     b.street_caches()?;
     b.bandit(townsfolk)?;
+    b.meadow()?;
+    // Not the place of the miller, who may still stand there.
+    b.place("well_side", -4.5, 0.75)?;
     b.file()
 }
 

@@ -1,7 +1,6 @@
 {
     "name": String("village-bandit"),
     "health": Number(60.0),
-    "height": Number(1.8),
     "skill": Number(30.0),
     "pace": Number(0.75),
     "sight": Number(8.0),
