@@ -1086,6 +1086,31 @@ mod tests {
         state.update_scene(frame, &mut input)?;
         assert_eq!(sample(&state)?, first);
         assert_eq!(state.serialize(uuid, "Animator")?, authored);
+
+        // The previewed clip is a choice of its own: the default one stays.
+        let name =
+            |state: &EditorState| state.scene().animation(entity).map(|now| now.name.clone());
+        assert_eq!(name(&state).as_deref(), Some("bend"));
+        state
+            .scene_mut()
+            .set_animation_preview_clip(entity, Some(0))?;
+        for (preview, clip) in [(playing, "idle"), (off, "bend"), (playing, "idle")] {
+            state.scene_mut().set_animation_preview(entity, preview)?;
+            state.update_scene(frame, &mut input)?;
+            assert_eq!(name(&state).as_deref(), Some(clip));
+        }
+        // Another clip begins from its start, and goes on playing.
+        state
+            .scene_mut()
+            .set_animation_preview_clip(entity, Some(1))?;
+        state.update_scene(frame, &mut input)?;
+        assert_eq!(name(&state).as_deref(), Some("bend"));
+        let start = time(&state).context("the bend clip plays")?;
+        assert!(start <= frame.as_secs_f32());
+        state.update_scene(frame, &mut input)?;
+        assert!(time(&state).is_some_and(|time| time > start));
+        assert!(!state.title().starts_with('*'));
+        assert_eq!(state.serialize(uuid, "Animator")?, authored);
         Ok(())
     }
 

@@ -102,10 +102,10 @@ pub struct AnimationPlayback {
     pub looping: bool,
 }
 
-/// What the default clip does in Edit, without changing the scene.
+/// What the previewed clip does in Edit, without changing the scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum AnimationPreview {
-    /// The first pose is shown.
+    /// The first pose of the default clip is shown.
     #[default]
     Off,
     Playing,

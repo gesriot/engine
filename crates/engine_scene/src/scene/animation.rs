@@ -81,6 +81,8 @@ struct Player {
     overlay: Option<Box<Overlay>>,
     mode: Option<Mode>,
     preview: AnimationPreview,
+    /// Previewed in place of the default clip.
+    preview_clip: Option<usize>,
     dirty: bool,
     locals: Vec<JointTransform>,
     source: Vec<JointTransform>,
@@ -142,7 +144,12 @@ impl Player {
         if mode == Mode::Play && !animator.autoplay {
             return;
         }
-        let clip = if animator.clip.is_empty() {
+        let previewed = self
+            .preview_clip
+            .filter(|&clip| mode == Mode::Preview && clip < resolved.clips.len());
+        let clip = if previewed.is_some() {
+            previewed
+        } else if animator.clip.is_empty() {
             (!resolved.clips.is_empty()).then_some(0)
         } else {
             resolved
@@ -731,6 +738,29 @@ impl Scene {
         player.preview = preview;
         player.dirty = true;
         Ok(())
+    }
+
+    /// Preview this clip of the model, or the default one, from its start.
+    pub fn set_animation_preview_clip(
+        &mut self,
+        entity: Entity,
+        clip: Option<usize>,
+    ) -> Result<(), SceneError> {
+        let entity = self.animator_owner(entity);
+        let mut player = self
+            .world
+            .get::<&mut Player>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?;
+        player.preview_clip = clip;
+        if player.mode == Some(Mode::Preview) {
+            player.mode = None;
+        }
+        Ok(())
+    }
+
+    pub fn animation_preview_clip(&self, entity: Entity) -> Option<usize> {
+        self.component::<Player>(self.animator_owner(entity))?
+            .preview_clip
     }
 
     pub fn animation_preview(&self, entity: Entity) -> AnimationPreview {

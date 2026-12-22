@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use egui::{ComboBox, Slider, Ui};
-use engine_assets::{AssetServer, ClipMarker, SkinData};
+use engine_assets::{AnimationClip, AssetServer, ClipMarker, SkinData};
 use engine_scene::{AnimationPreview, Animator, BoneAttachment, Scene, Uuid};
 
 use crate::{hierarchy::HierarchyDrag, state::EditorMode};
@@ -87,15 +87,20 @@ pub(super) fn draw_animator(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
         .changed();
 
     if state.mode() == EditorMode::Edit {
-        let clip = if animator.clip.is_empty() {
-            (!model.clips().is_empty()).then_some(0)
+        if model.clips().is_empty() {
+            ui.weak("This model has no clips to preview.");
         } else {
-            model
-                .clips()
-                .iter()
-                .position(|clip| clip.name() == animator.clip)
-        };
-        if let Some(clip) = clip {
+            let mut clip = state
+                .scene()
+                .animation_preview_clip(entity)
+                .filter(|&clip| clip < model.clips().len())
+                .or_else(|| {
+                    let mut clips = model.clips().iter();
+                    clips.position(|clip| clip.name() == animator.clip)
+                })
+                .unwrap_or(0);
+            let names = model.clips().iter().map(AnimationClip::name);
+            let picked = draw_preview_clip(ui, &mut clip, names);
             let preview = state.scene().animation_preview(entity);
             let time = state
                 .scene()
@@ -103,11 +108,14 @@ pub(super) fn draw_animator(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
                 .map_or(0.0, |playback| playback.time);
             let duration = model.clips()[clip].duration();
             let markers = state.assets.clip_markers(handle, clip);
-            if let Some(preview) = draw_preview(ui, preview, time, duration, markers) {
-                state.scene_mut().set_animation_preview(entity, preview)?;
+            let next = draw_preview(ui, preview, time, duration, markers);
+            let scene = state.scene_mut();
+            if picked {
+                scene.set_animation_preview_clip(entity, Some(clip))?;
+                scene.set_animation_preview(entity, AnimationPreview::Playing)?;
+            } else if let Some(preview) = next {
+                scene.set_animation_preview(entity, preview)?;
             }
-        } else {
-            ui.weak("Choose a default clip to preview it in Edit mode.");
         }
     } else if let Some(playback) = state.scene().animation(entity) {
         ui.weak(format!("{} · {:.2} s", playback.name, playback.time));
@@ -116,6 +124,26 @@ pub(super) fn draw_animator(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
         edit.update = Some(Update::Animator(animator));
     }
     Ok(edit)
+}
+
+/// The preview has its own choice of clip and leaves the default one alone.
+fn draw_preview_clip<'a>(
+    ui: &mut Ui,
+    clip: &mut usize,
+    names: impl ExactSizeIterator<Item = &'a str> + Clone,
+) -> bool {
+    let mut picked = false;
+    ui.horizontal(|ui| {
+        ui.label("Preview clip");
+        ComboBox::from_id_salt("preview-clip")
+            .selected_text(names.clone().nth(*clip).unwrap_or_default())
+            .show_ui(ui, |ui| {
+                for (index, name) in names.enumerate() {
+                    picked |= ui.selectable_value(clip, index, name).clicked();
+                }
+            });
+    });
+    picked
 }
 
 /// Playback, the moment shown and the markers of the previewed clip.

@@ -226,8 +226,9 @@ Pass `nil` to `Audio.music` to fade out, or call `Audio.current_music()` to read
 
 Select a glTF model in the Asset Browser to see its named clips. Importing a
 skinned model gives the rendered mesh an `Animator`. In Edit it shows the
-first pose; use **Preview Clip** in the Inspector to play it without starting the
-game, or drag **Time** to stop at a moment. Configure a `BoneAttachment` with
+first pose; choose any clip in **Preview clip** in the Inspector to play it
+without starting the game, or drag **Time** to stop at a moment. The preview
+changes neither **Default clip** nor the scene. Configure a `BoneAttachment` with
 the owner's UUID, bone and local offset. It changes the visible pose, not the
 physics body.
 
