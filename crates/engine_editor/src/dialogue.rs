@@ -32,7 +32,9 @@ struct Draft {
 struct History {
     back: Vec<Draft>,
     forward: Vec<Draft>,
+    /// The document before a drag, or before typing in one text field.
     gesture: Option<Draft>,
+    field: Option<egui::Id>,
 }
 
 impl History {
@@ -58,6 +60,18 @@ impl History {
         } else if !held {
             self.finish(after);
         }
+    }
+
+    /// Text typed in one field is one step, however long the field has focus.
+    fn focus_field(&mut self, field: Option<egui::Id>, draft: &Draft) {
+        if self.field != field {
+            self.finish(draft);
+            self.field = field;
+        }
+    }
+
+    fn can_undo(&self) -> bool {
+        !self.back.is_empty() || self.gesture.is_some()
     }
 
     fn finish(&mut self, after: &Draft) {
@@ -90,6 +104,8 @@ struct Document {
     history: History,
     view: Snarl<String>,
     selected: Option<String>,
+    /// A node the canvas should bring into view.
+    reveal: Option<String>,
     facts: FactsCatalog,
     items: ItemCatalog,
     problems: Vec<GraphProblem>,
@@ -138,6 +154,7 @@ impl Document {
             draft,
             view,
             selected,
+            reveal: None,
             facts,
             items,
             problems: Vec::new(),
@@ -169,6 +186,7 @@ impl Document {
     fn focus_node(&mut self, node: &str) -> bool {
         if self.draft.graph.nodes.contains_key(node) {
             self.selected = Some(node.to_owned());
+            self.reveal = Some(node.to_owned());
             true
         } else {
             false
@@ -333,7 +351,7 @@ impl DialogueEditor {
             .horizontal_wrapped(|ui| {
                 let save = ui.button("Save Dialogue").clicked();
                 let undo = ui
-                    .add_enabled(!doc.history.back.is_empty(), egui::Button::new("Undo"))
+                    .add_enabled(doc.history.can_undo(), egui::Button::new("Undo"))
                     .clicked();
                 let redo = ui
                     .add_enabled(!doc.history.forward.is_empty(), egui::Button::new("Redo"))
@@ -414,6 +432,7 @@ impl DialogueEditor {
             &mut doc.view,
             &doc.address,
             &mut doc.selected,
+            &mut doc.reveal,
             &mut doc.status,
         );
         canvas::store_positions(&mut doc.draft.graph, &doc.view);
@@ -423,7 +442,13 @@ impl DialogueEditor {
         {
             doc.validate(project);
         }
-        doc.history.observe(before, &doc.draft, pointer_held);
+        let field = ui
+            .memory(|memory| memory.focused())
+            .filter(|_| ui.ctx().text_edit_focused());
+        doc.history
+            .focus_field(field, before.as_ref().unwrap_or(&doc.draft));
+        doc.history
+            .observe(before, &doc.draft, pointer_held || field.is_some());
 
         save && self.save_open(project)
     }
@@ -677,6 +702,176 @@ mod tests {
         assert!(!history.step(&mut draft, false));
         assert!(history.step(&mut draft, true));
         assert_eq!(draft.graph.positions.get(&start), Some(&[40.0, 20.0]));
+    }
+
+    /// Draws the Dialogue tab and returns the texts on screen.
+    fn draw(
+        ctx: &egui::Context,
+        editor: &mut DialogueEditor,
+        project: &Project,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Pos2)> {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                editor.show(ui, project);
+            },
+        );
+        let texts = output
+            .shapes
+            .iter()
+            .filter_map(|paint| match &paint.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().center(),
+                )),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        texts
+    }
+
+    fn position(texts: &[(String, egui::Pos2)], label: &str) -> Result<egui::Pos2> {
+        texts
+            .iter()
+            .find_map(|(text, center)| (text == label).then_some(*center))
+            .with_context(|| format!("{label:?} is not drawn"))
+    }
+
+    fn click(at: egui::Pos2) -> [Vec<egui::Event>; 3] {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ]
+    }
+
+    #[test]
+    fn text_typed_in_one_field_is_one_undo_step() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path(), "Dialogue Typing", None)?;
+        let mut doc = Document::make(&project, "dialogues/test.dialogue.ron".parse()?, true)?;
+        doc.draft.graph.nodes.insert(
+            doc.draft.graph.start.clone(),
+            DialogueNode::Say {
+                text: Some("line".into()),
+                args: Default::default(),
+                effects: Vec::new(),
+                next: SayNext::End,
+            },
+        );
+        let empty = doc.draft.clone();
+        let mut editor = DialogueEditor {
+            doc: Some(doc),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        draw(&ctx, &mut editor, &project, vec![]);
+        let texts = draw(&ctx, &mut editor, &project, vec![]);
+        let field = position(&texts, "Text, with Fluent { $arguments }")?;
+        for events in click(field) {
+            draw(&ctx, &mut editor, &project, events);
+        }
+        for letter in ["H", "e", "l", "l", "o"] {
+            draw(
+                &ctx,
+                &mut editor,
+                &project,
+                vec![egui::Event::Text(letter.into())],
+            );
+        }
+        let texts = draw(&ctx, &mut editor, &project, vec![]);
+        position(&texts, "Hello")?;
+        // The step can be undone while the field still has focus.
+        for events in click(position(&texts, "Undo")?) {
+            draw(&ctx, &mut editor, &project, events);
+        }
+        let doc = editor.doc.as_ref().context("open dialogue")?;
+        assert!(doc.draft == empty);
+        assert!(!doc.history.can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn typing_in_another_field_starts_another_undo_step() {
+        let mut draft = Draft {
+            graph: DialogueGraph::default(),
+            translations: Default::default(),
+        };
+        let mut history = History::default();
+        let initial = draft.clone();
+        let start = draft.graph.start.clone();
+        for (field, x) in [("a", 1.0), ("a", 2.0), ("b", 3.0), ("b", 4.0)] {
+            let before = draft.clone();
+            draft.graph.positions.insert(start.clone(), [x, 0.0]);
+            history.focus_field(Some(egui::Id::new(field)), &before);
+            history.observe(Some(before), &draft, true);
+        }
+        history.focus_field(None, &draft);
+        assert!(history.step(&mut draft, false));
+        assert_eq!(draft.graph.positions.get(&start), Some(&[2.0, 0.0]));
+        assert!(history.step(&mut draft, false));
+        assert!(draft == initial && !history.can_undo());
+    }
+
+    #[test]
+    fn a_problem_brings_its_node_into_view() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path(), "Dialogue Reveal", None)?;
+        let address: AssetPath = "dialogues/test.dialogue.ron".parse()?;
+        let mut doc = Document::make(&project, address.clone(), true)?;
+        doc.draft.graph.nodes.insert(
+            "far".into(),
+            DialogueNode::Say {
+                text: None,
+                args: Default::default(),
+                effects: Vec::new(),
+                next: SayNext::End,
+            },
+        );
+        doc.draft
+            .graph
+            .positions
+            .insert("far".into(), [9000.0, -6000.0]);
+        doc.save(&project)?;
+
+        let mut editor = DialogueEditor::default();
+        editor.open(&project, address.clone());
+        let ctx = egui::Context::default();
+        draw(&ctx, &mut editor, &project, vec![]);
+        let title = "Say · far";
+        let canvas = egui::Rect::from_min_max(egui::pos2(0.0, 80.0), egui::pos2(850.0, 700.0));
+        let shown = |texts: Vec<_>| position(&texts, title).is_ok_and(|at| canvas.contains(at));
+        assert!(!shown(draw(&ctx, &mut editor, &project, vec![])));
+
+        let node = Some("far".to_owned());
+        editor.request(
+            &project,
+            OpenRequest {
+                address,
+                node,
+                is_new: false,
+            },
+        );
+        draw(&ctx, &mut editor, &project, vec![]);
+        assert!(shown(draw(&ctx, &mut editor, &project, vec![])));
+        let doc = editor.doc.as_ref().context("open dialogue")?;
+        assert_eq!(doc.selected.as_deref(), Some("far"));
+        Ok(())
     }
 
     #[test]

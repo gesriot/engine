@@ -32,9 +32,14 @@ pub(crate) fn reading_start(
 /// Zooms a fitted graph in until its text is readable, with `node` at `target`.
 pub(crate) fn zoom_to_readable(to_global: &mut TSTransform, target: Pos2, node: Pos2) {
     if to_global.scaling < READABLE_ZOOM {
-        to_global.scaling = READABLE_ZOOM;
-        to_global.translation = target.to_vec2() - node.to_vec2() * READABLE_ZOOM;
+        reveal(to_global, target, node);
     }
+}
+
+/// Moves the graph so that `node` is at `target`, and makes its text readable.
+pub(crate) fn reveal(to_global: &mut TSTransform, target: Pos2, node: Pos2) {
+    to_global.scaling = to_global.scaling.max(READABLE_ZOOM);
+    to_global.translation = target.to_vec2() - node.to_vec2() * to_global.scaling;
 }
 
 #[cfg(test)]
@@ -52,5 +57,12 @@ mod tests {
         let mut readable = TSTransform::from_scaling(1.0);
         zoom_to_readable(&mut readable, target, node);
         assert_eq!(readable, TSTransform::from_scaling(1.0));
+
+        reveal(&mut readable, target, node);
+        assert_eq!(
+            readable.scaling, 1.0,
+            "a readable zoom is the user's choice"
+        );
+        assert!((readable * node).distance(target) < 0.01);
     }
 }

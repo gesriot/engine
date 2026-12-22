@@ -50,17 +50,24 @@ pub(super) fn show(
     view: &mut Snarl<String>,
     address: &AssetPath,
     selected: &mut Option<String>,
+    reveal: &mut Option<String>,
     status: &mut Option<String>,
 ) {
     let size = ui.available_size().max(egui::Vec2::ZERO);
     let salt = ("dialogue-canvas", address.to_string());
     let reading_start = graph_view::reading_start(ui, &salt, size);
+    // The position of a node is its top left corner.
+    let middle = ui.next_widget_position() + size * 0.5 - egui::vec2(80.0, 40.0);
+    let reveal = reveal
+        .take_if(|_| size.min_elem() > 0.0)
+        .map(|id| (id, middle));
     let mut viewer = Viewer {
         graph,
         address,
         selected,
         status,
         reading_start,
+        reveal,
     };
     SnarlWidget::new()
         .style(graph_view::style())
@@ -179,6 +186,8 @@ struct Viewer<'a> {
     status: &'a mut Option<String>,
     /// Where to put the start node when the graph is shown for the first time.
     reading_start: Option<egui::Pos2>,
+    /// A node to bring into view, and where.
+    reveal: Option<(String, egui::Pos2)>,
 }
 
 impl SnarlViewer<String> for Viewer<'_> {
@@ -191,6 +200,11 @@ impl SnarlViewer<String> for Viewer<'_> {
             && let Some((start, _)) = view.nodes_pos().find(|(_, id)| **id == self.graph.start)
         {
             graph_view::zoom_to_readable(to_global, target, start);
+        }
+        if let Some((wanted, target)) = self.reveal.take()
+            && let Some((position, _)) = view.nodes_pos().find(|(_, id)| **id == wanted)
+        {
+            graph_view::reveal(to_global, target, position);
         }
     }
 
