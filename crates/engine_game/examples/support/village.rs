@@ -865,51 +865,21 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    fn routes(&mut self) -> Result<()> {
-        let points = [
-            ("notice_board", -2.2, 1.15),
-            ("square_west", -1.7, 2.2),
-            ("square", 0.0, 1.6),
-            ("mill_yard", 1.95, -1.35),
-            ("east_path", 2.25, 1.6),
-            ("bridge", 4.0, 1.55),
-            ("orchard", -4.25, 5.1),
-            ("orchard_path", -2.25, 4.1),
-            ("well_path", -3.1, 1.65),
-            ("well", -3.65, 0.15),
-        ];
-        let entities = points
-            .into_iter()
-            .map(|(name, x, z)| {
-                let entity = self.entity(&format!("Waypoint: {name}"), Vec3::new(x, 0.0, z))?;
-                let uuid = self.scene.uuid(entity).context("village waypoint UUID")?;
-                Ok((entity, uuid))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let edges = [
-            (0, 1),
-            (1, 2),
-            (2, 4),
-            (4, 3),
-            (4, 5),
-            (1, 7),
-            (7, 6),
-            (0, 8),
-            (8, 9),
-        ];
-        let mut links = vec![Vec::new(); points.len()];
-        for (a, b) in edges {
-            links[a].push(entities[b].1);
-            links[b].push(entities[a].1);
-        }
-        for (((name, _, _), (entity, _)), links) in points.into_iter().zip(entities).zip(links) {
-            self.scene.set_waypoint(
-                entity,
-                Waypoint {
-                    name: name.into(),
-                    links,
-                },
-            )?;
+    /// The places named by the schedules of the residents.
+    fn places(&mut self) -> Result<()> {
+        // Leave the UUIDs of the former turns of the routes unused after some;
+        // every later authored entity retains its identity.
+        for (name, x, z, unused) in [
+            ("notice_board", -2.2, 1.15, 2),
+            ("mill_yard", 1.95, -1.35, 1),
+            ("bridge", 4.0, 1.55, 0),
+            ("orchard", -4.25, 5.1, 2),
+            ("well", -3.65, 0.15, 0),
+        ] {
+            let entity = self.entity(&format!("Waypoint: {name}"), Vec3::new(x, 0.0, z))?;
+            self.scene
+                .set_waypoint(entity, Waypoint { name: name.into() })?;
+            self.next += unused;
         }
         Ok(())
     }
@@ -1118,7 +1088,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     ] {
         b.tree(x, z, size)?;
     }
-    b.routes()?;
+    b.places()?;
     b.inhabitant(townsfolk, true)?;
     b.inhabitant(townsfolk, false)?;
     b.player(

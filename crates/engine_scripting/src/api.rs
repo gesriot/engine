@@ -34,6 +34,7 @@ pub struct ScriptContext {
     pub audio: crate::ScriptAudio,
     pub interaction: Option<crate::InteractionTarget>,
     pub residents: crate::ResidentSystem,
+    pub navigation: crate::Navigation,
     pub(crate) messages: Vec<crate::message::Message>,
     pub(crate) prefab_root: Option<PathBuf>,
     terrains: Vec<(Entity, Arc<TerrainData>)>,
@@ -58,6 +59,7 @@ impl ScriptContext {
             audio: crate::ScriptAudio::default(),
             interaction: None,
             residents: crate::ResidentSystem::default(),
+            navigation: crate::Navigation::default(),
             messages: Vec::new(),
             prefab_root: None,
             terrains: Vec::new(),
@@ -334,6 +336,7 @@ impl UserData for EntityHandle {
         crate::animation_api::install(methods);
         crate::message::install(methods);
         crate::post_process_api::install(methods);
+        crate::navigation::install(methods);
         crate::resident::install(methods);
         methods.add_method("play_sound", |lua, handle, args| {
             crate::audio_api::play_entity(lua, handle.0, args)

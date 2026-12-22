@@ -3,6 +3,8 @@ mod interaction;
 mod project_play;
 #[cfg(test)]
 mod resident_tests;
+#[cfg(test)]
+mod route_tests;
 
 use std::{
     path::PathBuf,
@@ -277,6 +279,9 @@ impl Simulation {
         self.scene_mut()
             .update_animation_poses(assets.read(), 0.0, true);
         let context = self.context_mut();
+        if !context.navigation.has_entered() {
+            context.navigation.enter(&context.scene, assets.read());
+        }
         context
             .residents
             .refresh(&context.scene, assets.read().root());
@@ -339,9 +344,14 @@ impl Simulation {
             context.physics.sync_in(&mut context.scene, assets.read())?;
             context.apply_physics_commands();
             let speaker = context.dialogue.active().map(|active| active.speaker);
-            context
-                .residents
-                .steer(&mut context.scene, &mut context.physics, speaker, FIXED_DT);
+            context.navigation.tick(FIXED_DT);
+            context.residents.steer(
+                &mut context.scene,
+                &mut context.physics,
+                &mut context.navigation,
+                speaker,
+                FIXED_DT,
+            );
             context.physics.step();
             context.physics.sync_out(&mut context.scene);
             self.timings.physics += start.elapsed();

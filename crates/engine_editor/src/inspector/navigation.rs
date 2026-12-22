@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use egui::{ComboBox, DragValue, Ui};
+use egui::{DragValue, Ui};
 use engine_assets::AssetPath;
 use engine_scene::{Resident, Uuid, Waypoint};
 
@@ -16,13 +16,12 @@ pub(super) fn draw_waypoint(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
         .component::<Waypoint>(state.resolve(uuid)?)
         .context("registered Waypoint is present")?)
     .clone();
-    let mut points = Vec::new();
-    state.scene().visit_waypoints(|_, id, point, _| {
+    let mut others = Vec::new();
+    state.scene().visit_waypoints(|_, id, other, _| {
         if id != uuid {
-            points.push((point.name.clone(), id));
+            others.push(other.name.clone());
         }
     });
-    points.sort_unstable();
     let editing = state.mode() == EditorMode::Edit;
     let fields = &mut state.inspector_session.waypoint_name;
     let draft = draft_text(fields, uuid, &point.name);
@@ -34,48 +33,11 @@ pub(super) fn draw_waypoint(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
         })
         .inner;
     let changed = edit.text(&name);
-    let unique = !draft.trim().is_empty() && points.iter().all(|(other, _)| other != draft);
+    let unique = !draft.trim().is_empty() && others.iter().all(|other| other != draft);
     if !unique {
         ui.colored_label(ui.visuals().error_fg_color, "Enter a unique waypoint name.");
     } else if draft != &point.name && changed {
         edit.update = Some(Update::WaypointName(draft.clone()));
-    }
-    let mut change = None;
-    ui.label("Links");
-    if point.links.is_empty() {
-        ui.weak("No linked waypoints.");
-    }
-    for (index, &target) in point.links.iter().enumerate() {
-        let name = points
-            .iter()
-            .find_map(|(name, id)| (*id == target).then_some(name.as_str()))
-            .unwrap_or("Invalid target");
-        ui.push_id(index, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(name).on_hover_text(target.to_string());
-                if ui
-                    .add_enabled(editing, egui::Button::new("Unlink"))
-                    .clicked()
-                {
-                    change = Some((target, false));
-                }
-            });
-        });
-    }
-    ComboBox::from_id_salt("waypoint-link-target")
-        .selected_text("Add linked waypoint")
-        .show_ui(ui, |ui| {
-            for (name, id) in points {
-                if !point.links.contains(&id)
-                    && ui.add_enabled(editing, egui::Button::new(name)).clicked()
-                {
-                    change = Some((id, true));
-                    ui.close();
-                }
-            }
-        });
-    if let Some((target, linked)) = change {
-        state.set_waypoint_link(uuid, target, linked)?;
     }
     Ok(edit)
 }

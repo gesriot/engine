@@ -388,23 +388,16 @@ impl Demo<'_> {
                 2,
             )?;
         }
-        let points = [
-            ("fountain", -3.1, 0.25),
-            ("west_turn", -3.1, 1.5),
-            ("west_gate", -2.0, 1.5),
-            ("crossing_west", -0.5, 1.5),
-            ("crossing", 0.825, 1.5),
-            ("crossing_east", 1.6, 1.5),
-            ("square", 2.1, 1.5),
-            ("east_turn", 3.4, 1.5),
-            ("east_watch", 4.8, 1.5),
-            ("east_corner", 4.8, -1.0),
-            ("east_market", 4.8, -2.5),
-            ("west_corner", -4.65, 1.5),
-            ("west_watch", -4.65, -1.0),
-        ];
-        let mut endpoints = Vec::with_capacity(points.len());
-        for (name, x, z) in points {
+        // Leave the UUIDs of the former turns of the routes unused after some;
+        // every later authored entity retains its identity.
+        for (name, x, z, unused) in [
+            ("fountain", -3.1, 0.25, 0),
+            ("west_turn", -3.1, 1.5, 4),
+            ("square", 2.1, 1.5, 1),
+            ("east_watch", 4.8, 1.5, 1),
+            ("east_market", 4.8, -2.5, 1),
+            ("west_watch", -4.65, -1.0, 0),
+        ] {
             let entity = self.entity(
                 &format!("Waypoint: {name}"),
                 Transform {
@@ -412,30 +405,9 @@ impl Demo<'_> {
                     ..Default::default()
                 },
             )?;
-            endpoints.push((
-                entity,
-                self.scene
-                    .uuid(entity)
-                    .expect("a newly authored waypoint has a UUID"),
-            ));
-        }
-        // Main route 0 .. 10, with the west watch branching off west_turn.
-        let edges = (0..10)
-            .map(|from| (from, from + 1))
-            .chain([(1, 11), (11, 12)]);
-        let mut links = vec![Vec::new(); points.len()];
-        for (a, b) in edges {
-            links[a].push(endpoints[b].1);
-            links[b].push(endpoints[a].1);
-        }
-        for (((name, _, _), (entity, _)), links) in points.into_iter().zip(endpoints).zip(links) {
-            self.scene.set_waypoint(
-                entity,
-                Waypoint {
-                    name: name.into(),
-                    links,
-                },
-            )?;
+            self.scene
+                .set_waypoint(entity, Waypoint { name: name.into() })?;
+            self.next_id += unused;
         }
         Ok(())
     }

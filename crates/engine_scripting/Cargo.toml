@@ -15,6 +15,7 @@ engine_ui.workspace = true
 engine_assets.workspace = true
 engine_core.workspace = true
 engine_gameplay.workspace = true
+engine_navigation.workspace = true
 engine_physics.workspace = true
 engine_scene.workspace = true
 glam.workspace = true

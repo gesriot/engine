@@ -73,7 +73,7 @@ impl EditorState {
         }
         self.check_placement_roots(&roots)?;
         self.finish_edit()?;
-        if self.delete_linked_or_prefab_subtrees(&roots)? {
+        if self.delete_prefab_subtrees(&roots)? {
             return self.set_selection(Vec::new());
         }
         let before = self.scene_document()?;
@@ -114,7 +114,7 @@ impl EditorState {
         selected: &[Uuid],
     ) -> Result<()> {
         let (mut records, map) = SceneFile::duplicate_records(records, self.assets.root())?;
-        crate::waypoints::normalize_copied_points(self.scene(), &mut records, &map)?;
+        crate::waypoints::normalize_copied_points(self.scene(), &mut records)?;
         let copied_roots: Vec<_> = roots.iter().filter_map(|id| map.get(id).copied()).collect();
         let selected: Vec<_> = selected
             .iter()

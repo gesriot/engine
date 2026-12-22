@@ -335,6 +335,33 @@ drops messages on their way.
 character, `entity:set_interactable(false)` withdraws the action. Both are the
 **Enabled** checkbox of the component in the Inspector and are saved.
 
+### Finding the way
+
+When a scene is entered, the engine makes a map of the places where a character
+fits: the terrain and every solid collider without a `RigidBody`, or with a fixed
+one. Doors, crates and other moving things are not on it. `entity:route_to`
+leads a root `CharacterController` over this map; whom to follow, and when to
+give up, is the script's business:
+
+```lua
+on_fixed_update = function(self, dt)
+    local player = Scene.find_by_name("Player")
+    local dx, dz, left = self.entity:route_to(player:get_world_position())
+    if not left or left > 25 or left < 1.2 then
+        self.entity:set_move_velocity(0, 0)       -- no way, too far, or near enough
+    else
+        self.entity:set_move_velocity(dx * 3, dz * 3)
+    end
+end
+```
+
+`dx, dz` point to the next turn, `left` is the rest of the way in meters, and at
+the goal all three are zero. Call it every frame: the route is kept and searched
+again only when the goal has moved or the character has left it. The goal is the
+nearest place within a meter to the side; for somebody in a jump it is the place
+below. A roof or a stream bed that no way leads to gives `nil`, like a disabled
+character.
+
 ### Clocks and resident schedules
 
 Open `assets/scenes/save_demo.ron` in a fresh game. Both NPCs walk across the
@@ -351,10 +378,10 @@ sets the starting time and game seconds per real second. Lua reads
 `Clock.advance(hours)` explicitly jumps forward. Game pause and editor
 Pause freeze fixed steps.
 
-Place uniquely named Waypoints at foot height. Turn on **Waypoints** in
-the **View** menu to see the graph; select two markers and choose **Link waypoints**
-or **Unlink** (one Undo). Assign a root CharacterController and Resident
-with a schedule relative to the assets root. For example:
+Place uniquely named Waypoints at foot height, one for each goal of a schedule.
+Turn on **Waypoints** in the **View** menu to see them. Residents find their own
+way around walls, water and each other. Assign a root CharacterController and
+Resident with a schedule relative to the assets root. For example:
 
 ```ron
 (version: 1, entries: [
@@ -368,11 +395,12 @@ The previous day's final entry applies before the first entry today.
 `entity:follow_schedule()` resumes the schedule.
 `entity:resident()` reports `point`, `activity`, `moving`, and `scheduled`.
 A script can handle `on_arrive(self, point, activity)`; manual arrival has
-no activity. Routes use authored edges, not a navmesh. Schedules reload in Play
+no activity. Schedules reload in Play
 and the runtime; an invalid edit keeps the last working one. Residents turn
 with a fixed angular speed limit while walking or speaking. Game State shows the
-clock and residents in Play; `engine_runtime --check` validates the graph
-and schedule references. Slot v3 saves the clock and resident intent;
+clock and residents in Play; `engine_runtime --check` names points off the map
+and goals of a schedule with no way between them. Links between waypoints from
+older versions are read and ignored. Slot v3 saves the clock and resident intent;
 routes are rebuilt. v2 slots use the project's starting time.
 
 ### Player settings

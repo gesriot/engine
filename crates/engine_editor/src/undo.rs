@@ -303,9 +303,6 @@ pub(crate) enum EditorCommand {
         component: &'static str,
         value: Value,
     },
-    WaypointLinks {
-        changes: Vec<crate::waypoints::LinkChange>,
-    },
     PlacementTransforms {
         changes: Vec<crate::placement::TransformChange>,
     },
@@ -335,9 +332,6 @@ impl EditorCommand {
         match (self, direction) {
             (Self::TerrainStroke { change }, direction) => {
                 change.apply(assets, matches!(direction, Redo))
-            }
-            (Self::WaypointLinks { changes }, direction) => {
-                crate::waypoints::apply_links(scene, changes, matches!(direction, Redo))
             }
             (Self::PlacementTransforms { changes }, direction) => {
                 crate::placement::apply_transforms(scene, changes, matches!(direction, Redo))

@@ -72,8 +72,6 @@ unic-langid = "=0.9.6"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
 ttf-parser = "=0.25.1"
-pathfinding = "=4.17.0"
-ordered-float = "5"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 hecs = "0.11"
 ron = "0.12"

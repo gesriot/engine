@@ -718,7 +718,7 @@ impl Viewer<'_> {
     }
 
     /// Tools for the selection on the left, numbers about the frame on the right.
-    fn viewport_header(&mut self, ui: &mut Ui) -> (bool, Option<crate::toolbar::Action>) {
+    fn viewport_header(&mut self, ui: &mut Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
             let running = self.editor.mode() != EditorMode::Edit;
             if running {
@@ -729,7 +729,6 @@ impl Viewer<'_> {
             if !brush_mode && !game_view {
                 self.gizmo.controls(ui, self.editor);
             }
-            let link = crate::waypoints::toolbar_controls(ui, self.editor);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak("?").on_hover_text(
                     "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse or Alt + Shift + left mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: click the Game view to control it, Shift+Esc or Shift+F1 returns the mouse",
@@ -750,7 +749,7 @@ impl Viewer<'_> {
                         .on_hover_text("Add a camera to the scene to see the game here.");
                 }
             });
-            (brush_mode, link)
+            brush_mode
         })
         .inner
     }
@@ -919,10 +918,7 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        let (brush_mode, link) = self.viewport_header(ui);
-        if let Some(link) = link {
-            self.editor.queue_document(link);
-        }
+        let brush_mode = self.viewport_header(ui);
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.rect = Some(rect);

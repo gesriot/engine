@@ -182,7 +182,7 @@ fn check_rejects_reserved_clock_fact_declarations() -> Result<()> {
 }
 
 #[test]
-fn check_navigation_catches_graph_edges_and_unknown_schedule_points() -> Result<()> {
+fn check_navigation_catches_repeated_names_and_unknown_schedule_points() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let project = Project::create(dir.path().join("routes"), "Routes", None)?;
     let root = project.assets_root();
@@ -220,8 +220,6 @@ fn check_navigation_catches_graph_edges_and_unknown_schedule_points() -> Result<
     for expected in [
         "routes.ron",
         "duplicate waypoint name",
-        "links to missing waypoint",
-        "is not symmetric",
         "schedules/town.schedule.ron",
         "unknown waypoint",
         "elsewhere",
@@ -235,6 +233,79 @@ fn check_navigation_catches_graph_edges_and_unknown_schedule_points() -> Result<
     assert_eq!(result.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(stdout.contains("town.schedule.ron:2"), "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn check_navigation_names_points_off_the_map_and_goals_without_a_way() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = Project::create(dir.path().join("routes"), "Routes", None)?;
+    let root = project.assets_root();
+    fs::create_dir(root.join("schedules"))?;
+    fs::write(
+        root.join("schedules/town.schedule.ron"),
+        r#"(version:1, entries:[
+          (at:"08:00",point:"market",activity:"shop"),
+          (at:"12:00",point:"yard",activity:"work"),
+          (at:"20:00",point:"home",activity:"rest"),
+        ])"#,
+    )?;
+    // Two floors five meters apart, and a waypoint far from both.
+    let block = |id: u32, x: f32| {
+        format!(
+            r#"(uuid:"00000000-0000-0000-0000-0000000000{id}",parent:None,components:{{
+                "Transform": (position:({x:?},-0.5,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(8.0,1.0,8.0)),
+                "ColliderComponent": (shape:(kind:"Cuboid",half_extents:(0.5,0.5,0.5)),friction:0.5,restitution:0.0,is_sensor:false),
+            }}),"#
+        )
+    };
+    let point = |id: u32, name: &str, x: f32| {
+        format!(
+            r#"(uuid:"00000000-0000-0000-0000-0000000000{id}",parent:None,components:{{
+                "Transform": (position:({x:?},0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)),
+                "Waypoint": (name:"{name}",links:[]),
+            }}),"#
+        )
+    };
+    let scene = |yard: f32, lost: f32| {
+        [
+            "(version: 1, entities: [".into(),
+            block(10, 0.0),
+            block(11, 13.0),
+            point(12, "market", 0.0),
+            point(13, "yard", yard),
+            point(14, "home", 2.0),
+            point(15, "tower", lost),
+            r#"(uuid:"00000000-0000-0000-0000-000000000016",parent:None,components:{
+                "Tag": "Baker",
+                "Transform": (position:(0.0,0.91,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)),
+                "CharacterController": (radius: 0.3, height: 1.8),
+                "Resident": (schedule:"schedules/town.schedule.ron"),
+            }),"#
+                .into(),
+            "])".into(),
+        ]
+        .concat()
+    };
+    let path = root.join("scenes/routes.ron");
+    fs::write(&path, scene(13.0, 40.0))?;
+    let result = check(project.root())?;
+    assert_eq!(result.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    for expected in [
+        "routes.ron",
+        r#"waypoint "tower" is off the map"#,
+        r#"resident "Baker""#,
+        r#"no way from waypoint "market" to "yard""#,
+        r#"no way from waypoint "yard" to "home""#,
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+    assert!(!stdout.contains(r#"from waypoint "home""#), "{stdout}");
+    fs::write(&path, scene(-2.0, 1.0))?;
+    let result = check(project.root())?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success(), "{stdout}");
     Ok(())
 }
 

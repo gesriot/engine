@@ -26,9 +26,7 @@ pub use items::{
     ItemEquip,
 };
 pub use journal::{Journal, JournalContent, JournalEntry, JournalError, JournalStatus};
-pub use navigation::{
-    NavigationError, Route, Schedule, ScheduleEntry, WaypointGraph, WaypointProblem,
-};
+pub use navigation::{NavigationError, Schedule, ScheduleEntry, WaypointProblem, Waypoints};
 pub use slots::{SaveInfo, SlotStore, validate_slot};
 pub use snapshot::{
     BodyVelocity, GameSnapshot, PLAYER_EQUIPMENT, PLAYER_INVENTORY, ResidentSave, SceneSnapshot,

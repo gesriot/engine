@@ -60,7 +60,7 @@ fn village_project_is_independent_and_matches_generator() -> Result<()> {
 }
 
 #[test]
-fn village_terrain_is_flat_along_resident_routes() -> Result<()> {
+fn village_terrain_is_flat_at_the_goals_of_residents() -> Result<()> {
     let project = Project::open(root())?;
     let mut assets = AssetServer::with_root(project.assets_root())?;
     let scene = SceneFile::read(&assets.root().join(village::STREET))?.into_scene(
@@ -73,24 +73,14 @@ fn village_terrain_is_flat_along_resident_routes() -> Result<()> {
     assert_eq!(terrain.info.size, 513);
     assert!((terrain.info.step - 0.5).abs() < f32::EPSILON);
     assert_eq!(terrain.info.layers.len(), 4);
-    let mut checked_edges = 0;
-    scene.visit_waypoints(|_, _, waypoint, p| {
-        for &link in &waypoint.links {
-            let neighbor = scene.entity_by_uuid(link).expect("validated waypoint link");
-            let q = scene
-                .world_position_now(neighbor)
-                .expect("waypoint has a transform");
-            checked_edges += 1;
-            for step in 0..=8 {
-                let point = p.lerp(q, step as f32 / 8.0);
-                let height = terrain
-                    .height_at(point.x, point.z)
-                    .expect("resident route is within the terrain");
-                assert!(height.abs() < 1e-4, "{}: {point:?}", waypoint.name);
-            }
-        }
+    scene.visit_waypoints(|_, _, waypoint, position| {
+        let height = terrain.height_at(position.x, position.z);
+        assert!(
+            height.is_some_and(|height| height.abs() < 1e-4),
+            "{}: {position}",
+            waypoint.name
+        );
     });
-    assert!(checked_edges >= 10);
     assert!(terrain.height_at(7.6, 8.0).context("brook bed")? < -0.75);
     assert!(terrain.height_at(-32.0, -25.0).context("western hill")? > 6.0);
     Ok(())

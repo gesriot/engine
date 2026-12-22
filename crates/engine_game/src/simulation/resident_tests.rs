@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use engine_gameplay::Fact;
 use engine_scene::{
     CharacterController, ColliderComponent, ColliderShape, Entity, Interactor, Resident,
-    ScriptComponent, Tag, Transform, Waypoint,
+    RigidBodyComponent, RigidBodyKind, ScriptComponent, Tag, Transform, Waypoint,
 };
 use glam::Vec3;
 
@@ -61,21 +61,9 @@ pub(super) fn put(scene: &mut Scene, position: Vec3) -> Result<(Entity, Uuid)> {
 }
 
 pub(super) fn corridor(scene: &mut Scene) -> Result<()> {
-    let (a, a_id) = put(scene, Vec3::new(-3.0, 0.0, 0.0))?;
-    let (b, b_id) = put(scene, Vec3::ZERO)?;
-    let (c, c_id) = put(scene, Vec3::new(3.0, 0.0, 0.0))?;
-    for (entity, name, links) in [
-        (a, "west", vec![b_id]),
-        (b, "middle", vec![a_id, c_id]),
-        (c, "east", vec![b_id]),
-    ] {
-        scene.set_waypoint(
-            entity,
-            Waypoint {
-                name: name.into(),
-                links,
-            },
-        )?;
+    for (name, x) in [("west", -3.0), ("middle", 0.0), ("east", 3.0)] {
+        let (entity, _) = put(scene, Vec3::X * x)?;
+        scene.set_waypoint(entity, Waypoint { name: name.into() })?;
     }
     for (position, half_extents) in [
         (Vec3::new(0.0, -0.5, 0.0), Vec3::new(10.0, 0.5, 4.0)),
@@ -352,6 +340,20 @@ fn scene_return_and_v3_roundtrip_preserve_current_intent_then_catch_up_after_clo
         },
         &mut assets,
     )?;
+    // Slots of older versions also hold the links of waypoints.
+    let slot = store.load("test")?;
+    let mut text = String::new();
+    for entry in fs::read_dir(temp.path().join("saves"))? {
+        let path = entry?.path();
+        let source = fs::read_to_string(&path)?;
+        let name = r#""name": "middle","#;
+        if source.contains(name) {
+            text = source.replace(name, &format!("{name} \"links\": [\"{uuid}\"],"));
+            fs::write(path, &text)?;
+        }
+    }
+    assert!(text.contains("links"), "the slot was not found");
+    assert_eq!(store.load("test")?.scenes.len(), slot.scenes.len());
     simulation.context_mut().game.clock.advance(12.0)?;
     simulation.apply_game_command(
         GameCommand::Load {
@@ -412,6 +414,45 @@ fn scene_return_and_v3_roundtrip_preserve_current_intent_then_catch_up_after_clo
     Ok(())
 }
 
+pub(super) fn cross_wall(scene: &mut Scene) -> Result<Entity> {
+    let (wall, _) = put(scene, Vec3::new(0.0, 1.0, 0.0))?;
+    scene.set_collider(
+        wall,
+        ColliderComponent {
+            shape: ColliderShape::Cuboid {
+                half_extents: Vec3::new(0.25, 1.0, 1.0),
+            },
+            ..Default::default()
+        },
+    )?;
+    Ok(wall)
+}
+
+#[test]
+fn a_wall_across_the_corridor_is_walked_around() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    files(temp.path())?;
+    let assets = AssetServer::with_root(temp.path())?;
+    let mut scene = Scene::new();
+    corridor(&mut scene)?;
+    cross_wall(&mut scene)?;
+    let (agent, uuid) = resident(&mut scene, -3.0, SCHEDULE)?;
+    let mut simulation = Simulation::new(scene);
+    let mut aside = 0.0_f32;
+    for _ in 0..720 {
+        simulation.tick(STEP, &assets)?;
+        aside = aside.max(pos(&simulation, agent)?.z.abs());
+    }
+    assert!(aside > 1.7, "{aside}");
+    assert!((pos(&simulation, agent)?.x - 3.0).abs() < 0.25);
+    assert!(!simulation.resident(uuid).context("live resident")?.moving);
+    assert_eq!(
+        simulation.facts().get("arrivals")?,
+        Some(&Fact::Number(1.0))
+    );
+    Ok(())
+}
+
 #[test]
 fn blocked_resident_retries_without_teleporting_or_reporting_arrival() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -419,13 +460,12 @@ fn blocked_resident_retries_without_teleporting_or_reporting_arrival() -> Result
     let assets = AssetServer::with_root(temp.path())?;
     let mut scene = Scene::new();
     corridor(&mut scene)?;
-    let (wall, _) = put(&mut scene, Vec3::new(0.0, 1.0, 0.0))?;
-    scene.set_collider(
+    // The map knows nothing about bodies that may move.
+    let wall = cross_wall(&mut scene)?;
+    scene.set_rigid_body(
         wall,
-        ColliderComponent {
-            shape: ColliderShape::Cuboid {
-                half_extents: Vec3::new(0.25, 1.0, 1.0),
-            },
+        RigidBodyComponent {
+            kind: RigidBodyKind::KinematicPositionBased,
             ..Default::default()
         },
     )?;

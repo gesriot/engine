@@ -375,10 +375,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     Update::Interactable(config) => state.scene_mut().set_interactable(entity, config)?,
                     Update::Interactor(config) => state.scene_mut().set_interactor(entity, config)?,
                     Update::WaypointName(name) => {
-                        let mut waypoint = (*state.scene().component::<Waypoint>(entity)
-                            .context("registered Waypoint is present")?).clone();
-                        waypoint.name = name;
-                        state.scene_mut().set_waypoint(entity, waypoint)?;
+                        state.scene_mut().set_waypoint(entity, Waypoint { name })?;
                     }
                     Update::Resident(value) => state.scene_mut().set_resident(entity, value)?,
                     Update::Audio(source) => state.scene_mut().set_audio_source(entity, source)?,

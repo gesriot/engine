@@ -17,6 +17,7 @@ mod journal;
 mod loader;
 mod localization_api;
 mod message;
+mod navigation;
 mod post_process_api;
 mod presentation;
 mod props;
@@ -38,6 +39,7 @@ pub use budget::with_fixture_script_clock;
 pub use dialogue::DialogueRuntime;
 pub use game::{GameApi, GameCommand};
 pub use interaction::InteractionTarget;
+pub use navigation::Navigation;
 pub use presentation::{GamePresentation, GameUiMode};
 pub use props::{
     ScriptPropSchema, materialize_flattened_prefab_defaults, materialize_prefab_entity_defaults,

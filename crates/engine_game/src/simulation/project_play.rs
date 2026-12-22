@@ -620,6 +620,10 @@ impl Simulation {
         spawn: Option<Uuid>,
     ) {
         prepared.context.inherit_input_settings(self.context_mut());
+        prepared
+            .context
+            .navigation
+            .inherit(&mut self.context_mut().navigation);
         prepared.context.audio = std::mem::take(&mut self.context_mut().audio);
         prepared.context.presentation = std::mem::take(&mut self.context_mut().presentation);
         prepared.context.presentation.clear_ui();

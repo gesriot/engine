@@ -560,3 +560,70 @@ fn stale_node_override_survives_reload_and_reappends_when_node_returns() -> anyh
     );
     Ok(())
 }
+
+#[test]
+fn links_of_waypoints_in_older_prefabs_and_overrides_are_dropped() -> anyhow::Result<()> {
+    let mut fixture = Fixture::new()?;
+    let mut file = fixture.prefab.clone().into_scene_file();
+    let old = |name: &str| -> anyhow::Result<Value> {
+        Ok(ron::from_str(&format!(
+            "(name: {name:?}, links: [\"{ROOT}\"])"
+        ))?)
+    };
+    let child = file
+        .entities
+        .iter_mut()
+        .find(|record| record.uuid == CHILD)
+        .expect("the template has a child");
+    child.components.insert("Waypoint".into(), old("well")?);
+    fixture.prefab = PrefabAsset::try_from_scene_file(file)?;
+
+    let links = vec!["links".to_owned()];
+    let name = vec!["name".to_owned()];
+    for (patch, expected, kept) in [
+        (
+            PrefabOverride::Fields(BTreeMap::from([(links.clone(), None)])),
+            "well",
+            false,
+        ),
+        (
+            PrefabOverride::Fields(BTreeMap::from([
+                (links, Some(wire(&vec![CHILD])?)),
+                (name, Some("mill".into())),
+            ])),
+            "mill",
+            true,
+        ),
+        (PrefabOverride::Replace(old("mill")?), "mill", true),
+    ] {
+        let mut scene = Scene::new();
+        let mut instance =
+            PrefabInstance::new(INSTANCE, fixture.path.clone(), Transform::default());
+        instance.overrides =
+            BTreeMap::from([(CHILD, BTreeMap::from([("Waypoint".to_owned(), patch)]))]);
+        let root = scene.instantiate_prefab(
+            &fixture.prefab,
+            instance,
+            None,
+            &mut DeserializeContext::new(&mut fixture.assets),
+            &fixture.registry,
+        )?;
+        let point = entity(&scene, prefab_node_uuid(INSTANCE, CHILD))?;
+        let live = scene.component::<crate::Waypoint>(point);
+        assert_eq!(
+            live.map(|point| point.name.clone()).as_deref(),
+            Some(expected)
+        );
+        let uuid = scene.uuid(root).expect("the root is live");
+        let captured = scene.capture_prefab_instance(
+            uuid,
+            &SerializeContext {
+                assets: &fixture.assets,
+            },
+            &fixture.registry,
+        )?;
+        assert_eq!(!captured.overrides.is_empty(), kept);
+        assert!(!ron::to_string(&captured)?.contains("links"));
+    }
+    Ok(())
+}

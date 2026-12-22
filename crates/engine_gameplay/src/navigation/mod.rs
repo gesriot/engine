@@ -1,11 +1,11 @@
-mod graph;
+mod points;
 mod schedule;
 
 use std::{io, path::PathBuf};
 
 use thiserror::Error;
 
-pub use graph::{Route, WaypointGraph, WaypointProblem};
+pub use points::{WaypointProblem, Waypoints};
 pub use schedule::{Schedule, ScheduleEntry};
 
 #[derive(Debug, Error)]

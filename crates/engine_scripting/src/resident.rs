@@ -1,5 +1,5 @@
-//! Runtime state for authored residents. Routing is event-driven; fixed steps
-//! only advance a cursor and steer capsules along the selected path.
+//! Runtime state for authored residents. Fixed steps steer their capsules along
+//! routes over the map of the scene.
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -7,21 +7,27 @@ use std::{
     time::{Duration, Instant},
 };
 
-use engine_gameplay::{NavigationError, ResidentSave, Route, Schedule, WaypointGraph};
+use engine_gameplay::{NavigationError, ResidentSave, Schedule, Waypoints};
+use engine_navigation::Guide;
 use engine_physics::PhysicsWorld;
 use engine_scene::{Animator, Entity, Resident, Scene, Transform, Uuid};
 use glam::{Quat, Vec2, Vec3};
 use mlua::UserDataMethods;
 
-use crate::api::{EntityHandle, read_context, with_context};
+use crate::{
+    Navigation,
+    api::{EntityHandle, read_context, with_context},
+};
 
 const FADE: f32 = 0.2;
 const STUCK_SECONDS: f32 = 3.0;
 const SCHEDULE_POLL: Duration = Duration::from_millis(250);
 const TURN_RADIANS_PER_SECOND: f32 = 240.0_f32.to_radians();
+/// Somebody this far aside is passed on the other side, in meters.
+const ON_RIGHT: f32 = 0.1;
 
 pub struct ResidentSystem {
-    graph: WaypointGraph,
+    waypoints: Waypoints,
     assets_root: PathBuf,
     schedules: HashMap<String, CachedSchedule>,
     states: HashMap<Uuid, Progress>,
@@ -37,7 +43,7 @@ pub struct ResidentSystem {
 impl Default for ResidentSystem {
     fn default() -> Self {
         Self {
-            graph: WaypointGraph::default(),
+            waypoints: Waypoints::default(),
             assets_root: PathBuf::new(),
             schedules: HashMap::new(),
             states: HashMap::new(),
@@ -55,7 +61,7 @@ impl Default for ResidentSystem {
 #[derive(PartialEq, Eq)]
 enum ScheduleSource {
     Unreadable,
-    Contents { hash: u64, graph_revision: u64 },
+    Contents { hash: u64, points_revision: u64 },
 }
 
 struct CachedSchedule {
@@ -73,7 +79,7 @@ impl CachedSchedule {
         }
     }
 
-    fn refresh(&mut self, root: &Path, path: &str, graph: &WaypointGraph, now: Instant) {
+    fn refresh(&mut self, root: &Path, path: &str, waypoints: &Waypoints, now: Instant) {
         if now < self.poll_at {
             return;
         }
@@ -85,7 +91,7 @@ impl CachedSchedule {
                 source.hash(&mut hasher);
                 ScheduleSource::Contents {
                     hash: hasher.finish(),
-                    graph_revision: graph.revision(),
+                    points_revision: waypoints.revision(),
                 }
             }
             Err(_) => ScheduleSource::Unreadable,
@@ -99,7 +105,7 @@ impl CachedSchedule {
             if let Some(entry) = schedule
                 .entries()
                 .iter()
-                .find(|entry| graph.position(&entry.point).is_none())
+                .find(|entry| waypoints.position(&entry.point).is_none())
             {
                 return Err(NavigationError::Invalid(format!(
                     "unknown waypoint {:?}",
@@ -121,8 +127,7 @@ impl CachedSchedule {
 struct Progress {
     saved: ResidentSave,
     activity: Option<String>,
-    route: Option<Route>,
-    revision: Option<u64>,
+    guide: Guide,
     schedule_path: String,
     animation: Option<Entity>,
     walking: bool,
@@ -138,8 +143,7 @@ impl Progress {
         Self {
             saved,
             activity: None,
-            route: None,
-            revision: None,
+            guide: Guide::default(),
             schedule_path: String::new(),
             animation: None,
             walking: false,
@@ -151,20 +155,15 @@ impl Progress {
         }
     }
 
-    fn set_goal(&mut self, goal: &str, position: Vec3, graph: &mut WaypointGraph) {
+    fn set_goal(&mut self, goal: &str, position: Vec2) {
         self.saved.point = Some(goal.to_owned());
         self.saved.arrived = false;
-        self.replan(position, graph);
+        self.replan(position);
     }
 
-    fn replan(&mut self, position: Vec3, graph: &mut WaypointGraph) {
-        self.route = self
-            .saved
-            .point
-            .as_deref()
-            .and_then(|goal| graph.route(position, goal));
-        self.revision = Some(graph.revision());
-        self.position = xz(position);
+    fn replan(&mut self, position: Vec2) {
+        self.guide.reset();
+        self.position = position;
         self.no_progress = 0.0;
     }
 }
@@ -238,8 +237,8 @@ impl ResidentSystem {
         self.watch_files = watch;
     }
 
-    /// Cache this scene's authored graph and schedules before running scripts,
-    /// so a synchronous go_to request in on_start can already validate a route.
+    /// Cache this scene's waypoints and schedules before running scripts, so a
+    /// synchronous go_to request in on_start already knows them.
     pub fn refresh(&mut self, scene: &Scene, root: &Path) {
         self.refresh_at(scene, root, Instant::now());
     }
@@ -254,7 +253,7 @@ impl ResidentSystem {
             self.assets_root = root.to_owned();
             self.schedules.clear();
         }
-        self.graph.refresh(scene);
+        self.waypoints.refresh(scene);
         scene.visit_residents(|entity, uuid, config| {
             if scene
                 .component::<engine_scene::CharacterController>(entity)
@@ -266,11 +265,11 @@ impl ResidentSystem {
             self.actors.push((uuid, entity));
             if let Some(schedule) = self.schedules.get_mut(&config.schedule) {
                 if self.watch_files || schedule.last_good.is_none() {
-                    schedule.refresh(root, &config.schedule, &self.graph, now);
+                    schedule.refresh(root, &config.schedule, &self.waypoints, now);
                 }
             } else {
                 let mut schedule = CachedSchedule::new(now);
-                schedule.refresh(root, &config.schedule, &self.graph, now);
+                schedule.refresh(root, &config.schedule, &self.waypoints, now);
                 self.schedules.insert(config.schedule.clone(), schedule);
             }
             self.states
@@ -336,7 +335,7 @@ impl ResidentSystem {
                     state.saved.entry = Some(index);
                     state.waiting = false;
                     state.retrying = false;
-                    if snap && let Some(point) = self.graph.position(&entry.point) {
+                    if snap && let Some(point) = self.waypoints.position(&entry.point) {
                         let height = scene
                             .component::<engine_scene::CharacterController>(entity)
                             .map_or(0.0, |capsule| capsule.height * 0.5 + 0.01);
@@ -349,23 +348,19 @@ impl ResidentSystem {
                             let _ = scene.mark_physics_teleport(entity);
                             physics.set_character_move_velocity(entity, Vec2::ZERO);
                             state.saved.point = Some(entry.point.clone());
-                            state.revision = Some(self.graph.revision());
                             state.animation = find_animator(scene, entity, &mut self.ancestors);
                             arrive(state, scene, entity, uuid, &mut self.arrivals);
                         }
                         continue;
                     }
                     if target_changed || schedule_changed {
-                        state.set_goal(&entry.point, pose.position, &mut self.graph);
+                        state.set_goal(&entry.point, xz(pose.position));
                     } else if state.saved.arrived {
                         drop(config);
                         state.animation = find_animator(scene, entity, &mut self.ancestors);
                         arrive(state, scene, entity, uuid, &mut self.arrivals);
                     }
                 }
-            }
-            if !state.saved.arrived && state.revision != Some(self.graph.revision()) {
-                state.replan(pose.position, &mut self.graph);
             }
         }
     }
@@ -374,6 +369,7 @@ impl ResidentSystem {
         &mut self,
         scene: &mut Scene,
         physics: &mut PhysicsWorld,
+        navigation: &mut Navigation,
         speaker: Option<Uuid>,
         dt: f32,
     ) {
@@ -411,26 +407,27 @@ impl ResidentSystem {
             };
             let position = xz(pose.position);
             let talking = speaker == Some(uuid);
-            let direction = if talking {
+            let step = if talking {
                 state.position = position;
                 state.no_progress = 0.0;
-                None
+                Step::Stand
             } else {
-                next_direction(
+                next_step(
                     state,
-                    &mut self.graph,
-                    pose.position,
+                    &self.waypoints,
+                    navigation,
+                    scene,
+                    entity,
                     config.arrival_radius,
                     dt,
                 )
             };
-
+            let reached = matches!(step, Step::Arrived);
+            let direction = match step {
+                Step::Walk(direction) => Some(direction),
+                Step::Arrived | Step::Stand => None,
+            };
             let walking = direction.is_some();
-            let reached = !talking
-                && !state.waiting
-                && !state.saved.arrived
-                && state.route.is_some()
-                && !walking;
             if walking != state.walking && !reached {
                 let clip = if walking {
                     config.walk_clip.clone()
@@ -458,7 +455,8 @@ impl ResidentSystem {
                 .component::<Resident>(entity)
                 .map_or(0.0, |resident| resident.speed);
             let movement = direction.map_or(Vec2::ZERO, |forward| {
-                avoid(&self.peers, entity, position, radius, forward) * speed
+                let free = |at: Vec2| navigation.is_free(scene, entity, at);
+                avoid(&self.peers, entity, position, radius, forward, free) * speed
             });
             physics.set_character_move_velocity(entity, movement);
             let facing = if talking {
@@ -481,7 +479,14 @@ impl ResidentSystem {
         }
     }
 
-    fn go_to(&mut self, scene: &Scene, uuid: Uuid, point: &str) -> bool {
+    /// Return whether there is a way to the point.
+    fn go_to(
+        &mut self,
+        navigation: &mut Navigation,
+        scene: &Scene,
+        uuid: Uuid,
+        point: &str,
+    ) -> bool {
         let Some(entity) = scene.entity_by_uuid(uuid) else {
             return false;
         };
@@ -498,9 +503,15 @@ impl ResidentSystem {
         if !unchanged {
             state.waiting = false;
             state.retrying = false;
-            state.set_goal(point, position, &mut self.graph);
+            state.set_goal(point, xz(position));
         }
-        if state.saved.arrived || state.route.is_some() {
+        if state.saved.arrived
+            || self
+                .waypoints
+                .position(point)
+                .and_then(|goal| navigation.lead(&mut state.guide, scene, entity, goal))
+                .is_some()
+        {
             return true;
         }
         let reported = self.warned_goals.entry(uuid).or_default();
@@ -516,8 +527,7 @@ impl ResidentSystem {
             && !state.saved.scheduled
         {
             state.saved = ResidentSave::default();
-            state.route = None;
-            state.revision = None;
+            state.guide.reset();
             state.waiting = false;
             state.retrying = false;
         }
@@ -537,47 +547,76 @@ fn turn_towards(rotation: Quat, facing: Vec2, dt: f32) -> Quat {
     }
 }
 
-fn next_direction(
+enum Step {
+    Walk(Vec2),
+    Arrived,
+    Stand,
+}
+
+fn next_step(
     state: &mut Progress,
-    graph: &mut WaypointGraph,
-    position: Vec3,
-    radius: f32,
+    waypoints: &Waypoints,
+    navigation: &mut Navigation,
+    scene: &Scene,
+    entity: Entity,
+    arrival_radius: f32,
     dt: f32,
-) -> Option<Vec2> {
-    let origin = xz(position);
+) -> Step {
+    if state.saved.arrived {
+        return Step::Stand;
+    }
+    let goal = state.saved.point.as_deref();
+    let (Some(goal), Some(position)) = (
+        goal.and_then(|point| waypoints.position(point)),
+        scene.world_position_now(entity).map(xz),
+    ) else {
+        return Step::Stand;
+    };
     if state.waiting {
         state.no_progress += dt;
-        if state.no_progress >= STUCK_SECONDS {
-            state.waiting = false;
-            state.retrying = false;
-            state.replan(position, graph);
-        } else {
-            return None;
+        if state.no_progress < STUCK_SECONDS {
+            return Step::Stand;
         }
+        state.waiting = false;
+        state.retrying = false;
+        state.replan(position);
     }
-    let target = state.route.as_mut()?.next_target(position, radius)?;
+    let Some(heading) = navigation.lead(&mut state.guide, scene, entity, goal) else {
+        return Step::Stand;
+    };
+    if heading.left <= arrival_radius {
+        return Step::Arrived;
+    }
     // Accumulate meaningful displacement, not tiny contact jitter.
-    if state.position.distance_squared(origin) > 0.05_f32.powi(2) {
-        state.position = origin;
+    if state.position.distance_squared(position) > 0.05_f32.powi(2) {
+        state.position = position;
         state.no_progress = 0.0;
         state.retrying = false;
     } else {
         state.no_progress += dt;
         if state.no_progress >= STUCK_SECONDS {
-            state.replan(position, graph);
+            state.replan(position);
             if state.retrying {
                 state.waiting = true;
-                return None;
+                return Step::Stand;
             }
             state.retrying = true;
         }
     }
-    (xz(target) - origin).try_normalize()
+    Step::Walk(heading.direction)
 }
 
-fn avoid(peers: &[Peer], entity: Entity, position: Vec2, radius: f32, forward: Vec2) -> Vec2 {
-    // All walkers choose their own right; a head-on pair therefore chooses
-    // opposite sides. Use the strongest threat, not a sum that can oscillate.
+fn avoid(
+    peers: &[Peer],
+    entity: Entity,
+    position: Vec2,
+    radius: f32,
+    forward: Vec2,
+    mut free: impl FnMut(Vec2) -> bool,
+) -> Vec2 {
+    // All walkers choose their own right, unless the other one is there: a
+    // head-on pair always chooses opposite sides. A wall changes the choice.
+    // Use the strongest threat, not a sum that can oscillate.
     let right = Vec2::new(-forward.y, forward.x);
     let mut steer: f32 = 0.0;
     for peer in peers {
@@ -590,7 +629,15 @@ fn avoid(peers: &[Peer], entity: Entity, position: Vec2, radius: f32, forward: V
         let separation = radius + peer.radius + 0.15;
         if (0.0..1.45).contains(&ahead) && lateral.abs() < separation {
             let proximity = (1.45 - ahead) / 1.45;
-            steer = steer.max((separation + lateral) * proximity * 3.0);
+            let mut side = if lateral > ON_RIGHT { -1.0 } else { 1.0 };
+            let beside = right * (separation * side);
+            if !free(peer.position + beside) && free(peer.position - beside) {
+                side = -side;
+            }
+            let turn = (separation + lateral * side) * proximity * 3.0;
+            if turn > steer.abs() {
+                steer = turn * side;
+            }
         }
     }
     (forward + right * steer).normalize_or_zero()
@@ -661,7 +708,7 @@ fn arrive(
     uuid: Uuid,
     arrivals: &mut Vec<Arrival>,
 ) {
-    state.route = None;
+    state.guide.reset();
     state.waiting = false;
     state.walking = false;
     state.saved.arrived = true;
@@ -688,7 +735,9 @@ pub(crate) fn install<M: UserDataMethods<EntityHandle>>(methods: &mut M) {
     methods.add_method("go_to", |lua, handle, point: mlua::String| {
         let point = point.to_str()?;
         with_context(lua, |context| {
-            Ok(context.residents.go_to(&context.scene, handle.0, &point))
+            Ok(context
+                .residents
+                .go_to(&mut context.navigation, &context.scene, handle.0, &point))
         })
     });
     methods.add_method("follow_schedule", |lua, handle, ()| {
@@ -715,18 +764,31 @@ pub(crate) fn install<M: UserDataMethods<EntityHandle>>(methods: &mut M) {
 #[cfg(test)]
 mod tests {
     use anyhow::{Context, Result};
+    use engine_assets::AssetServer;
     use engine_core::logging::LogBuffer;
-    use engine_scene::{CharacterController, Waypoint};
+    use engine_scene::{CharacterController, ColliderComponent, ColliderShape, Waypoint};
     use std::fs;
     use tracing_subscriber::prelude::*;
 
     use super::*;
 
+    fn point(scene: &mut Scene, name: &str, x: f32) -> Result<Entity> {
+        let entity = scene.spawn()?;
+        scene.set_waypoint(entity, Waypoint { name: name.into() })?;
+        scene.set_transform(
+            entity,
+            Transform {
+                position: Vec3::X * x,
+                ..Default::default()
+            },
+        )?;
+        Ok(entity)
+    }
+
     #[test]
-    fn only_a_changed_goal_or_graph_replans_during_normal_scheduling() -> Result<()> {
+    fn a_route_is_kept_until_the_goal_changes_or_moves() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        fs::create_dir(temp.path().join("schedules"))?;
-        let schedule = "schedules/counter.schedule.ron";
+        let schedule = "counter.schedule.ron";
         fs::write(
             temp.path().join(schedule),
             r#"(version:1, entries:[
@@ -735,31 +797,39 @@ mod tests {
                 (at:"10:00",point:"west",activity:"evening"),
             ])"#,
         )?;
+        let assets = AssetServer::with_root(temp.path())?;
         let mut scene = Scene::new();
-        let east = scene.spawn()?;
-        let west = scene.spawn()?;
-        let east_id = scene.uuid(east).context("east UUID")?;
-        let west_id = scene.uuid(west).context("west UUID")?;
-        scene.set_waypoint(
-            east,
-            Waypoint {
-                name: "east".into(),
-                links: vec![west_id],
-            },
-        )?;
-        scene.set_waypoint(
-            west,
-            Waypoint {
-                name: "west".into(),
-                links: vec![east_id],
-            },
-        )?;
-        let pose = |position| Transform {
-            position,
-            ..Default::default()
-        };
-        scene.set_transform(east, pose(Vec3::X * 5.0))?;
+        point(&mut scene, "east", 5.0)?;
+        let west = point(&mut scene, "west", 0.0)?;
+        for (y, half_extents) in [
+            (-0.5, Vec3::new(8.0, 0.5, 8.0)),
+            (1.0, Vec3::new(0.2, 1.0, 2.0)),
+        ] {
+            let block = scene.spawn()?;
+            scene.set_transform(
+                block,
+                Transform {
+                    position: Vec3::new(2.5, y, 0.0),
+                    ..Default::default()
+                },
+            )?;
+            let shape = ColliderShape::Cuboid { half_extents };
+            scene.set_collider(
+                block,
+                ColliderComponent {
+                    shape,
+                    ..Default::default()
+                },
+            )?;
+        }
         let actor = scene.spawn()?;
+        scene.set_transform(
+            actor,
+            Transform {
+                position: Vec3::Y * 0.91,
+                ..Default::default()
+            },
+        )?;
         scene.set_character_controller(actor, CharacterController::default())?;
         scene.set_resident(
             actor,
@@ -768,19 +838,34 @@ mod tests {
                 ..Default::default()
             },
         )?;
+        let actor = scene.uuid(actor).context("resident UUID")?;
         let mut residents = ResidentSystem::default();
+        let mut navigation = Navigation::default();
+        navigation.enter(&scene, &assets);
         let mut physics = PhysicsWorld::new();
+        let mut searches = |scene: &mut Scene, hour| -> Result<_> {
+            residents.refresh(scene, temp.path());
+            residents.select_schedules(scene, &mut physics, hour, 0, false);
+            residents.steer(scene, &mut physics, &mut navigation, None, 0.01);
+            let view = residents.view(actor).context("runtime resident")?;
+            assert_eq!(view.moving, hour < 10 || navigation.explorations() > 1);
+            Ok(navigation.explorations())
+        };
         for hour in [8, 8, 9, 9] {
-            residents.refresh(&scene, temp.path());
-            residents.select_schedules(&mut scene, &mut physics, hour, 0, false);
+            assert_eq!(searches(&mut scene, hour)?, 1);
         }
-        assert_eq!(residents.graph.searches(), 1);
-        residents.select_schedules(&mut scene, &mut physics, 10, 0, false);
-        assert_eq!(residents.graph.searches(), 2);
-        scene.set_transform(west, pose(-Vec3::X))?;
-        residents.refresh(&scene, temp.path());
-        residents.select_schedules(&mut scene, &mut physics, 10, 0, false);
-        assert_eq!(residents.graph.searches(), 3);
+        // The resident already stands there.
+        assert_eq!(searches(&mut scene, 10)?, 1);
+        scene.set_transform(
+            west,
+            Transform {
+                position: Vec3::X * 4.0,
+                ..Default::default()
+            },
+        )?;
+        // An arrival is not taken back when the point moves away.
+        assert_eq!(searches(&mut scene, 8)?, 2);
+        assert_eq!(searches(&mut scene, 10)?, 3);
         Ok(())
     }
 
@@ -799,24 +884,8 @@ mod tests {
         };
         write("east", "work")?;
         let mut scene = Scene::new();
-        let east = scene.spawn()?;
-        let west = scene.spawn()?;
-        for (entity, name, other, x) in [(east, "east", west, 4.0), (west, "west", east, -4.0)] {
-            scene.set_waypoint(
-                entity,
-                Waypoint {
-                    name: name.into(),
-                    links: vec![scene.uuid(other).context("linked waypoint UUID")?],
-                },
-            )?;
-            scene.set_transform(
-                entity,
-                Transform {
-                    position: Vec3::X * x,
-                    ..Default::default()
-                },
-            )?;
-        }
+        point(&mut scene, "east", 4.0)?;
+        point(&mut scene, "west", -4.0)?;
         let mut actors = Vec::new();
         for _ in 0..2 {
             let actor = scene.spawn()?;
@@ -836,16 +905,16 @@ mod tests {
         let logs = LogBuffer::new(8);
         let subscriber = tracing_subscriber::registry().with(logs.clone());
         tracing::subscriber::with_default(subscriber, || -> Result<()> {
-            let mut check = |poll, point, activity| -> Result<_> {
+            let mut check = |poll, point, activity| -> Result<()> {
                 residents.refresh_at(&scene, temp.path(), now + poll);
                 residents.select_schedules(&mut scene, &mut physics, 8, 0, false);
                 for &actor in &actors {
                     let view = residents.view(actor).context("runtime resident")?;
                     assert_eq!((view.point, view.activity), (Some(point), Some(activity)));
                 }
-                Ok(residents.graph.searches())
+                Ok(())
             };
-            assert_eq!(check(Duration::ZERO, "east", "work")?, 2);
+            check(Duration::ZERO, "east", "work")?;
             fs::write(&path, "incomplete RON")?;
             check(SCHEDULE_POLL, "east", "work")?;
             check(SCHEDULE_POLL * 2, "east", "work")?;
@@ -860,10 +929,9 @@ mod tests {
                 "east",
                 "work",
             )?;
-            assert_eq!(check(SCHEDULE_POLL * 6, "west", "rest")?, 4);
+            check(SCHEDULE_POLL * 6, "west", "rest")?;
             write("west", "chat")?;
-            // An activity-only change reaches both residents without replanning.
-            assert_eq!(check(SCHEDULE_POLL * 7, "west", "chat")?, 4);
+            check(SCHEDULE_POLL * 7, "west", "chat")?;
             Ok(())
         })?;
         let messages = logs.snapshot();

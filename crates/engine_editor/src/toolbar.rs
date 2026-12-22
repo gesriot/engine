@@ -61,7 +61,6 @@ pub(crate) enum Action {
     CreateTerrain,
     Undo,
     Redo,
-    WaypointLink { a: Uuid, b: Uuid, linked: bool },
     Play,
     Pause,
     Stop,
@@ -467,7 +466,6 @@ impl Toolbar {
                 self.open_save_as(state, None);
                 Ok(())
             }
-            Action::WaypointLink { a, b, linked } => state.set_waypoint_link(a, b, linked),
             Action::Play => state.play(),
             Action::Pause => state.pause(),
             Action::Stop => {
@@ -584,7 +582,7 @@ fn view_menu(ui: &mut Ui, state: &EditorState, view: ViewOptions<'_>) {
     ui.checkbox(&mut settings.grid, "Grid");
     ui.checkbox(&mut settings.collider_wireframe, "Colliders");
     ui.add_enabled(edit, egui::Checkbox::new(waypoints, "Waypoints"))
-        .on_hover_text("Show route points and links in Edit.");
+        .on_hover_text("Show the named goals of residents in Edit.");
     ui.add_enabled(edit, egui::Checkbox::new(post, "Post-processing"))
         .on_hover_text("Preview the active scene camera's post-processing in Edit.");
     ui.separator();

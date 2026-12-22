@@ -6,7 +6,7 @@ use engine_game::Simulation;
 use engine_scene::{
     Animator, AudioListener, AudioSource, BoneAttachment, CharacterController, ColliderComponent,
     ComponentRegistry, DeserializeContext, MeshComponent, RenderGlobalTransform, Resident,
-    SceneFile, ScriptComponent, ScriptPropValue, Waypoint,
+    SceneFile, ScriptComponent, ScriptPropValue,
 };
 
 #[path = "../examples/support/save_demo.rs"]
@@ -73,18 +73,11 @@ fn street_and_interior_are_deterministic_and_load_with_cameras() -> Result<()> {
         }
         if path == save_demo::STREET {
             let mut waypoint_count = 0;
-            scene.visit_waypoints(|_, uuid, node, position| {
+            scene.visit_waypoints(|_, _, _, position| {
                 waypoint_count += 1;
                 assert_eq!(position.y, 0.0, "waypoints mark foot height");
-                for linked in &node.links {
-                    let neighbor = scene
-                        .entity_by_uuid(*linked)
-                        .and_then(|entity| scene.component::<Waypoint>(entity))
-                        .expect("crossing edge must lead to a waypoint");
-                    assert!(neighbor.links.contains(&uuid));
-                }
             });
-            assert_eq!(waypoint_count, 13);
+            assert_eq!(waypoint_count, 6);
             for (name, faction, material, start_time) in [
                 (
                     "Town guard",

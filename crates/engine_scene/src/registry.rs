@@ -881,7 +881,6 @@ mod tests {
             src,
             Waypoint {
                 name: "start".into(),
-                links: vec![scene.uuid(dst).expect("destination was spawned")],
             },
         )?;
         scene.set_resident(
