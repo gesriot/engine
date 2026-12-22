@@ -8,8 +8,8 @@ use engine_scene::{
 };
 use glam::{EulerRot, Vec2, Vec3};
 use mlua::{
-    AnyUserData, FromLua, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData,
-    UserDataMethods, Value,
+    AnyUserData, FromLua, Function, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData,
+    UserDataMethods, Value, Variadic,
 };
 
 use crate::{
@@ -451,12 +451,23 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
         )?;
     }
 
+    let info: Function = log.get("info")?;
+    // The usual `print` would write past the Console and the log file.
+    let print = lua.create_function(move |_, values: Variadic<Value>| {
+        let texts = values
+            .iter()
+            .map(Value::to_string)
+            .collect::<mlua::Result<Vec<_>>>()?;
+        info.call::<()>(texts.join("\t"))
+    })?;
+
     // Scripts can read common API tables, but cannot tamper with functions
     // for other instances sharing the VM.
     for table in [&scene, &input, &log] {
         table.set_readonly(true);
     }
     let globals = lua.globals();
+    globals.set("print", print)?;
     globals.set("Scene", scene)?;
     globals.set("Input", input)?;
     globals.set("Log", log)?;
@@ -797,6 +808,24 @@ mod tests {
             "#,
         )
         .exec()?;
+        Ok(())
+    }
+
+    #[test]
+    fn print_writes_a_line_of_the_log() -> Result<()> {
+        let lua = api_lua(ScriptContext::new(Scene::new()))?;
+        let logs = LogBuffer::new(4);
+        let subscriber = tracing_subscriber::registry().with(logs.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            lua.load(r#"print("at", 1.5, nil, true) print()"#).exec()
+        })?;
+        let messages = logs.snapshot();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages[0].level, tracing::Level::INFO);
+        assert!(
+            messages[0].message.contains("at\t1.5\tnil\ttrue"),
+            "{messages:?}"
+        );
         Ok(())
     }
 
