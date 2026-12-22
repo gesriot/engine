@@ -52,6 +52,13 @@ return { on_update = function(self)
     local left = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
     self.entity:set_move_velocity(dx / left * 3, dz / left * 3)
 end }"#;
+/// All walk in equal circles at the same time, so nobody touches anybody.
+const WANDERER: &str = r#"
+return { on_update = function(self, dt)
+    local angle = (self.state.angle or 0) + dt
+    self.state.angle = angle
+    self.entity:set_move_velocity(3 * math.cos(angle), 3 * math.sin(angle))
+end }"#;
 
 fn milliseconds(time: Duration) -> f32 {
     time.as_secs_f32() * 1e3
@@ -202,9 +209,17 @@ fn runner(seconds: f32) -> Vec3 {
     Vec3::ZERO
 }
 
-/// Times of the frames of the whole simulation with some more characters.
-fn frames(assets: &mut AssetServer, script: Option<&str>) -> Result<Vec<f32>> {
+/// Times of the frames of the whole simulation with some more characters. They
+/// start in rows this far apart, from this corner.
+fn frames(
+    assets: &mut AssetServer,
+    script: Option<&str>,
+    corner: Vec2,
+    apart: f32,
+) -> Result<Vec<f32>> {
     let mut scene = load(assets, SCENES[0])?;
+    let geometry = StaticColliders::collect(&scene, assets).geometry(assets);
+    let map = NavMap::build(Arc::new(geometry), Walker::default())?;
     let mut add = |name: &str, at: Vec3, script: &str, walks: bool| -> Result<()> {
         let entity = scene.spawn()?;
         scene.set_tag(entity, Tag(name.into()))?;
@@ -226,8 +241,10 @@ fn frames(assets: &mut AssetServer, script: Option<&str>) -> Result<Vec<f32>> {
     )?;
     if let Some(script) = script {
         for index in 0..CHASERS {
-            let at = Vec3::new(-3.0 + (index % 10) as f32, 0.91, 6.0 + (index / 10) as f32);
-            add("Chaser", at, script, true)?;
+            let at = corner + Vec2::new((index % 10) as f32, (index / 10) as f32) * apart;
+            let ground = map.place(Vec3::new(at.x, 30.0, at.y));
+            let feet = ground.context("a place to start")?.position;
+            add("Walker", feet + Vec3::Y * 0.91, script, true)?;
         }
     }
     let mut simulation = Simulation::new(scene);
@@ -263,7 +280,12 @@ fn main() -> Result<()> {
     let village = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/village/assets");
     let temp = tempfile::tempdir()?;
     copy(&village, temp.path())?;
-    for (name, script) in [("runner", RUNNER), ("chaser", CHASER), ("pilgrim", PILGRIM)] {
+    for (name, script) in [
+        ("runner", RUNNER),
+        ("chaser", CHASER),
+        ("pilgrim", PILGRIM),
+        ("wanderer", WANDERER),
+    ] {
         fs::write(temp.path().join(format!("scripts/{name}.luau")), script)?;
     }
     let mut assets = AssetServer::with_root(temp.path())?;
@@ -284,12 +306,24 @@ fn main() -> Result<()> {
         return Ok(());
     }
     println!("{FRAMES} frames of Alderbrook with a running target:");
-    for (what, script) in [
-        ("nobody", None),
-        ("50 walking straight", Some("scripts/pilgrim.luau")),
-        ("50 chasers", Some("scripts/chaser.luau")),
+    let (square, hills) = (Vec2::new(-3.0, 6.0), Vec2::new(40.0, 20.0));
+    for (what, script, corner, apart) in [
+        ("nobody", None, square, 1.0),
+        (
+            "50 walking apart",
+            Some("scripts/wanderer.luau"),
+            hills,
+            2.0,
+        ),
+        (
+            "50 walking straight",
+            Some("scripts/pilgrim.luau"),
+            square,
+            1.0,
+        ),
+        ("50 chasers", Some("scripts/chaser.luau"), square, 1.0),
     ] {
-        let times = frames(&mut assets, script)?;
+        let times = frames(&mut assets, script, corner, apart)?;
         println!(
             "  {what}: median {:.3} ms, 99% {:.3} ms, worst {:.3} ms",
             times[FRAMES / 2],
