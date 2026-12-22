@@ -109,6 +109,15 @@ impl CachedSchedule {
                 .iter()
                 .find(|entry| waypoints.position(&entry.point).is_none())
             {
+                // The scene of an older slot may lack a point added since then:
+                // the resident stays put for that entry and keeps the others.
+                if self.last_good.is_none() {
+                    tracing::warn!(
+                        schedule = %path, point = %entry.point,
+                        "Resident schedule names an unknown waypoint"
+                    );
+                    return Ok(schedule);
+                }
                 return Err(NavigationError::Invalid(format!(
                     "unknown waypoint {:?}",
                     entry.point
@@ -974,6 +983,50 @@ mod tests {
             3,
             "{messages:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_scene_without_a_new_waypoint_keeps_the_rest_of_the_schedule() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let schedule = "town.schedule.ron";
+        fs::write(
+            temp.path().join(schedule),
+            r#"(version:1, entries:[
+                (at:"08:00",point:"east",activity:"work"),
+                (at:"20:00",point:"added_later",activity:"rest"),
+            ])"#,
+        )?;
+        let mut scene = Scene::new();
+        point(&mut scene, "east", 4.0)?;
+        let actor = scene.spawn()?;
+        scene.set_character_controller(actor, CharacterController::default())?;
+        scene.set_resident(
+            actor,
+            Resident {
+                schedule: schedule.into(),
+                ..Default::default()
+            },
+        )?;
+        let actor = scene.uuid(actor).context("resident UUID")?;
+        let mut residents = ResidentSystem::default();
+        let mut physics = PhysicsWorld::new();
+        let logs = LogBuffer::new(8);
+        let subscriber = tracing_subscriber::registry().with(logs.clone());
+        tracing::subscriber::with_default(subscriber, || -> Result<()> {
+            for (hour, activity) in [(8, "work"), (20, "rest"), (8, "work")] {
+                residents.refresh(&scene, temp.path());
+                residents.select_schedules(&mut scene, &mut physics, hour, 0, false);
+                let view = residents.view(actor).context("runtime resident")?;
+                assert_eq!(view.activity, Some(activity));
+            }
+            Ok(())
+        })?;
+        let messages = logs.snapshot();
+        let warned = messages
+            .iter()
+            .filter(|entry| entry.message.contains("added_later"));
+        assert_eq!(warned.count(), 1, "{messages:?}");
         Ok(())
     }
 
