@@ -8503,7 +8503,7 @@
             parent: Some("00000000-0000-0000-0000-00000000820b"),
             components: {
                 "MeshComponent": {
-                    "material": "models/palette.glb#mat8",
+                    "material": "models/palette.glb#mat13",
                     "mesh": "builtin://sphere",
                 },
                 "Tag": "Hay",
@@ -8532,7 +8532,7 @@
             parent: Some("00000000-0000-0000-0000-00000000820b"),
             components: {
                 "MeshComponent": {
-                    "material": "models/palette.glb#mat8",
+                    "material": "models/palette.glb#mat13",
                     "mesh": "builtin://sphere",
                 },
                 "Tag": "Top of the hay",

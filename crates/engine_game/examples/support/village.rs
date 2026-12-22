@@ -39,6 +39,7 @@ enum Mat {
     Leaf,
     Teal,
     Lantern,
+    Hay,
 }
 use Mat::*;
 
@@ -628,8 +629,8 @@ impl<'a> Builder<'a> {
         let stack = self.entity("Haystack", Vec3::new(12.8, 0.35, -0.7))?;
         self.solid(stack, ColliderShape::Ball { radius: 0.95 })?;
         for part in [
-            self.round("Hay", [0.0, 0.0, 0.0], [1.9, 1.9, 1.9], Linen)?,
-            self.round("Top of the hay", [0.0, 0.62, 0.0], [1.3, 1.2, 1.3], Linen)?,
+            self.round("Hay", [0.0, 0.0, 0.0], [1.9, 1.9, 1.9], Hay)?,
+            self.round("Top of the hay", [0.0, 0.62, 0.0], [1.3, 1.2, 1.3], Hay)?,
             self.trim("Haystack pole", [0.0, 1.35, 0.0], [0.07, 0.5, 0.07], Oak)?,
         ] {
             self.scene.set_parent(part, Some(stack))?;
