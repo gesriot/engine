@@ -6,7 +6,9 @@ local fade = 0.18
 local turn_rate = math.rad(780) -- radians per second
 
 return {
-    on_update = function(self, dt)
+    -- `pace` scales the speed; `aims` turns the body to where the camera looks
+    -- instead of where it walks.
+    on_update = function(self, dt, pace, aims)
         local camera = self.state.move_camera
         if not camera or not camera:is_valid() then
             camera = Scene.find_by_name("Chase camera")
@@ -23,12 +25,13 @@ return {
         local length = math.max(1, math.sqrt(x * x + forward * forward))
         local c, s = math.cos(yaw), math.sin(yaw)
         -- Normalize diagonals but keep ratios and sub-unit analog motion.
-        local dx = speed * (c * x - s * forward) / length
-        local dz = speed * (-s * x - c * forward) / length
+        local dx = speed * pace * (c * x - s * forward) / length
+        local dz = speed * pace * (-s * x - c * forward) / length
         self.entity:set_move_velocity(dx, dz)
-        if dx * dx + dz * dz > 0.01 and self.entity:animation() then
+        if (aims or dx * dx + dz * dz > 0.01) and self.entity:animation() then
             local _, current = self.entity:get_rotation_euler()
-            local wanted = math.atan2(dx, dz) -- the model faces +Z
+            -- The model faces +Z, the camera looks along its -Z.
+            local wanted = if aims then yaw + math.pi else math.atan2(dx, dz)
             local delta = (wanted - current + math.pi) % (2 * math.pi) - math.pi
             local step = turn_rate * dt
             if math.abs(delta) > 0.0001 then

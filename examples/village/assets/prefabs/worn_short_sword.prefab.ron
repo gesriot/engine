@@ -1,0 +1,175 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000ad00",
+            parent: None,
+            components: {
+                "Tag": "Short sword",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ad01",
+            parent: Some("00000000-0000-0000-0000-00000000ad00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Wrapped grip",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.15,
+                        0.036,
+                        0.036,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ad02",
+            parent: Some("00000000-0000-0000-0000-00000000ad00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Brass pommel",
+                "Transform": {
+                    "position": [
+                        -0.095,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.058,
+                        0.058,
+                        0.058,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ad03",
+            parent: Some("00000000-0000-0000-0000-00000000ad00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat7",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Brass guard",
+                "Transform": {
+                    "position": [
+                        0.085,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.03,
+                        0.18,
+                        0.05,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ad04",
+            parent: Some("00000000-0000-0000-0000-00000000ad00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Worn blade",
+                "Transform": {
+                    "position": [
+                        0.36,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.53,
+                        0.062,
+                        0.016,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ad05",
+            parent: Some("00000000-0000-0000-0000-00000000ad00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat1",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Blade point",
+                "Transform": {
+                    "position": [
+                        0.625,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.38268343,
+                        0.9238795,
+                    ],
+                    "scale": [
+                        0.0438,
+                        0.0438,
+                        0.0155,
+                    ],
+                },
+            },
+        ),
+    ],
+)

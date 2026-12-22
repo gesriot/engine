@@ -1,0 +1,25 @@
+(
+    name: "village-item-club",
+    description: "village-item-club-description",
+    icon: "items/club.png",
+    world: "prefabs/club.prefab.ron",
+    stack: 1,
+    tags: ["equipment", "weapon"],
+    props: {
+        "weight": Number(1.6),
+        "damage": Number(14.0),
+        "reach": Number(1.25),
+        "speed": Number(1.0),
+        "block": Number(0.7),
+    },
+    equip: Some((
+        slot: "hand_right",
+        model: "prefabs/worn_club.prefab.ron",
+        bone: "right.hand",
+        offset: (
+            position: (-0.012, -0.055, 0.0),
+            rotation: (0.0, -0.70710677, 0.0, 0.70710677),
+            scale: (1.0, 1.0, 1.0),
+        ),
+    )),
+)

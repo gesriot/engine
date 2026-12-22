@@ -8056,5 +8056,80 @@
                 },
             },
         ),
+        (
+            uuid: "00000000-0000-0000-0000-0000000081f9",
+            parent: None,
+            components: {
+                "Animator": {
+                    "autoplay": true,
+                    "clip": "idle",
+                    "looping": true,
+                    "model": Some("models/skinned_townsfolk.glb"),
+                    "node": 52,
+                    "skin": 0,
+                    "speed": 1.0,
+                },
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.8,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
+                },
+                "Equipment": {
+                    "slots": {
+                        "hand_right": {
+                            "id": "short_sword",
+                        },
+                    },
+                },
+                "Interactable": {
+                    "enabled": false,
+                    "hint": "village-search-hint",
+                    "range": 2.4,
+                    "verb": "village-search",
+                },
+                "Inventory": {
+                    "stacks": [
+                        {
+                            "count": 1,
+                            "id": "apple",
+                        },
+                        {
+                            "count": 1,
+                            "id": "ribbon",
+                        },
+                    ],
+                },
+                "MeshComponent": {
+                    "material": "models/skinned_townsfolk.glb#mat3",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/bandit.luau",
+                },
+                "Tag": "Meadow bandit",
+                "Transform": {
+                    "position": [
+                        14.0,
+                        0.92,
+                        -4.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        -0.38268343,
+                        0.0,
+                        0.9238795,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
     ],
 )

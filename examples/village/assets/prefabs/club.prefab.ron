@@ -1,0 +1,164 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000aa00",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "club",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "club",
+                        },
+                    },
+                },
+                "Tag": "Oak club",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000aa01",
+            parent: Some("00000000-0000-0000-0000-00000000aa00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Club shaft",
+                "Transform": {
+                    "position": [
+                        0.1,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.045,
+                        0.045,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000aa02",
+            parent: Some("00000000-0000-0000-0000-00000000aa00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Club knob",
+                "Transform": {
+                    "position": [
+                        -0.11,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.065,
+                        0.065,
+                        0.065,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000aa03",
+            parent: Some("00000000-0000-0000-0000-00000000aa00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Knotty head",
+                "Transform": {
+                    "position": [
+                        0.41,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.12,
+                        0.12,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000aa04",
+            parent: Some("00000000-0000-0000-0000-00000000aa00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Iron band",
+                "Transform": {
+                    "position": [
+                        0.36,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.135,
+                        0.135,
+                    ],
+                },
+            },
+        ),
+    ],
+)

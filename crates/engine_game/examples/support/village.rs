@@ -49,6 +49,8 @@ enum DemoItem {
     StrawHat,
     Lantern,
     Satchel,
+    Club,
+    ShortSword,
 }
 
 impl DemoItem {
@@ -60,6 +62,8 @@ impl DemoItem {
             Self::StrawHat => "straw_hat",
             Self::Lantern => "lantern",
             Self::Satchel => "satchel",
+            Self::Club => "club",
+            Self::ShortSword => "short_sword",
         }
     }
 
@@ -71,6 +75,8 @@ impl DemoItem {
             Self::StrawHat => "Straw hat",
             Self::Lantern => "Traveler lantern",
             Self::Satchel => "Canvas satchel",
+            Self::Club => "Oak club",
+            Self::ShortSword => "Short sword",
         }
     }
 
@@ -346,6 +352,36 @@ impl<'a> Builder<'a> {
                     self.scene.set_parent(part, Some(root))?;
                 }
             }
+            // Weapons are held at the origin and point along +X.
+            DemoItem::Club => {
+                let shaft = self.trim("Club shaft", [0.10, 0.0, 0.0], [0.42, 0.045, 0.045], Oak)?;
+                let knob = self.round("Club knob", [-0.11, 0.0, 0.0], [0.065; 3], Oak)?;
+                let head = self.round("Knotty head", [0.41, 0.0, 0.0], [0.42, 0.12, 0.12], Oak)?;
+                let band =
+                    self.round("Iron band", [0.36, 0.0, 0.0], [0.10, 0.135, 0.135], Slate)?;
+                for part in [shaft, knob, head, band] {
+                    self.scene.set_parent(part, Some(root))?;
+                }
+            }
+            DemoItem::ShortSword => {
+                let grip = self.trim("Wrapped grip", [0.0; 3], [0.15, 0.036, 0.036], Oak)?;
+                let pommel = self.round("Brass pommel", [-0.095, 0.0, 0.0], [0.058; 3], Brass)?;
+                let guard =
+                    self.trim("Brass guard", [0.085, 0.0, 0.0], [0.03, 0.18, 0.05], Brass)?;
+                let blade =
+                    self.trim("Worn blade", [0.36, 0.0, 0.0], [0.53, 0.062, 0.016], Stone)?;
+                let point = self.trim(
+                    "Blade point",
+                    [0.625, 0.0, 0.0],
+                    [0.0438, 0.0438, 0.0155],
+                    Stone,
+                )?;
+                // An eighth of a turn.
+                self.rotate(point, Quat::from_xyzw(0.0, 0.0, 0.382_683_43, 0.923_879_5))?;
+                for part in [grip, pommel, guard, blade, point] {
+                    self.scene.set_parent(part, Some(root))?;
+                }
+            }
         }
         Ok(())
     }
@@ -391,6 +427,7 @@ impl<'a> Builder<'a> {
                     DemoItem::Ribbon.stack(2),
                     DemoItem::StrawHat.stack(1),
                     DemoItem::Satchel.stack(1),
+                    DemoItem::Club.stack(1),
                 ],
             },
         )?;
@@ -427,25 +464,7 @@ impl<'a> Builder<'a> {
         self.scene.set_interactor(player, Interactor::default())?;
         self.scene
             .set_script(player, ScriptComponent::new("scripts/player.luau"))?;
-        let townsfolk = self
-            .assets
-            .gltf_model(model)
-            .context("village character model")?;
-        let (skin, node) = (1..townsfolk.nodes().len())
-            .find_map(|node| townsfolk.skin_for_node(node).map(|skin| (skin, node)))
-            .context("village traveler bind")?;
-        self.scene.set_mesh(
-            player,
-            MeshComponent::new(
-                self.assets
-                    .mesh_handle(&format!("{TOWNSFOLK}#mesh0.0").parse()?)?,
-                self.assets
-                    .material_handle(&format!("{TOWNSFOLK}#mat2").parse()?)?,
-            ),
-        )?;
-        let mut animator = Animator::new(model, skin, node);
-        animator.clip = "idle".into();
-        self.scene.set_animator(player, animator)?;
+        self.full_height_figure(player, model, 2)?;
         self.scene.set_equipment(
             player,
             Equipment {
@@ -506,6 +525,78 @@ impl<'a> Builder<'a> {
         self.scene.set_post_process(camera, post)?;
         self.scene.set_script(camera, script)?;
         self.scene.set_audio_listener(camera, AudioListener)?;
+        Ok(())
+    }
+
+    /// The figure whose soles are at the foot of the default capsule, on the
+    /// entity of that capsule.
+    fn full_height_figure(
+        &mut self,
+        entity: Entity,
+        model: Handle<GltfModel>,
+        material: usize,
+    ) -> Result<()> {
+        let townsfolk = self
+            .assets
+            .gltf_model(model)
+            .context("village character model")?;
+        let (skin, node) = (1..townsfolk.nodes().len())
+            .find_map(|node| townsfolk.skin_for_node(node).map(|skin| (skin, node)))
+            .context("village traveler bind")?;
+        self.scene.set_mesh(
+            entity,
+            MeshComponent::new(
+                self.assets
+                    .mesh_handle(&format!("{TOWNSFOLK}#mesh0.0").parse()?)?,
+                self.assets
+                    .material_handle(&format!("{TOWNSFOLK}#mat{material}").parse()?)?,
+            ),
+        )?;
+        let mut animator = Animator::new(model, skin, node);
+        animator.clip = "idle".into();
+        self.scene.set_animator(entity, animator)?;
+        Ok(())
+    }
+
+    fn bandit(&mut self, model: Handle<GltfModel>) -> Result<()> {
+        // On the flat meadow across the bridge, away from every waypoint.
+        let bandit = self.entity("Meadow bandit", Vec3::new(14.0, 0.92, -4.0))?;
+        // Facing the bridge, an eighth of a turn from +Z.
+        self.rotate(
+            bandit,
+            Quat::from_xyzw(0.0, -0.382_683_43, 0.0, 0.923_879_5),
+        )?;
+        self.scene
+            .set_character_controller(bandit, CharacterController::default())?;
+        self.full_height_figure(bandit, model, 3)?;
+        self.scene.set_equipment(
+            bandit,
+            Equipment {
+                game: None,
+                slots: [(
+                    "hand_right".into(),
+                    EquippedItem {
+                        id: DemoItem::ShortSword.id().into(),
+                        state: None,
+                    },
+                )]
+                .into(),
+            },
+        )?;
+        self.scene.set_inventory(
+            bandit,
+            Inventory {
+                stacks: vec![DemoItem::Apple.stack(1), DemoItem::Ribbon.stack(1)],
+            },
+        )?;
+        self.interact(
+            bandit,
+            "search",
+            2.4,
+            ScriptComponent::new("scripts/bandit.luau"),
+        )?;
+        // Only the fallen can be searched.
+        self.scene.set_interactable_enabled(bandit, false)?;
         Ok(())
     }
 
@@ -1074,6 +1165,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
         )?;
     }
     b.street_caches()?;
+    b.bandit(townsfolk)?;
     b.file()
 }
 
@@ -1213,7 +1305,7 @@ fn worn_prefab(assets: &AssetServer, item: DemoItem, first: u128) -> Result<Scen
     b.file()
 }
 
-pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 11]> {
+pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 15]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
     assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
@@ -1250,6 +1342,22 @@ pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 11]> {
         (
             "prefabs/worn_satchel.prefab.ron",
             worn_prefab(&assets, DemoItem::Satchel, 0xA900)?,
+        ),
+        (
+            "prefabs/club.prefab.ron",
+            item_prefab(&assets, DemoItem::Club, 0xAA00)?,
+        ),
+        (
+            "prefabs/short_sword.prefab.ron",
+            item_prefab(&assets, DemoItem::ShortSword, 0xAB00)?,
+        ),
+        (
+            "prefabs/worn_club.prefab.ron",
+            worn_prefab(&assets, DemoItem::Club, 0xAC00)?,
+        ),
+        (
+            "prefabs/worn_short_sword.prefab.ron",
+            worn_prefab(&assets, DemoItem::ShortSword, 0xAD00)?,
         ),
     ])
 }

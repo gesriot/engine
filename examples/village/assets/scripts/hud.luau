@@ -1,7 +1,19 @@
 -- The square and the mill share a HUD, a pause menu, a journal and inventory.
+local combat = require("scripts/combat")
+
+local function health()
+    return Game.state.player_health or combat.player_health
+end
+
 local function set_paused(paused)
     Game.set_paused(paused)
     Game.set_ui_mode(if paused then "menu" else "game")
+end
+
+-- The player script reads this: a click in a panel is not a blow.
+local function set_menu(open)
+    Game.state.village_menu_open = open
+    Game.set_ui_mode(if open then "menu" else "game")
 end
 
 local function key(action)
@@ -14,6 +26,9 @@ local function hud(ui)
     counters:text(Loc.t("village-clock", {
         day = clock.day,
         time = string.format("%02d:%02d", clock.hour, clock.minute),
+    }))
+    counters:progress(health() / combat.player_health, Loc.t("village-health", {
+        health = math.ceil(health()),
     }))
     counters:text(Loc.t("village-reputation", { reputation = State.get("village.reputation") }))
     local unread = Journal.unread()
@@ -30,6 +45,13 @@ local function hud(ui)
 
     if Game.state.cue ~= nil then
         counters:text(Loc.t(Game.state.cue))
+    end
+
+    local foe = Game.state.foe
+    if foe ~= nil then
+        local panel = ui:panel("foe", "top", 300)
+        panel:progress(foe.health, Loc.t(foe.name))
+        panel:text(Loc.t("village-fight-hint", { attack = key("attack"), block = key("block") }))
     end
 
     local target = Interaction.current()
@@ -139,6 +161,12 @@ local function menu(ui)
         end
         if button(panel, "bind_interact", Loc.t("village-rebind-interact", { key = key("interact") })) then
             Settings.rebind("interact")
+        end
+        if button(panel, "bind_attack", Loc.t("village-rebind-attack", { key = key("attack") })) then
+            Settings.rebind("attack")
+        end
+        if button(panel, "bind_block", Loc.t("village-rebind-block", { key = key("block") })) then
+            Settings.rebind("block")
         end
     end
     if button(panel, "reset", Loc.t("village-reset")) then
@@ -259,7 +287,23 @@ end
 local function close_inventory()
     Game.state.village_inventory_open = nil
     Game.state.village_chest_open = nil
-    Game.set_ui_mode("game")
+    set_menu(false)
+end
+
+local function fallen_menu(self, ui)
+    -- Reading the slots once is enough: nothing saves while this is shown.
+    self.last_save = self.last_save or Game.list_saves()[1] or {}
+    local panel = ui:panel("fallen", "center", 360)
+    panel:text(Loc.t("village-fallen"))
+    local slot = self.last_save.slot
+    if slot == nil then
+        panel:text(Loc.t("village-no-save"))
+    elseif button(panel, "load-last", Loc.t("village-load-last")) then
+        Game.load(slot)
+    end
+    if button(panel, "new-game", Loc.t("village-new-game")) then
+        Game.new_game()
+    end
 end
 
 -- The engine stores the property but knows nothing about weight. Presentation
@@ -280,7 +324,11 @@ local slot_order = { "head", "hand_right", "back" }
 local function inventory_menu(ui)
     local player = Inventory.game("player")
     local owner = Scene.find_by_name("Player")
-    local chest_entity = if Game.state.village_chest_open then Scene.find_by_name("Supply chest") else nil
+    -- The supply chest or whoever is searched. Older slots only had a flag.
+    local chest_entity = Game.state.village_chest_open
+    if chest_entity == true then
+        chest_entity = Scene.find_by_name("Supply chest")
+    end
     local chest = chest_entity and chest_entity:inventory()
     local options = { columns = 4, cell_size = 52, tooltip = stack_weight }
     local player_panel = ui:panel("player-inventory", if chest then "left" else "center", 275)
@@ -308,7 +356,9 @@ local function inventory_menu(ui)
     local returned
     if chest then
         local chest_panel = ui:panel("chest-inventory", "right", 275)
-        chest_panel:text(Loc.t("village-chest-inventory"))
+        chest_panel:text(Loc.t(
+            if chest_entity == Scene.find_by_name("Supply chest") then "village-chest-inventory" else "village-body-inventory"
+        ))
         returned = chest_panel:item_grid("chest", chest, options)
     end
 
@@ -344,16 +394,25 @@ return {
                 Game.state.cue = nil
             end
         end
+        local foe = Game.state.foe
+        if foe ~= nil then
+            foe.seconds -= dt
+            if foe.seconds <= 0 then
+                Game.state.foe = nil
+            end
+        end
+        self.fallen_for = if health() > 0 then 0 else (self.fallen_for or 0) + dt
         if Input.action_just_pressed("advance_hour") then
             Clock.advance(1)
         end
-        if Input.action_just_pressed("menu") and Dialogue.current() == nil
+        if Input.action_just_pressed("menu") and Dialogue.current() == nil and health() > 0
             and not self.state.journal_open and not Game.state.village_inventory_open then
             set_paused(true)
         end
     end,
     on_ui = function(self, ui)
-        if Input.is_key_just_pressed("F5") then
+        local alive = health() > 0
+        if Input.is_key_just_pressed("F5") and alive then
             Game.save("quick", Loc.t("village-quick-label"))
         elseif Input.is_key_just_pressed("F9") then
             Game.load("quick")
@@ -369,19 +428,36 @@ return {
             return
         end
 
+        if not alive then
+            -- Whatever was open closes, and the fall is seen to its end.
+            Game.state.village_inventory_open, Game.state.village_chest_open = nil, nil
+            self.state.journal_open = false
+            if current ~= nil then
+                Dialogue.finish()
+            end
+            local fallen = (self.fallen_for or 0) > 1.6
+            set_menu(fallen)
+            if fallen then
+                fallen_menu(self, ui)
+            else
+                hud(ui)
+            end
+            return
+        end
+
         local inventory_key = Input.action_just_pressed("inventory")
         if Game.state.village_inventory_open then
             if inventory_key or Input.action_just_pressed("menu") then
                 close_inventory()
             else
-                Game.set_ui_mode("menu")
+                set_menu(true)
                 inventory_menu(ui)
             end
             return
         elseif current == nil and inventory_key then
             self.state.journal_open = false
             Game.state.village_inventory_open = true
-            Game.set_ui_mode("menu")
+            set_menu(true)
             inventory_menu(ui)
             return
         end
@@ -393,7 +469,7 @@ return {
             Dialogue.finish()
         end
         if current ~= nil or self.state.journal_open then
-            Game.set_ui_mode("menu")
+            set_menu(true)
             if current ~= nil then
                 conversation(ui, current)
                 local unread = Journal.unread()
@@ -408,7 +484,7 @@ return {
                 journal_panel(self, ui)
             end
         else
-            Game.set_ui_mode("game")
+            set_menu(false)
             hud(ui)
         end
     end,

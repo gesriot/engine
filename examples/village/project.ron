@@ -12,6 +12,8 @@
         buttons: {
             "jump": [Key("Space")],
             "interact": [Key("E")],
+            "attack": [Mouse(Left)],
+            "block": [Mouse(Right)],
             "menu": [Key("Escape")],
             "journal": [Key("Tab")],
             "inventory": [Key("I")],

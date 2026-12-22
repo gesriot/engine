@@ -1,0 +1,146 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000ac00",
+            parent: None,
+            components: {
+                "Tag": "Oak club",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ac01",
+            parent: Some("00000000-0000-0000-0000-00000000ac00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Club shaft",
+                "Transform": {
+                    "position": [
+                        0.1,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.045,
+                        0.045,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ac02",
+            parent: Some("00000000-0000-0000-0000-00000000ac00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Club knob",
+                "Transform": {
+                    "position": [
+                        -0.11,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.065,
+                        0.065,
+                        0.065,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ac03",
+            parent: Some("00000000-0000-0000-0000-00000000ac00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Knotty head",
+                "Transform": {
+                    "position": [
+                        0.41,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.42,
+                        0.12,
+                        0.12,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ac04",
+            parent: Some("00000000-0000-0000-0000-00000000ac00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Iron band",
+                "Transform": {
+                    "position": [
+                        0.36,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.1,
+                        0.135,
+                        0.135,
+                    ],
+                },
+            },
+        ),
+    ],
+)

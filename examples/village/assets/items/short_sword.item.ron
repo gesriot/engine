@@ -1,0 +1,25 @@
+(
+    name: "village-item-short-sword",
+    description: "village-item-short-sword-description",
+    icon: "items/short_sword.png",
+    world: "prefabs/short_sword.prefab.ron",
+    stack: 1,
+    tags: ["equipment", "weapon"],
+    props: {
+        "weight": Number(1.1),
+        "damage": Number(20.0),
+        "reach": Number(1.35),
+        "speed": Number(1.2),
+        "block": Number(0.5),
+    },
+    equip: Some((
+        slot: "hand_right",
+        model: "prefabs/worn_short_sword.prefab.ron",
+        bone: "right.hand",
+        offset: (
+            position: (-0.012, -0.055, 0.0),
+            rotation: (0.0, -0.70710677, 0.0, 0.70710677),
+            scale: (1.0, 1.0, 1.0),
+        ),
+    )),
+)

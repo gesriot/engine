@@ -472,7 +472,8 @@ reports an unrecognized app, verify the publisher/source before choosing
 override malware warnings; managed policy may require a signed build.
 
 In the village, use WASD and mouse to move, E to interact, Tab for the journal,
-I for inventory, and Escape for the pause menu. Start with Elin by the notice board. **F6**
+I for inventory, the mouse buttons to strike and block, and Escape for the pause
+menu. Start with Elin by the notice board. **F6**
 compares the camera's stylized look with the baseline, and **]** advances the
 clock an hour. Outside, the sun rises at 06:00 and sets at 20:30; at night,
 moonlight and warm lanterns light the street. The mill keeps its authored
@@ -580,6 +581,24 @@ Drag the hat or satchel onto its slot and back to a grid to remove it.
 Pick up a lantern from the roadside crate for the right hand. Elin has a
 different greeting when you wear the straw hat. The player's cloak has
 its own material and the walk animation follows actual movement speed.
+
+### Fighting in Alderbrook
+
+Take the oak club from the mill supply chest and drag it onto the right hand
+slot. The left mouse button strikes, also on the move; the right one holds a
+block, which weakens blows from the front and slows the step. Both are in
+**Escape** next to the other bindings. Empty hands and the lantern are a weak
+fist. A bandit with a short sword guards the meadow across the bridge: he comes
+when he sees you in front of him or when you hit him, and goes back when he
+loses you. After his fall press **E** to search him. If you fall, load the last
+save or start again. Start a new game to meet him: old slots keep their saved
+scene snapshots.
+
+All the rules are Luau. `assets/scripts/combat.luau` decides who is hit
+(in reach, in front, no wall between) and how much is left of a blow;
+`player.luau` and `bandit.luau` keep the health. A weapon is an item whose
+`props` have `damage`, `reach` in meters, `speed` of the clip, and `block`, the
+share of a blow it stops. The damage is `damage × (0.5 + skill / 100)`.
 
 ### Day and night
 

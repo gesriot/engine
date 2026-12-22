@@ -2121,6 +2121,10 @@
                             "count": 1,
                             "id": "satchel",
                         },
+                        {
+                            "count": 1,
+                            "id": "club",
+                        },
                     ],
                 },
                 "ScriptComponent": {
