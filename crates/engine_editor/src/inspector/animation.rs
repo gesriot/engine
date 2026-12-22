@@ -142,8 +142,10 @@ fn draw_preview(
     }
     ui.horizontal(|ui| {
         ui.label("Time");
+        // Rounding the value itself would count as an edit on every frame
+        // and stop the playback, so only the text is rounded.
         let slider = Slider::new(&mut time, 0.0..=duration)
-            .fixed_decimals(2)
+            .custom_formatter(|time, _| format!("{time:.2}"))
             .suffix(" s");
         if ui.add(slider).changed() {
             next = Some(AnimationPreview::Held(time));
@@ -322,4 +324,30 @@ fn draw_owner(ui: &mut Ui, state: &EditorState, entity: Uuid, selected: Uuid) ->
         }
     }
     next.filter(|candidate| *candidate != selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showing_the_preview_does_not_change_it() {
+        let markers = [ClipMarker {
+            name: "hit".into(),
+            time: 0.325,
+        }];
+        let ctx = egui::Context::default();
+        for (preview, time) in [
+            (AnimationPreview::Playing, 0.0213),
+            (AnimationPreview::Held(0.325), 0.325),
+            (AnimationPreview::Off, 0.0),
+        ] {
+            let mut next = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                next = draw_preview(ui, preview, time, 0.9, &markers);
+            });
+            output.textures_delta.clear();
+            assert!(next.is_none(), "{preview:?} became {next:?}");
+        }
+    }
 }
