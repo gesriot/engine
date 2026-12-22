@@ -1055,6 +1055,132 @@
                     },
                 },
                 "MeshComponent": {
+                    "material": "models/palette.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Front wall",
+                "Transform": {
+                    "position": [
+                        -2.53,
+                        1.6,
+                        5.52,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        3.74,
+                        3.2,
+                        0.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009122",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Front wall",
+                "Transform": {
+                    "position": [
+                        2.53,
+                        1.6,
+                        5.52,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        3.74,
+                        3.2,
+                        0.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009123",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat3",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Front wall lintel",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        2.7,
+                        5.52,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.32,
+                        1.0,
+                        0.25,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-000000009124",
+            parent: None,
+            components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
+                "MeshComponent": {
                     "material": "models/palette.glb#mat1",
                     "mesh": "builtin://cube",
                 },
@@ -1080,7 +1206,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009122",
+            uuid: "00000000-0000-0000-0000-000000009125",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1109,7 +1235,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009123",
+            uuid: "00000000-0000-0000-0000-000000009126",
             parent: None,
             components: {
                 "Interactable": {
@@ -1152,8 +1278,8 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000913f",
-            parent: Some("00000000-0000-0000-0000-000000009123"),
+            uuid: "00000000-0000-0000-0000-000000009142",
+            parent: Some("00000000-0000-0000-0000-000000009126"),
             components: {
                 "MeshComponent": {
                     "material": "models/palette.glb#mat7",
@@ -1181,8 +1307,8 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009140",
-            parent: Some("00000000-0000-0000-0000-000000009123"),
+            uuid: "00000000-0000-0000-0000-000000009143",
+            parent: Some("00000000-0000-0000-0000-000000009126"),
             components: {
                 "MeshComponent": {
                     "material": "models/palette.glb#mat2",
@@ -1210,8 +1336,8 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009141",
-            parent: Some("00000000-0000-0000-0000-000000009123"),
+            uuid: "00000000-0000-0000-0000-000000009144",
+            parent: Some("00000000-0000-0000-0000-000000009126"),
             components: {
                 "MeshComponent": {
                     "material": "models/palette.glb#mat7",
@@ -1239,7 +1365,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009124",
+            uuid: "00000000-0000-0000-0000-000000009127",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1268,7 +1394,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009125",
+            uuid: "00000000-0000-0000-0000-000000009128",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1297,7 +1423,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009126",
+            uuid: "00000000-0000-0000-0000-000000009129",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1326,7 +1452,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009127",
+            uuid: "00000000-0000-0000-0000-00000000912a",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1355,7 +1481,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009128",
+            uuid: "00000000-0000-0000-0000-00000000912b",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1384,7 +1510,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009129",
+            uuid: "00000000-0000-0000-0000-00000000912c",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1413,7 +1539,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000912a",
+            uuid: "00000000-0000-0000-0000-00000000912d",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1442,7 +1568,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000912b",
+            uuid: "00000000-0000-0000-0000-00000000912e",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1471,7 +1597,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000912c",
+            uuid: "00000000-0000-0000-0000-00000000912f",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1500,7 +1626,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000912d",
+            uuid: "00000000-0000-0000-0000-000000009130",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1529,7 +1655,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000912e",
+            uuid: "00000000-0000-0000-0000-000000009131",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1558,7 +1684,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000912f",
+            uuid: "00000000-0000-0000-0000-000000009132",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1587,7 +1713,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009130",
+            uuid: "00000000-0000-0000-0000-000000009133",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1616,7 +1742,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009131",
+            uuid: "00000000-0000-0000-0000-000000009134",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1645,7 +1771,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009132",
+            uuid: "00000000-0000-0000-0000-000000009135",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1674,7 +1800,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009133",
+            uuid: "00000000-0000-0000-0000-000000009136",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1703,7 +1829,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009134",
+            uuid: "00000000-0000-0000-0000-000000009137",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1732,7 +1858,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009135",
+            uuid: "00000000-0000-0000-0000-000000009138",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -1761,7 +1887,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009136",
+            uuid: "00000000-0000-0000-0000-000000009139",
             parent: None,
             components: {
                 "Tag": "Arrival",
@@ -1769,7 +1895,7 @@
                     "position": [
                         0.0,
                         0.92,
-                        3.63,
+                        2.2,
                     ],
                     "rotation": [
                         0.0,
@@ -1786,7 +1912,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009137",
+            uuid: "00000000-0000-0000-0000-00000000913a",
             parent: None,
             components: {
                 "Animator": {
@@ -1827,7 +1953,7 @@
                     "position": [
                         0.0,
                         0.92,
-                        3.63,
+                        2.2,
                     ],
                     "rotation": [
                         0.0,
@@ -1844,7 +1970,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000913c",
+            uuid: "00000000-0000-0000-0000-00000000913f",
             parent: None,
             components: {
                 "AudioListener": (),
@@ -1873,7 +1999,7 @@
                         },
                         "target": {
                             "kind": "Entity",
-                            "value": Some("00000000-0000-0000-0000-000000009137"),
+                            "value": Some("00000000-0000-0000-0000-00000000913a"),
                         },
                     },
                 },
@@ -1882,7 +2008,7 @@
                     "position": [
                         0.0,
                         1.984333,
-                        5.1804924,
+                        3.7504923,
                     ],
                     "rotation": [
                         -0.17364818,
@@ -1899,7 +2025,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000913d",
+            uuid: "00000000-0000-0000-0000-000000009140",
             parent: None,
             components: {
                 "LightComponent": {
@@ -1935,7 +2061,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-00000000913e",
+            uuid: "00000000-0000-0000-0000-000000009141",
             parent: None,
             components: {
                 "ScriptComponent": {
@@ -1969,7 +2095,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009142",
+            uuid: "00000000-0000-0000-0000-000000009145",
             parent: None,
             components: {
                 "Interactable": {
@@ -2022,7 +2148,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009143",
+            uuid: "00000000-0000-0000-0000-000000009146",
             parent: None,
             components: {
                 "ColliderComponent": {
@@ -2064,7 +2190,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009144",
+            uuid: "00000000-0000-0000-0000-000000009147",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -2093,7 +2219,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009145",
+            uuid: "00000000-0000-0000-0000-000000009148",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -2122,7 +2248,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009146",
+            uuid: "00000000-0000-0000-0000-000000009149",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -2151,7 +2277,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009147",
+            uuid: "00000000-0000-0000-0000-00000000914a",
             parent: None,
             components: {
                 "MeshComponent": {
@@ -2180,7 +2306,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009148",
+            uuid: "00000000-0000-0000-0000-00000000914b",
             parent: None,
             components: {
                 "LightComponent": {
@@ -2189,7 +2315,7 @@
                         0.72,
                         0.46,
                     ],
-                    "intensity": 9000.0,
+                    "intensity": 32000.0,
                     "kind": {
                         "kind": "Point",
                         "range": 11.0,
@@ -2217,7 +2343,7 @@
             },
         ),
         (
-            uuid: "00000000-0000-0000-0000-000000009149",
+            uuid: "00000000-0000-0000-0000-00000000914c",
             parent: None,
             components: {
                 "LightComponent": {
@@ -2226,7 +2352,7 @@
                         0.72,
                         0.46,
                     ],
-                    "intensity": 9000.0,
+                    "intensity": 32000.0,
                     "kind": {
                         "kind": "Point",
                         "range": 11.0,

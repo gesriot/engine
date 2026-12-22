@@ -1105,6 +1105,20 @@ fn mill(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile>
         }
     }
     b.door("Mill exit", 5.52, STREET)?;
+    for side in [-1.0, 1.0] {
+        b.block(
+            "Front wall",
+            [side * 2.53, 1.60, 5.52],
+            [3.74, 3.2, 0.25],
+            Plaster,
+        )?;
+    }
+    b.block(
+        "Front wall lintel",
+        [0.0, 2.70, 5.52],
+        [1.32, 1.0, 0.25],
+        Plaster,
+    )?;
     b.block("Workbench", [-1.65, 0.44, -1.55], [1.77, 0.88, 0.88], Stone)?;
     b.trim(
         "Workbench plank",
@@ -1157,7 +1171,8 @@ fn mill(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile>
             Oak,
         )?;
     }
-    let start = Vec3::new(0.0, 0.92, 3.63);
+    // Far enough from the door for the whole camera arm inside the room.
+    let start = Vec3::new(0.0, 0.92, 2.2);
     b.player(townsfolk, start, start, true)?;
     b.sun_and_ui("house", None)?;
     b.item_geometry(weight, DemoItem::Counterweight)?;
@@ -1171,7 +1186,7 @@ fn mill(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFile>
             LightComponent {
                 kind: LightKind::Point { range: 11.0 },
                 color: Vec3::new(1.0, 0.72, 0.46),
-                intensity: 9_000.0,
+                intensity: 32_000.0,
             },
         )?;
     }

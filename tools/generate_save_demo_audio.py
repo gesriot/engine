@@ -34,25 +34,39 @@ def write_wave(path, duration, signal):
         stream.writeframes(samples.tobytes())
 
 
+MEASURE = 2.0
+CROSSFADE = 0.35
+
+
 def write_track(path, chords, serial):
-    # Notes bloom and decay over each two-second measure. The last note
-    # reaches zero at the loop boundary; no crossfade is baked into the file.
+    # Every note is placed on a circle as long as the track, so what still
+    # sounds at the end continues at the start and the loop has no gap.
+    length = len(chords) * MEASURE
+
     def score(t):
-        measure = int(t / 2)
-        phase = t - measure * 2
-        root, third, fifth = chords[measure]
-        pad = math.sin(math.pi * phase / 2) ** 2 * (
-            0.10 * sine(root / 2, phase)
-            + 0.055 * sine(third, phase)
-            + 0.06 * sine(fifth, phase)
-        )
-        beat = int(phase / 0.5)
-        age = phase - beat * 0.5
-        note = (root, fifth, third, fifth * 2)[beat]
-        pluck = 0.2 * math.sin(math.pi * age / 0.5) ** 2 * math.exp(-7 * age) * (
-            sine(note, age) + 0.18 * sine(2 * note, age)
-        )
-        return pad + pluck
+        value = 0
+        for measure, (root, third, fifth) in enumerate(chords):
+            # Neighbouring chords overlap; their weights add up to one.
+            age = (t - measure * MEASURE + CROSSFADE) % length
+            if age < MEASURE + 2 * CROSSFADE:
+                rise = min(1, age / (2 * CROSSFADE))
+                fall = min(1, (MEASURE + 2 * CROSSFADE - age) / (2 * CROSSFADE))
+                weight = math.sin(math.pi / 2 * min(rise, fall)) ** 2
+                value += weight * (
+                    0.075 * sine(root / 2, age)
+                    + 0.04 * sine(third, age)
+                    + 0.045 * sine(fifth, age)
+                )
+            for beat, pitch in enumerate((root, fifth, third, fifth * 2)):
+                # A soft attack, then a tail that rings into the next beats.
+                age = (t - measure * MEASURE - beat * 0.5) % length
+                if age < 1.6:
+                    envelope = min(1, age / 0.012) * math.exp(-3.2 * age) * (1 - age / 1.6)
+                    value += 0.12 * envelope * (sine(pitch, age) + 0.18 * sine(2 * pitch, age))
+        # The engine's Vorbis decoder drops the last 5 ms of every repeat. Fade
+        # just before them, so the cut is silent; the next note hides the dip.
+        seam = min(1, t / 0.004, max(0, length - 0.006 - t) / 0.008)
+        return 0.7 * seam * value
 
     with tempfile.TemporaryDirectory() as directory:
         wav = Path(directory) / "track.wav"
