@@ -65,6 +65,16 @@ fn standard_camera_sweeps_its_radius_and_eases_back_after_occlusion() -> Result<
     )?;
     let camera = Fixture::camera(&mut scene, target_id)?;
     let camera_id = scene.uuid(camera).context("camera fixture UUID")?;
+    // Someone close behind the target is not a wall for the camera.
+    let stranger = scene.spawn()?;
+    scene.set_character_controller(stranger, CharacterController::default())?;
+    scene.set_transform(
+        stranger,
+        Transform {
+            position: Vec3::Z * 0.8,
+            ..Default::default()
+        },
+    )?;
     let wall = scene.spawn()?;
     scene.set_collider(wall, ColliderComponent::default())?;
     scene.set_transform(

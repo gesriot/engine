@@ -320,7 +320,10 @@ end
 `Scene.overlap_sphere(x, y, z, radius[, exclude])` lists every entity with a solid
 collider in the sphere as `{ entity, distance }`, from the nearest surface to the
 farthest. `Scene.raycast` and `Scene.sphere_cast` take the same optional last
-argument to leave one entity out.
+argument to leave one entity out, or a table:
+`{ exclude = self.entity, characters = false }` also passes through every
+character. The standard third-person camera does so, and nobody who walks behind
+the player moves it.
 
 Messages carry the same values as `Game.state` and arrive in order at the frame
 boundary, next to `on_equipment_changed`. What a handler sends arrives at the

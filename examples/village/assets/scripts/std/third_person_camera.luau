@@ -35,7 +35,8 @@ return {
         self.state.pitch, self.state.yaw = pitch, yaw
 
         -- Y-up; the camera's local forward is -Z. Sweep from the visible
-        -- target toward the desired camera center, excluding its collider.
+        -- target toward the desired camera center. Only the scenery is in
+        -- the way: a character behind the target must not move the camera.
         local cos_pitch = math.cos(pitch)
         local bx = math.sin(yaw) * cos_pitch
         local by = -math.sin(pitch)
@@ -51,7 +52,8 @@ return {
             -- clipping still affects only the actual arm length below.
             self.state.zoom_offset = wanted - self.props.distance
         end
-        local hit = Scene.sphere_cast(x, shoulder, z, bx, by, bz, camera_radius, wanted, target)
+        local hit = Scene.sphere_cast(x, shoulder, z, bx, by, bz, camera_radius, wanted,
+            { exclude = target, characters = false })
         local limit = if hit then math.max(0, hit.distance - wall_clearance) else wanted
 
         -- Clamp immediately when occluded; easing is only for the outward

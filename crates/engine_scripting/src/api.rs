@@ -8,7 +8,8 @@ use engine_scene::{
 };
 use glam::{EulerRot, Vec2, Vec3};
 use mlua::{
-    AnyUserData, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods,
+    AnyUserData, FromLua, IntoLuaMulti, Lua, MetaMethod, MultiValue, Table, UserData,
+    UserDataMethods, Value,
 };
 
 use crate::{
@@ -490,11 +491,51 @@ fn install_terrain_api(lua: &Lua) -> mlua::Result<()> {
     lua.globals().set("Terrain", terrain)
 }
 
-type RayArguments = (f32, f32, f32, f32, f32, f32, f32, Option<AnyUserData>);
+/// The last argument of a cast: one entity to pass through, or a table
+/// `{ exclude = entity, characters = false }`.
+struct CastFilter {
+    exclude: Option<Uuid>,
+    characters: bool,
+}
+
+impl FromLua for CastFilter {
+    fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
+        let mut filter = Self {
+            exclude: None,
+            characters: true,
+        };
+        let Value::Table(options) = value else {
+            filter.exclude = excluded_uuid(Option::from_lua(value, lua)?)?;
+            return Ok(filter);
+        };
+        for pair in options.pairs::<mlua::String, Value>() {
+            let (key, value) = pair?;
+            match key.to_str()?.as_ref() {
+                "exclude" => filter.exclude = excluded_uuid(Option::from_lua(value, lua)?)?,
+                "characters" => filter.characters = bool::from_lua(value, lua)?,
+                key => {
+                    return Err(mlua::Error::runtime(format!(
+                        "unknown cast option {key:?}; expected exclude or characters"
+                    )));
+                }
+            }
+        }
+        Ok(filter)
+    }
+}
+
+impl CastFilter {
+    fn accepts(&self, context: &ScriptContext, entity: Entity) -> bool {
+        (self.exclude.is_none() || context.scene.uuid(entity) != self.exclude)
+            && (self.characters || context.physics.character_motion(entity).is_none())
+    }
+}
+
+type RayArguments = (f32, f32, f32, f32, f32, f32, f32, CastFilter);
 
 fn raycast(
     lua: &Lua,
-    (ox, oy, oz, dx, dy, dz, max_dist, exclude): RayArguments,
+    (ox, oy, oz, dx, dy, dz, max_dist, filter): RayArguments,
 ) -> mlua::Result<Option<Table>> {
     let origin = Vec3::new(ox, oy, oz);
     let direction = Vec3::new(dx, dy, dz);
@@ -503,14 +544,12 @@ fn raycast(
             "raycast requires finite arguments and a nonnegative maximum distance".into(),
         ));
     }
-    let exclude = excluded_uuid(exclude)?;
     // Copy the hit/UUID out of app_data before creating any Lua values.
     let hit = read_context(lua, |ctx| {
-        let excluded = exclude.and_then(|uuid| ctx.scene.entity_by_uuid(uuid));
         Ok(ctx
             .physics
             .raycast_where(origin, direction, max_dist, |entity, _| {
-                Some(entity) != excluded
+                filter.accepts(ctx, entity)
             })
             .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
     })?;
@@ -518,11 +557,11 @@ fn raycast(
         .transpose()
 }
 
-type SphereCastArguments = (f32, f32, f32, f32, f32, f32, f32, f32, Option<AnyUserData>);
+type SphereCastArguments = (f32, f32, f32, f32, f32, f32, f32, f32, CastFilter);
 
 fn sphere_cast(
     lua: &Lua,
-    (ox, oy, oz, dx, dy, dz, radius, max_dist, exclude): SphereCastArguments,
+    (ox, oy, oz, dx, dy, dz, radius, max_dist, filter): SphereCastArguments,
 ) -> mlua::Result<Option<Table>> {
     let origin = Vec3::new(ox, oy, oz);
     let direction = Vec3::new(dx, dy, dz);
@@ -537,12 +576,12 @@ fn sphere_cast(
             "sphere_cast requires finite arguments, positive radius and nonnegative maximum distance",
         ));
     }
-    let exclude = excluded_uuid(exclude)?;
     let hit = read_context(lua, |ctx| {
-        let excluded = exclude.and_then(|uuid| ctx.scene.entity_by_uuid(uuid));
         Ok(ctx
             .physics
-            .sphere_cast(origin, direction, radius, max_dist, excluded)
+            .sphere_cast(origin, direction, radius, max_dist, |entity| {
+                filter.accepts(ctx, entity)
+            })
             .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
     })?;
     hit.map(|(hit, uuid)| hit_table(lua, hit, EntityHandle(uuid)))

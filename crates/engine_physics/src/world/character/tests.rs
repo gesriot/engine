@@ -227,7 +227,7 @@ fn sphere_cast_detects_wall_radius_and_ignores_the_subject_and_sensors() -> Resu
     f.physics.sync_in(&mut f.scene, &f.assets)?;
     let hit = f
         .physics
-        .sphere_cast(Vec3::Y, Vec3::Z, 0.25, 4.0, Some(f.character))
+        .sphere_cast(Vec3::Y, Vec3::Z, 0.25, 4.0, |entity| entity != f.character)
         .context("camera sphere hits the wall")?;
     assert_eq!(hit.entity, wall);
     assert!(hit.normal.abs_diff_eq(Vec3::NEG_Z, 1e-5), "{hit:?}");
@@ -235,7 +235,7 @@ fn sphere_cast_detects_wall_radius_and_ignores_the_subject_and_sensors() -> Resu
     assert!(hit.position.abs_diff_eq(Vec3::new(0.0, 1.0, 2.65), 0.001));
     let overlap = f
         .physics
-        .sphere_cast(Vec3::Y, Vec3::Z, 0.25, 4.0, None)
+        .sphere_cast(Vec3::Y, Vec3::Z, 0.25, 4.0, |_| true)
         .context("initial overlap")?;
     assert_eq!(overlap.entity, f.character);
     assert_eq!(overlap.distance, 0.0);

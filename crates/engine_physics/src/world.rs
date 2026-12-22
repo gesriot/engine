@@ -697,15 +697,16 @@ impl PhysicsWorld {
         result
     }
 
-    /// Sweep a sphere against solid colliders. The hit position is its center,
-    /// not the witness point; starting inside a solid reports distance zero.
+    /// Sweep a sphere against the accepted solid colliders. The hit position is
+    /// its center, not the witness point; starting inside a solid reports
+    /// distance zero.
     pub fn sphere_cast(
         &self,
         origin: Vec3,
         dir: Vec3,
         radius: f32,
         max_dist: f32,
-        excluded: Option<Entity>,
+        accept: impl Fn(Entity) -> bool,
     ) -> Option<RayHit> {
         if !origin.is_finite()
             || !max_dist.is_finite()
@@ -727,7 +728,7 @@ impl PhysicsWorld {
             let Some(identity) = self.collider_entities.get(&handle) else {
                 continue;
             };
-            if collider.is_sensor() || Some(identity.entity) == excluded {
+            if collider.is_sensor() || !accept(identity.entity) {
                 continue;
             }
             let Some(pose) = self.collider_pose(collider) else {

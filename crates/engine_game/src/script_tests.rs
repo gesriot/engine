@@ -632,6 +632,58 @@ fn script_overlap_lists_solid_entities_and_a_ray_can_leave_one_out() -> Result<(
 }
 
 #[test]
+fn script_casts_can_pass_through_every_character() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let mut solid = |name: &str, x: f32, character: bool| -> Result<Entity> {
+        let entity = scene.spawn()?;
+        scene.set_tag(entity, Tag(name.into()))?;
+        scene.set_transform(
+            entity,
+            Transform {
+                position: Vec3::X * x,
+                ..Default::default()
+            },
+        )?;
+        if character {
+            scene.set_character_controller(entity, Default::default())?;
+        } else {
+            scene.set_collider(entity, ColliderComponent::default())?;
+        }
+        Ok(entity)
+    };
+    let hero = solid("Hero", 0.0, false)?;
+    solid("Walker", 2.0, true)?;
+    solid("Wall", 4.0, false)?;
+    let uuid = fixture.attach(
+        &mut scene,
+        hero,
+        "hero",
+        r#"
+        return { on_update = function(self)
+            local walker, wall = Scene.find_by_name("Walker"), Scene.find_by_name("Wall")
+            local function first(options)
+                local hit = Scene.raycast(0, 0, 0, 1, 0, 0, 9, options)
+                local swept = Scene.sphere_cast(0, 0, 0, 1, 0, 0, 0.2, 9, options)
+                assert(hit.entity == swept.entity)
+                return hit.entity
+            end
+            assert(first() == self.entity and first(self.entity) == walker)
+            assert(first({ exclude = self.entity }) == walker)
+            assert(first({ characters = false }) == self.entity)
+            assert(first({ exclude = self.entity, characters = false }) == wall)
+            assert(not pcall(first, { character = false }))
+            self.entity:set_position(0, 7, 0)
+        end }"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    sim.tick(Duration::from_millis(1), &fixture.assets)?;
+    assert!(!sim.is_script_faulted(uuid));
+    assert_eq!(position(&sim, hero)?.y, 7.0, "the hook passed");
+    Ok(())
+}
+
+#[test]
 fn script_collision_exit_keeps_the_removed_contact_identity_as_a_stale_handle() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut scene = Scene::new();
