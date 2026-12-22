@@ -68,16 +68,17 @@ impl GameUi {
             size,
             origin_pixels,
             encoder,
+            input,
         } = frame;
         let mut raw = self.native.take_egui_input(window);
-        raw.focused = window.has_focus();
+        raw.focused = input && window.has_focus();
         let ppp = window.scale_factor() as f32;
         let viewport = egui::Rect::from_min_size(
             (origin_pixels / ppp).to_pos2(),
             egui::vec2(size[0] as f32, size[1] as f32) / ppp,
         );
         engine_ui_egui::localize_input(&mut raw, viewport);
-        let accepts_input = window.has_focus() && (game.mode == GameUiMode::Menu || self.keyboard);
+        let accepts_input = raw.focused && (game.mode == GameUiMode::Menu || self.keyboard);
         let engine_ui_egui::UiOutput {
             mut output,
             events,
@@ -103,11 +104,12 @@ impl GameUi {
             ime.rect = native_rect(ime.rect);
             ime.cursor_rect = native_rect(ime.cursor_rect);
         }
-        self.native.handle_platform_output_with_event_loop(
-            window,
-            event_loop,
-            std::mem::take(&mut output.platform_output),
-        );
+        let platform_output = std::mem::take(&mut output.platform_output);
+        // Without input the cursor and the clipboard belong to the editor.
+        if input {
+            self.native
+                .handle_platform_output_with_event_loop(window, event_loop, platform_output);
+        }
         paint_overlay(
             &gpu.device,
             &gpu.queue,
@@ -193,6 +195,8 @@ pub(crate) struct Overlay<'a> {
     pub(crate) size: [u32; 2],
     pub(crate) origin_pixels: egui::Vec2,
     pub(crate) encoder: &'a mut wgpu::CommandEncoder,
+    /// Whether the mouse and keyboard belong to the game.
+    pub(crate) input: bool,
 }
 
 pub(crate) fn log_report(report: &engine_localization::ProjectUiReport) {

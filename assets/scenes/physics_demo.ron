@@ -416,6 +416,37 @@
             },
         ),
         (
+            uuid: "00000000-0000-0000-0000-00000000000b",
+            parent: None,
+            components: {
+                "CameraComponent": {
+                    "ev100": 9.7,
+                    "far": 1000.0,
+                    "near": 0.1,
+                    "vertical_fov": 1.0471976,
+                },
+                "Tag": "Camera",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        5.0,
+                        9.5,
+                    ],
+                    "rotation": [
+                        -0.2084599,
+                        0.0,
+                        0.0,
+                        0.9780309,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
             uuid: "00000000-0000-0000-0000-000000000008",
             parent: None,
             components: {

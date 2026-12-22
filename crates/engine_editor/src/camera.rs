@@ -70,6 +70,20 @@ impl EditorCamera {
     }
 }
 
+/// The Scene view of a running game may fly anywhere. Puts the camera of Edit
+/// aside while the game runs and brings it back after Stop.
+pub(crate) fn keep_for_edit(
+    camera: &mut EditorCamera,
+    kept: &mut Option<EditorCamera>,
+    editing: bool,
+) {
+    if editing {
+        *camera = kept.take().unwrap_or(*camera);
+    } else {
+        kept.get_or_insert(*camera);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum CameraDrag {
     Orbit {
@@ -200,6 +214,25 @@ mod tests {
 
     fn vector_near(left: Vec3, right: Vec3) {
         assert!(left.abs_diff_eq(right, 1e-5), "{left:?} != {right:?}");
+    }
+
+    #[test]
+    fn stop_returns_the_camera_that_play_was_started_with() {
+        let edit = EditorCamera::default();
+        let flown = EditorCamera {
+            position: Vec3::ONE,
+            ..edit
+        };
+        let (mut camera, mut kept) = (edit, None);
+        keep_for_edit(&mut camera, &mut kept, false);
+        camera = flown;
+        keep_for_edit(&mut camera, &mut kept, false);
+        assert_eq!(camera, flown);
+        keep_for_edit(&mut camera, &mut kept, true);
+        assert_eq!(camera, edit);
+        camera = flown;
+        keep_for_edit(&mut camera, &mut kept, true);
+        assert_eq!(camera, flown, "Edit moves its camera freely");
     }
 
     #[test]

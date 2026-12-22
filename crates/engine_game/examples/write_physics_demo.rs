@@ -4,8 +4,8 @@ use std::path::Path;
 
 use engine_assets::AssetServer;
 use engine_scene::{
-    CharacterController, ColliderComponent, ColliderShape, ComponentRegistry, Entity,
-    LightComponent, MeshComponent, RigidBodyComponent, RigidBodyKind, Scene, SceneFile,
+    CameraComponent, CharacterController, ColliderComponent, ColliderShape, ComponentRegistry,
+    Entity, LightComponent, MeshComponent, RigidBodyComponent, RigidBodyKind, Scene, SceneFile,
     ScriptComponent, SerializeContext, Tag, Transform, Uuid,
 };
 use glam::{Quat, Vec3};
@@ -136,6 +136,19 @@ fn main() -> anyhow::Result<()> {
     )?;
     scene.set_mesh(visual, MeshComponent::new(sphere, material))?;
     scene.set_parent(visual, Some(player))?;
+
+    // Looks straight down -Z, where W moves the player.
+    let camera = demo_entity(
+        &mut scene,
+        11,
+        "Camera",
+        Transform {
+            position: Vec3::new(0.0, 5.0, 9.5),
+            rotation: Quat::from_rotation_x(-0.42),
+            ..Default::default()
+        },
+    )?;
+    scene.set_camera(camera, CameraComponent::default())?;
 
     let light = demo_entity(
         &mut scene,

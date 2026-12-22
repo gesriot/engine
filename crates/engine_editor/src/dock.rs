@@ -55,6 +55,14 @@ impl Tab {
     }
 }
 
+/// What the viewport shows while a game runs or is paused.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PlayView {
+    #[default]
+    Game,
+    Scene,
+}
+
 pub struct EditorDock {
     state: DockState<Tab>,
     hierarchy: Hierarchy,
@@ -64,6 +72,7 @@ pub struct EditorDock {
     show_waypoints: bool,
     preview_post: bool,
     navigation: PointerNavigation,
+    play_view: PlayView,
     game_capture: bool,
     render_stats: RenderStats,
     stats_panel: StatsPanel,
@@ -76,7 +85,8 @@ pub struct EditorDock {
 pub struct ViewportInput {
     pub pixels: [u32; 2],
     pub(crate) rect: Option<Rect>,
-    pub game_focus: bool,
+    /// The viewport shows the game's own camera and HUD.
+    pub(crate) game_view: bool,
     pub(crate) capture_requested: bool,
     pub navigation: NavigationFrame,
     pub pick_uv: Option<Vec2>,
@@ -99,7 +109,7 @@ impl ViewportInput {
             Self {
                 pixels: pass.pixels,
                 rect: pass.rect,
-                game_focus: pass.game_focus,
+                game_view: pass.game_view,
                 ..*self
             }
         };
@@ -318,6 +328,7 @@ impl Default for EditorDock {
             show_waypoints: false,
             preview_post: false,
             navigation: PointerNavigation::default(),
+            play_view: PlayView::default(),
             game_capture: false,
             render_stats: RenderStats::default(),
             stats_panel: StatsPanel::default(),
@@ -474,6 +485,18 @@ impl EditorDock {
                 )
             })
             .inner;
+        if editor.mode() == EditorMode::Edit {
+            // Every Play starts with the game itself.
+            self.play_view = PlayView::Game;
+        }
+        let game_camera = editor.simulation().is_some_and(|simulation| {
+            crate::game_camera::camera_with_preference(
+                simulation.scene(),
+                1.0,
+                simulation.preferred_camera(),
+            )
+            .is_ok()
+        });
         let mut viewer = Viewer {
             viewport_texture,
             input: ViewportInput::default(),
@@ -485,6 +508,8 @@ impl EditorDock {
             camera,
             max_target_dimension,
             flying,
+            play_view: &mut self.play_view,
+            game_camera,
             game_capture: self.game_capture,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             navigation: &mut self.navigation,
@@ -583,7 +608,6 @@ impl EditorDock {
             viewer.editor.finish_terrain_stroke();
             viewer.navigation.cancel();
             viewer.input.navigation = NavigationFrame::default();
-            viewer.input.game_focus = false;
             viewer.input.capture_requested = false;
             viewer.input.pick_uv = None;
             viewer.input.pick_waypoint = None;
@@ -650,6 +674,8 @@ struct Viewer<'a> {
     max_target_dimension: u32,
     flying: bool,
     input_allowed: bool,
+    play_view: &'a mut PlayView,
+    game_camera: bool,
     game_capture: bool,
     navigation: &'a mut PointerNavigation,
     show_waypoints: bool,
@@ -681,6 +707,92 @@ impl Viewer<'_> {
         }
         self.editor.items.open(self.editor.assets.root(), address);
         self.focus_item = true;
+    }
+
+    fn game_view(&self) -> bool {
+        self.editor.mode() != EditorMode::Edit
+            && self.game_camera
+            && *self.play_view == PlayView::Game
+    }
+
+    /// The picture belongs to the game: no camera gestures, picking or
+    /// handles. A click hands over the mouse and keyboard.
+    fn game_viewport(&mut self, response: &egui::Response) {
+        self.navigation.cancel();
+        if let Err(error) = self.gizmo.suspend(self.editor) {
+            tracing::error!(%error, "Could not finish gizmo edit");
+        }
+        if response.clicked_by(PointerButton::Primary) && self.input_allowed {
+            response.request_focus();
+            self.input.capture_requested = self.editor.mode() == EditorMode::Play;
+        }
+    }
+
+    /// Tools for the selection on the left, numbers about the frame on the right.
+    fn viewport_header(&mut self, ui: &mut Ui) -> (bool, Option<crate::toolbar::Action>) {
+        ui.horizontal_wrapped(|ui| {
+            let running = self.editor.mode() != EditorMode::Edit;
+            if running {
+                self.play_view_switch(ui);
+            }
+            let game_view = self.game_view();
+            let brush_mode = terrain::controls(ui, self.editor);
+            if !brush_mode && !game_view {
+                self.gizmo.controls(ui);
+            }
+            let link = crate::waypoints::toolbar_controls(ui, self.editor);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak("?").on_hover_text(
+                    "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse or Alt + Shift + left mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: click the Game view to control it, Shift+Esc or Shift+F1 returns the mouse",
+                );
+                let stats = self.stats;
+                ui.weak(format!("{} draws", stats.draw_calls)).on_hover_text(format!(
+                    "Visible meshes: {}\nScene draws: {}\nShadow draws: {}",
+                    stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
+                ));
+                if game_view && self.editor.mode() == EditorMode::Play {
+                    ui.weak(if self.game_capture {
+                        "Shift+Esc releases the mouse"
+                    } else {
+                        "Click the view to play"
+                    });
+                } else if running && !self.game_camera {
+                    ui.weak("No game camera")
+                        .on_hover_text("Add a camera to the scene to see the game here.");
+                }
+            });
+            (brush_mode, link)
+        })
+        .inner
+    }
+
+    fn play_view_switch(&mut self, ui: &mut Ui) {
+        ui.add_enabled_ui(!self.game_capture, |ui| {
+            let mut shown = if self.game_view() {
+                PlayView::Game
+            } else {
+                PlayView::Scene
+            };
+            ui.add_enabled_ui(self.game_camera, |ui| {
+                if ui
+                    .selectable_value(&mut shown, PlayView::Game, "Game")
+                    .on_hover_text("The camera and HUD of the game.")
+                    .clicked()
+                {
+                    *self.play_view = PlayView::Game;
+                }
+            });
+            if ui
+                .selectable_value(&mut shown, PlayView::Scene, "Scene")
+                .on_hover_text("The camera of the editor, selection and handles.")
+                .clicked()
+            {
+                *self.play_view = PlayView::Scene;
+            }
+        });
+        if !self.game_view() {
+            ui.separator();
+        }
     }
 }
 
@@ -816,14 +928,14 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        let (brush_mode, link) =
-            viewport_header(ui, self.stats, self.gizmo, self.editor, self.game_capture);
+        let (brush_mode, link) = self.viewport_header(ui);
         if let Some(link) = link {
             self.editor.queue_document(link);
         }
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::click());
         self.input.rect = Some(rect);
+        self.input.game_view = self.game_view();
         self.input.pixels = pixel_size(rect, ui.ctx().pixels_per_point());
         if self.input.pixels.contains(&0) {
             return;
@@ -835,9 +947,8 @@ impl TabViewer for Viewer<'_> {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
-        if self.game_capture {
-            self.input.game_focus = self.input_allowed && self.editor.mode() == EditorMode::Play;
-            return;
+        if self.input.game_view {
+            return self.game_viewport(&response);
         }
         let clicked = response.clicked_by(PointerButton::Primary);
         let waypoint_overlay = self.show_waypoints && self.editor.mode() == EditorMode::Edit;
@@ -948,14 +1059,6 @@ impl TabViewer for Viewer<'_> {
             }
             false
         };
-        self.input.game_focus =
-            response.has_focus() && !self.gizmo.dragging() && !self.input.navigation.blocked;
-        self.input.capture_requested = clicked
-            && self.input_allowed
-            && !blocked
-            && !reserved
-            && !secondary_down
-            && self.editor.mode() == EditorMode::Play;
         if clicked
             && self.input_allowed
             && !brush_mode
@@ -970,41 +1073,6 @@ impl TabViewer for Viewer<'_> {
             self.input.pick_toggle = ui.input(|input| input.modifiers.command);
         }
     }
-}
-
-/// Tools for the selection on the left, numbers about the frame on the right.
-fn viewport_header(
-    ui: &mut Ui,
-    stats: RenderStats,
-    gizmo: &mut ViewportGizmo,
-    state: &mut EditorState,
-    game_capture: bool,
-) -> (bool, Option<crate::toolbar::Action>) {
-    ui.horizontal_wrapped(|ui| {
-        let brush_mode = terrain::controls(ui, state);
-        if !brush_mode {
-            gizmo.controls(ui);
-        }
-        let link = crate::waypoints::toolbar_controls(ui, state);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.weak("?").on_hover_text(
-                "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse or Alt + Shift + left mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: Shift+Esc or Shift+F1 returns control to the editor",
-            );
-            ui.weak(format!("{} draws", stats.draw_calls)).on_hover_text(format!(
-                "Visible meshes: {}\nScene draws: {}\nShadow draws: {}",
-                stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
-            ));
-            if state.mode() == EditorMode::Play {
-                ui.weak(if game_capture {
-                    "Shift+Esc releases the mouse"
-                } else {
-                    "Click the view to play"
-                });
-            }
-        });
-        (brush_mode, link)
-    })
-    .inner
 }
 
 fn save_shortcut(ctx: &egui::Context) -> bool {
@@ -1821,7 +1889,7 @@ mod tests {
                 .mode,
             DragMode::Orbit
         );
-        assert!(!start.game_focus && !gizmo_drag);
+        assert!(!gizmo_drag);
         assert_eq!(count, 1);
         let (drag, _, count, gizmo_drag) = step(vec![Event::PointerMoved(hierarchy), undo()], ctrl);
         let drag = drag
@@ -1868,7 +1936,7 @@ mod tests {
             Modifiers::NONE,
         );
         assert!(release.pick_uv.is_none());
-        assert!(release.navigation.blocked && !release.game_focus && !gizmo_drag);
+        assert!(release.navigation.blocked && !gizmo_drag);
         assert_eq!(selected, selection);
         assert_eq!(count, 1);
         // Undo has not been consumed by a UI mutation; it is available again
@@ -1960,59 +2028,163 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn play_only_captures_a_viewport_click_and_separates_camera_gestures() -> anyhow::Result<()> {
-        use egui::{Event, Modifiers, pos2, vec2};
+    /// Draws the whole dock and finds texts and buttons in it.
+    struct Screen {
+        dock: EditorDock,
+        state: EditorState,
+        ctx: egui::Context,
+    }
 
-        let mut dock = EditorDock::default();
-        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
-        state.play()?;
-        let ctx = egui::Context::default();
-        let mut step = |events, capture| {
-            dock.set_game_capture(capture);
+    impl Screen {
+        fn new(state: EditorState) -> Self {
+            Self {
+                dock: EditorDock::default(),
+                state,
+                ctx: egui::Context::default(),
+            }
+        }
+
+        fn playing(camera: bool) -> anyhow::Result<Self> {
+            let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+            if camera {
+                let entity = state.scene_mut().spawn()?;
+                state
+                    .scene_mut()
+                    .set_camera(entity, engine_scene::CameraComponent::default())?;
+            }
+            state.play()?;
+            state.update_scene(Duration::ZERO, &mut Default::default())?;
+            Ok(Self::new(state))
+        }
+
+        fn step(&mut self, events: Vec<Event>) -> (ViewportInput, Vec<(String, Pos2)>) {
             let mut input = ViewportInput::default();
-            ctx.run_ui(
+            let output = self.ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1366.0, 768.0))),
                     events,
                     ..Default::default()
                 },
                 |ui| {
-                    input = dock.show(
+                    input = self.dock.show(
                         ui,
                         TextureId::User(3),
-                        &mut state,
+                        &mut self.state,
                         false,
                         EditorCamera::default(),
                         8192,
                     )
                 },
-            )
-            .drop_without_applying_deltas();
-            input
-        };
-        let button = |pos, button, pressed| Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        let hierarchy = pos2(50.0, 180.0);
-        let viewport = pos2(475.0, 235.0);
-        step(vec![], false);
-        for (pos, wanted) in [(hierarchy, false), (viewport, true)] {
-            step(vec![Event::PointerMoved(pos)], false);
-            assert!(
-                !step(vec![button(pos, PointerButton::Primary, true)], false).capture_requested
             );
-            assert_eq!(
-                step(vec![button(pos, PointerButton::Primary, false)], false).capture_requested,
-                wanted
-            );
+            let texts = output
+                .shapes
+                .iter()
+                .filter_map(|paint| match &paint.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_owned(),
+                        text.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            output.drop_without_applying_deltas();
+            (input, texts)
         }
-        let captured = step(vec![button(viewport, PointerButton::Secondary, true)], true);
-        assert!(captured.game_focus);
-        assert!(!captured.navigation.start_flight && captured.pick_uv.is_none());
+
+        fn click(&mut self, pos: Pos2) -> ViewportInput {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.step(vec![Event::PointerMoved(pos)]);
+            assert!(!self.step(vec![button(true)]).0.capture_requested);
+            self.step(vec![button(false)]).0
+        }
+
+        fn click_text(&mut self, label: &str) -> anyhow::Result<()> {
+            let (_, texts) = self.step(vec![]);
+            let found = texts.into_iter().find(|(text, _)| text == label);
+            self.click(
+                found
+                    .ok_or_else(|| anyhow::anyhow!("{label} is not drawn"))?
+                    .1,
+            );
+            Ok(())
+        }
+
+        fn shows(&mut self, label: &str) -> bool {
+            self.step(vec![]).1.iter().any(|(text, _)| text == label)
+        }
+    }
+
+    const IN_VIEWPORT: Pos2 = Pos2::new(660.0, 320.0);
+    const IN_HIERARCHY: Pos2 = Pos2::new(50.0, 420.0);
+
+    #[test]
+    fn play_shows_the_game_and_only_a_click_on_it_hands_over_the_input() -> anyhow::Result<()> {
+        let mut play = Screen::playing(true)?;
+        assert!(play.step(vec![]).0.game_view, "no click is needed");
+        assert!(play.shows("Click the view to play") && !play.shows("Move"));
+        assert!(!play.click(IN_HIERARCHY).capture_requested);
+        let clicked = play.click(IN_VIEWPORT);
+        assert!(clicked.capture_requested && clicked.pick_uv.is_none());
+
+        play.dock.set_game_capture(true);
+        assert!(play.shows("Shift+Esc releases the mouse"));
+        let secondary = Event::PointerButton {
+            pos: IN_VIEWPORT,
+            button: PointerButton::Secondary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (captured, _) = play.step(vec![secondary]);
+        assert!(captured.game_view && !captured.navigation.start_flight);
+
+        // The released mouse and a pause both leave the game on screen.
+        play.dock.set_game_capture(false);
+        assert!(play.step(vec![]).0.game_view);
+        play.state.pause()?;
+        assert!(play.step(vec![]).0.game_view);
+        assert!(!play.click(IN_VIEWPORT).capture_requested);
+        Ok(())
+    }
+
+    #[test]
+    fn the_scene_view_of_a_running_game_selects_and_never_captures() -> anyhow::Result<()> {
+        let mut play = Screen::playing(true)?;
+        play.click_text("Scene")?;
+        assert!(play.shows("Move"));
+        for paused in [false, true] {
+            if paused {
+                play.state.pause()?;
+            }
+            let clicked = play.click(IN_VIEWPORT);
+            assert!(!clicked.game_view && !clicked.capture_requested);
+            assert!(clicked.pick_uv.is_some());
+        }
+        play.click_text("Game")?;
+        assert!(play.step(vec![]).0.game_view);
+
+        // The choice lasts until Stop.
+        play.click_text("Scene")?;
+        play.state.stop();
+        assert!(!play.step(vec![]).0.game_view && !play.shows("Game"));
+        play.state.play()?;
+        play.state
+            .update_scene(Duration::ZERO, &mut Default::default())?;
+        assert!(play.step(vec![]).0.game_view);
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_without_a_camera_shows_the_scene_and_says_so() -> anyhow::Result<()> {
+        let mut play = Screen::playing(false)?;
+        assert!(play.shows("No game camera") && play.shows("Move"));
+        let clicked = play.click(IN_VIEWPORT);
+        assert!(!clicked.game_view && !clicked.capture_requested);
+        assert!(clicked.pick_uv.is_some());
         Ok(())
     }
 

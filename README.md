@@ -67,7 +67,8 @@ A development launch from the checkout’s `target/` opens the engine demo proje
 - Undo with Ctrl+Z (Cmd+Z on macOS). Redo with Ctrl+Y or Ctrl+Shift+Z (Cmd equivalents on macOS).
 - **File → Save Scene As…** takes a path under the project’s asset root (usually `assets/`), such as `scenes/untitled.ron`. To reopen it, double-click the file in **Asset Browser**. If the current scene has changes, the editor offers to save them first.
 - Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.
-- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, open `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **View → Colliders** to inspect the collision shapes. Click **Viewport** to focus the demo, then use WASD and Space. Luau files under the project asset root hot reload in Play; edit the acceleration in `player.luau` to try it.
+- **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, open `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **View → Colliders** to inspect the collision shapes. Luau files under the project asset root hot reload in Play; edit the acceleration in `player.luau` to try it.
+- During Play and Pause, **Viewport** shows the camera and HUD of the game. Click it to give the game the mouse and keyboard; **Shift+Esc** or **Shift+F1** takes them back and leaves the game on screen. Switch **Game / Scene** above the picture to fly around with the editor camera, select and move objects while the game runs. A scene without a camera shows the Scene view. **Stop** puts the editor camera back where it was.
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
@@ -114,7 +115,7 @@ actions: (
 ),
 ```
 
-The runtime captures the mouse while focused. Use the menu binding (Escape by default) to release it, then click the window to capture again. In Editor Play, click the Viewport to capture and press Escape to return to editor controls. Losing focus clears held inputs in both hosts.
+The runtime captures the mouse while focused. Use the menu binding (Escape by default) to release it, then click the window to capture again. In Editor Play, click the Viewport to capture and press Shift+Esc to return to editor controls. Losing focus clears held inputs in both hosts.
 
 ### Standalone demo
 

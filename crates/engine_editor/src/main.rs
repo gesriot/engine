@@ -86,6 +86,8 @@ struct EditorWindow {
     viewport_texture: egui::TextureId,
     dock: EditorDock,
     camera: EditorCamera,
+    /// Where Stop returns the camera.
+    edit_camera: Option<EditorCamera>,
     navigation_pivot: Option<Vec3>,
     last_pivot_distance: f32,
     last_pick_frame: Option<PickFrame>,
@@ -94,6 +96,8 @@ struct EditorWindow {
     gameplay_input: InputState<Key>,
     gameplay_cursor: game_input::GameCursor,
     game_ui: game_ui::GameUi,
+    /// The mouse and keyboard belong to the game. The viewport shows the game
+    /// without this too.
     play_focused: bool,
     viewport_rect: Option<egui::Rect>,
     pointer_pixels: Option<egui::Pos2>,
@@ -225,6 +229,7 @@ impl EditorWindow {
             viewport_texture,
             dock: EditorDock::default(),
             camera: EditorCamera::default(),
+            edit_camera: None,
             navigation_pivot: None,
             last_pivot_distance: camera::default_pivot_distance(),
             last_pick_frame: None,
@@ -311,6 +316,7 @@ impl EditorWindow {
         self.keys.release_all();
         self.shift_down = false;
         self.camera = EditorCamera::default();
+        self.edit_camera = None;
         self.last_pivot_distance = camera::default_pivot_distance();
         self.last_pick_frame = None;
         self.viewport_rect = None;
@@ -585,11 +591,12 @@ impl EditorWindow {
         if viewport_visible && interaction.navigation.start_flight {
             self.start_flight();
         }
+        if interaction.game_view {
+            self.cancel_navigation();
+        }
         if viewport_visible
-            && (self.play_focused || interaction.game_focus)
+            && interaction.game_view
             && self.focused
-            && !self.flying
-            && !interaction.navigation.blocked
             && state.mode() == EditorMode::Play
         {
             if interaction.capture_requested {
@@ -652,7 +659,9 @@ impl EditorWindow {
                 tracing::warn!(%path, "No surface or ground under the prefab drop");
             }
         }
-        self.advance_camera(interaction, state, max_dimension);
+        if !interaction.game_view {
+            self.advance_camera(interaction, state, max_dimension);
+        }
         if interaction.placement.drop
             && let Err(error) = state.drop_selection_to_surfaces()
         {
@@ -689,6 +698,11 @@ impl EditorWindow {
                 Default::default()
             });
         self.gameplay_input.end_frame();
+        camera::keep_for_edit(
+            &mut self.camera,
+            &mut self.edit_camera,
+            state.mode() == EditorMode::Edit,
+        );
         if state.mode() != EditorMode::Play {
             self.reset_gameplay_focus();
         } else {
@@ -746,8 +760,8 @@ impl EditorWindow {
         let (render_stats, render_timings) = if viewport_visible {
             let [width, height] = self.viewport.size();
             let aspect = width as f32 / height as f32;
-            let game_camera = self
-                .play_focused
+            let game_camera = interaction
+                .game_view
                 .then(|| {
                     game_camera::camera_with_preference(
                         state.scene(),
@@ -815,7 +829,7 @@ impl EditorWindow {
                     },
                 );
             }
-            if self.play_focused
+            if game_camera.is_some()
                 && let Some(rect) = self.viewport_rect
                 && let Some(simulation) = state.simulation_mut()
             {
@@ -828,6 +842,7 @@ impl EditorWindow {
                         size: [width, height],
                         origin_pixels: rect.min.to_vec2() * self.egui_ctx.pixels_per_point(),
                         encoder: &mut encoder,
+                        input: self.play_focused,
                     },
                     simulation.presentation_mut(),
                 );

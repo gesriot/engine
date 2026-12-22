@@ -488,6 +488,7 @@ impl GameWindow {
                     size: [width, height],
                     origin_pixels: egui::Vec2::ZERO,
                     encoder: &mut encoder,
+                    input: true,
                 },
                 game.presentation_mut(),
             );
