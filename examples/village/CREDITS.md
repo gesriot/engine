@@ -5,7 +5,7 @@ No content from a private game is used.
 
 | Art or audio | Source | License |
 |---|---|---|
-| Village and mill geometry, palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/engine_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Village and mill geometry (with the meadow fence and the haystack), palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/engine_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/terrains/` and `assets/models/terrain_layers.glb` | Original procedural height and weight maps, tiled albedo/normal/ORM textures, and decorative brook geometry. Source: `tools/generate_village_terrain.py`; no third-party textures. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | Item prefab geometry and `assets/items/*.png` | Original work for this example. Prefabs come from `crates/engine_game/examples/support/village.rs`; PNGs use the editor's Generate Icon renderer. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations (idle, walk, strike, block, flinch and fall) and cloth palettes, derived from the engine's public example pack with dedicated traveler and bandit palettes and mesh binding. The moments in `skinned_townsfolk.markers.ron` were set by hand. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
@@ -33,7 +33,8 @@ Elin's special greeting.
 
 The oak club is in the same chest: put it in the right hand, strike with the left
 mouse button and hold the right one to block. The bandit across the bridge carries
-a short sword; after he falls, search him with E.
+a short sword and comes around the meadow fence through its gate; after he falls,
+search him with E.
 
 To regenerate checked-in geometry, from the repository root:
 
