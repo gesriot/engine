@@ -184,6 +184,7 @@ impl<'a> Builder<'a> {
                 verb: format!("village-{key}"),
                 hint: format!("village-{key}-hint"),
                 range,
+                ..Default::default()
             },
         )?;
         self.scene.set_script(entity, script)?;

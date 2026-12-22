@@ -12,7 +12,7 @@ use mlua::{
 };
 
 use crate::{
-    commands::{CommandBuffer, Mutation, PhysicsChange, PoseChange},
+    commands::{CommandBuffer, Mutation, PhysicsChange, PoseChange, Switch},
     game::GameApi,
 };
 
@@ -313,6 +313,14 @@ impl UserData for EntityHandle {
                 )
             })
         });
+        for (name, switch) in [
+            ("set_character_enabled", Switch::Character),
+            ("set_interactable", Switch::Interactable),
+        ] {
+            methods.add_method(name, move |lua, handle, on: bool| {
+                with_context(lua, |ctx| ctx.mutate(*handle, Mutation::Enable(switch, on)))
+            });
+        }
         methods.add_method("is_grounded", |lua, handle, ()| {
             read_context(lua, |ctx| {
                 Ok(ctx

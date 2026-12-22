@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use engine_assets::AssetServer;
 use engine_scene::{
-    BakedColliderShape, CharacterController, ColliderComponent, Entity, PhysicsTeleport,
+    BakedColliderShape, BodyOwner, CharacterController, ColliderComponent, Entity, PhysicsTeleport,
     PreviousTransform, RigidBodyComponent, RigidBodyKind, Scene, Transform, Uuid,
 };
 use glam::Vec3;
@@ -170,14 +170,14 @@ impl PhysicsWorld {
         self.sync_characters(scene);
         self.sync_terrains(scene, assets);
         scene.visit_physics_bodies_mut(
-            |entity, config, transform, previous, teleport, _dirty, has_parent| {
-                if has_parent {
+            |entity, config, transform, previous, teleport, _dirty, owner| {
+                if owner == BodyOwner::Parent {
                     self.warn_once(
                         entity,
                         Warning::NonrootBody,
                         "RigidBody on a nonroot entity is ignored",
                     );
-                } else if self.characters.contains_key(&entity) {
+                } else if owner == BodyOwner::Character {
                     self.warn_once(
                         entity,
                         Warning::CharacterOverridesBody,
@@ -542,8 +542,8 @@ impl PhysicsWorld {
 
     pub fn sync_out(&mut self, scene: &mut Scene) {
         self.sync_characters_out(scene);
-        scene.visit_physics_bodies_mut(|entity, config, transform, _, _, dirty, has_parent| {
-            if has_parent || config.kind != RigidBodyKind::Dynamic {
+        scene.visit_physics_bodies_mut(|entity, config, transform, _, _, dirty, owner| {
+            if owner != BodyOwner::Body || config.kind != RigidBodyKind::Dynamic {
                 return;
             }
             if let Some(state) = self.body_states.get(&entity)

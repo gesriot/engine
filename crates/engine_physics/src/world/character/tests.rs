@@ -264,3 +264,43 @@ fn controller_does_not_use_visual_scale_and_cleans_up_its_collider() -> Result<(
     assert!(f.physics.character_motion(f.character).is_none());
     Ok(())
 }
+
+#[test]
+fn disabled_controller_has_no_capsule_and_stays_until_it_is_enabled() -> Result<()> {
+    let mut f = Fixture::new(Vec3::Y * 0.94, Default::default())?;
+    f.ground()?;
+    // Neither of these may take over while the controller is off.
+    f.scene
+        .set_rigid_body(f.character, RigidBodyComponent::default())?;
+    f.scene
+        .set_collider(f.character, ColliderComponent::default())?;
+    f.tick(20)?;
+    assert_eq!(f.physics.collider_count(), 2);
+    let (above, down) = (Vec3::Y * 5.0, Vec3::NEG_Y);
+    let first = |f: &Fixture| f.physics.raycast(above, down, 9.0).map(|hit| hit.entity);
+    assert_eq!(first(&f), Some(f.character));
+    f.walk_x(3.0);
+    f.tick(5)?;
+
+    f.scene.set_character_enabled(f.character, false)?;
+    f.scene.set_transform(
+        f.character,
+        Transform {
+            position: Vec3::Y * 3.0,
+            ..Default::default()
+        },
+    )?;
+    f.tick(20)?;
+    assert_eq!(f.position(f.character)?, Vec3::Y * 3.0);
+    assert_eq!(f.physics.collider_count(), 1);
+    assert_ne!(first(&f), Some(f.character));
+    assert!(f.physics.character_motion(f.character).is_none());
+    assert!(!f.physics.set_character_move_velocity(f.character, Vec2::X));
+
+    f.scene.set_character_enabled(f.character, true)?;
+    f.tick(80)?;
+    assert!(f.grounded());
+    let position = f.position(f.character)?;
+    assert!(position.abs_diff_eq(Vec3::Y * 0.91, 0.002), "{position:?}");
+    Ok(())
+}

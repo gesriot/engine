@@ -16,6 +16,8 @@ pub enum SceneError {
     SiblingIndex { index: usize, len: usize },
     #[error("required component {0} cannot be removed")]
     RequiredComponent(&'static str),
+    #[error("entity {0:?} has no {1}")]
+    MissingComponent(Entity, &'static str),
     #[error("no asset path for the {0} handle")]
     UnmappedAssetHandle(&'static str),
     #[error("environment intensity must be finite and nonnegative, got {0}")]

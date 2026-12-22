@@ -6,6 +6,9 @@ use crate::SceneError;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CharacterController {
+    /// Without it the character has no capsule and stays where it is.
+    #[serde(skip_serializing_if = "crate::is_true")]
+    pub enabled: bool,
     pub radius: f32,
     /// Total height, including both hemispheres.
     pub height: f32,
@@ -24,6 +27,7 @@ pub struct CharacterController {
 impl Default for CharacterController {
     fn default() -> Self {
         Self {
+            enabled: true,
             radius: 0.3,
             height: 1.8,
             step_height: 0.3,

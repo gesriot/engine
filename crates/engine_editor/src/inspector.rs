@@ -597,7 +597,7 @@ fn draw_interactable(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result
     let fields = cache
         .as_mut()
         .expect("the selected Interactable has editable key fields");
-    let mut changed = false;
+    let mut changed = ui.checkbox(&mut value.enabled, "Enabled").changed();
     for (name, draft, committed) in [
         ("Verb key", &mut fields.verb, &mut value.verb),
         ("Hint key", &mut fields.hint, &mut value.hint),
@@ -1132,6 +1132,7 @@ fn draw_character_controller(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -
         .context("registered CharacterController is present")?;
     let before = controller;
     let mut edit = Edit::default();
+    ui.checkbox(&mut controller.enabled, "Enabled");
     let mut slope = controller.max_slope_angle.to_degrees();
     for (label, value, speed) in [
         ("Radius (m)", &mut controller.radius, 0.01),

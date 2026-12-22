@@ -97,6 +97,7 @@ impl Demo<'_> {
                 verb: "save-demo-open-door".into(),
                 hint: "save-demo-open-door-hint".into(),
                 range: 1.8,
+                ..Default::default()
             },
         )?;
         let mut script = ScriptComponent::new("scripts/save_demo_door.luau");
@@ -277,6 +278,7 @@ impl Demo<'_> {
                 verb: "save-demo-talk".into(),
                 hint: "save-demo-talk-hint".into(),
                 range: 2.2,
+                ..Default::default()
             },
         )?;
         let mut script = ScriptComponent::new("scripts/save_demo_townsfolk.luau");
@@ -341,6 +343,7 @@ impl Demo<'_> {
                 verb: "save-demo-read".into(),
                 hint: "save-demo-read-hint".into(),
                 range: 1.7,
+                ..Default::default()
             },
         )?;
         self.scene
@@ -546,6 +549,7 @@ fn house(assets: &AssetServer) -> Result<SceneFile> {
             verb: "save-demo-take-token".into(),
             hint: "save-demo-take-token-hint".into(),
             range: 1.7,
+            ..Default::default()
         },
     )?;
     demo.scene

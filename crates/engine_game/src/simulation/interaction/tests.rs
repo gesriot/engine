@@ -92,6 +92,11 @@ fn cone_visibility_reach_and_uuid_determine_interaction() -> Result<()> {
     scene.despawn_recursive(wall)?;
     physics.sync_in(&mut scene, &assets)?;
     assert_eq!(target(&scene, &physics), scene.uuid(hidden));
+    // A disabled one gives its place to the next best.
+    scene.set_interactable_enabled(hidden, false)?;
+    assert_eq!(target(&scene, &physics), scene.uuid(left));
+    scene.set_interactable_enabled(hidden, true)?;
+    assert_eq!(target(&scene, &physics), scene.uuid(hidden));
     Ok(())
 }
 

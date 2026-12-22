@@ -1253,6 +1253,61 @@ mod tests {
     }
 
     #[test]
+    fn disabled_components_round_trip_and_enabled_ones_keep_the_old_format()
+    -> Result<(), SceneError> {
+        use crate::SceneFile;
+
+        let mut assets = AssetServer::new()?;
+        let registry = ComponentRegistry::new();
+        let mut scene = Scene::new();
+        let entity = scene.spawn()?;
+        assert!(matches!(
+            scene.set_character_enabled(entity, false),
+            Err(SceneError::MissingComponent(_, "CharacterController"))
+        ));
+        assert!(matches!(
+            scene.set_interactable_enabled(entity, false),
+            Err(SceneError::MissingComponent(_, "Interactable"))
+        ));
+        scene.set_character_controller(entity, CharacterController::default())?;
+        scene.set_interactable(entity, Interactable::default())?;
+        let write = |scene: &Scene, assets: &AssetServer| {
+            SceneFile::from_scene(scene, &SerializeContext { assets }, &registry)?.to_ron()
+        };
+        let capsules = |scene: &Scene| {
+            let mut count = 0;
+            scene.visit_render_colliders(|_, _, _| count += 1);
+            count
+        };
+        let enabled = write(&scene, &assets)?;
+        assert!(!enabled.contains("enabled"), "{enabled}");
+        assert_eq!(capsules(&scene), 1);
+        scene.set_character_enabled(entity, false)?;
+        scene.set_interactable_enabled(entity, false)?;
+        assert_eq!(capsules(&scene), 0);
+
+        let disabled = write(&scene, &assets)?;
+        let mut loaded = SceneFile::from_ron(&disabled)?
+            .into_scene(&mut DeserializeContext::new(&mut assets), &registry)?;
+        let entity = loaded.roots()[0];
+        assert!(
+            loaded
+                .component::<CharacterController>(entity)
+                .is_some_and(|controller| !controller.enabled)
+        );
+        assert!(
+            loaded
+                .component::<Interactable>(entity)
+                .is_some_and(|target| !target.enabled)
+        );
+        assert_eq!(write(&loaded, &assets)?, disabled);
+        loaded.set_character_enabled(entity, true)?;
+        loaded.set_interactable_enabled(entity, true)?;
+        assert_eq!(write(&loaded, &assets)?, enabled);
+        Ok(())
+    }
+
+    #[test]
     fn unresolved_collider_mesh_round_trips_but_cannot_bake_placeholder_geometry()
     -> Result<(), SceneError> {
         let mut assets = AssetServer::new()?;

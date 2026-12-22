@@ -52,7 +52,15 @@ impl PhysicsChange {
 pub(crate) enum Mutation {
     Pose(PoseChange),
     Physics(PhysicsChange),
+    Enable(Switch, bool),
     Destroy,
+}
+
+/// Components that a script can switch off without removing them.
+#[derive(Clone, Copy)]
+pub(crate) enum Switch {
+    Character,
+    Interactable,
 }
 
 impl Mutation {
@@ -60,7 +68,7 @@ impl Mutation {
         match self {
             Self::Pose(pose) => pose.value().is_finite(),
             Self::Physics(physics) => physics.is_finite(),
-            Self::Destroy => true,
+            Self::Enable(..) | Self::Destroy => true,
         }
     }
 
@@ -73,6 +81,8 @@ impl Mutation {
             Self::Physics(PhysicsChange::Velocity(_)) => "set_linear_velocity",
             Self::Physics(PhysicsChange::CharacterVelocity(_)) => "set_move_velocity",
             Self::Physics(PhysicsChange::CharacterJump(_)) => "jump",
+            Self::Enable(Switch::Character, _) => "set_character_enabled",
+            Self::Enable(Switch::Interactable, _) => "set_interactable",
             Self::Destroy => "destroy",
         }
     }
@@ -192,6 +202,9 @@ impl CommandBuffer {
             }
             return Ok(());
         }
+        if let (Some(entity), Mutation::Enable(switch, on)) = (existing, action) {
+            return set_enabled(scene, entity, switch, on);
+        }
         self.pending.push(Pending::Mutate {
             uuid,
             action,
@@ -275,6 +288,13 @@ impl CommandBuffer {
                                 self.physics.push((uuid, action));
                                 Ok(())
                             }
+                            // Queued only for an entity that did not exist yet.
+                            Mutation::Enable(switch, on) => {
+                                if let Err(error) = set_enabled(scene, entity, switch, on) {
+                                    tracing::warn!(%error, "ignored {}", action.name());
+                                }
+                                Ok(())
+                            }
                             Mutation::Destroy => scene.despawn_recursive(entity),
                         }
                     } else {
@@ -349,6 +369,18 @@ fn spawn_world_item(
     }
     scene.propagate_edits_after_interpolation(&[entity]);
     Ok(())
+}
+
+fn set_enabled(
+    scene: &mut Scene,
+    entity: Entity,
+    switch: Switch,
+    on: bool,
+) -> Result<(), SceneError> {
+    match switch {
+        Switch::Character => scene.set_character_enabled(entity, on),
+        Switch::Interactable => scene.set_interactable_enabled(entity, on),
+    }
 }
 
 fn set_pose(

@@ -8,6 +8,15 @@ use crate::{
 
 use super::Scene;
 
+/// What moves an entity with a RigidBody. A character keeps its entity even
+/// while its controller is disabled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BodyOwner {
+    Body,
+    Parent,
+    Character,
+}
+
 impl Scene {
     pub fn set_rigid_body(
         &mut self,
@@ -69,6 +78,18 @@ impl Scene {
             .map_err(|_| SceneError::NoSuchEntity(entity))
     }
 
+    pub fn set_character_enabled(
+        &mut self,
+        entity: Entity,
+        enabled: bool,
+    ) -> Result<(), SceneError> {
+        self.world
+            .query_one_mut::<&mut CharacterController>(entity)
+            .map_err(|_| SceneError::MissingComponent(entity, "CharacterController"))?
+            .enabled = enabled;
+        Ok(())
+    }
+
     pub(crate) fn remove_character_controller(&mut self, entity: Entity) -> Result<(), SceneError> {
         self.check_entity(entity)?;
         if self.component::<CharacterController>(entity).is_some() {
@@ -88,7 +109,8 @@ impl Scene {
             .expect("physics actors are always stored with previous transform and teleport flag");
     }
 
-    /// Character capsules are world-up and have no parent transform.
+    /// Enabled controllers. Their capsules are world-up and have no parent
+    /// transform.
     pub fn visit_character_controllers(
         &self,
         mut visit: impl FnMut(Entity, &CharacterController, bool),
@@ -98,7 +120,9 @@ impl Scene {
             .query::<(Entity, &CharacterController, Option<&Parent>)>()
             .iter()
         {
-            visit(entity, controller, parent.is_some());
+            if controller.enabled {
+                visit(entity, controller, parent.is_some());
+            }
         }
     }
 
@@ -125,6 +149,9 @@ impl Scene {
                 Option<&Parent>,
             )>()
         {
+            if !controller.enabled {
+                continue;
+            }
             visit(
                 entity,
                 controller,
@@ -170,27 +197,29 @@ impl Scene {
             &mut PreviousTransform,
             &mut PhysicsTeleport,
             &mut TransformDirty,
-            bool,
+            BodyOwner,
         ),
     ) {
-        for (entity, body, transform, previous, teleport, dirty, parent) in self.world.query_mut::<(
-            Entity,
-            &RigidBodyComponent,
-            &mut Transform,
-            &mut PreviousTransform,
-            &mut PhysicsTeleport,
-            &mut TransformDirty,
-            Option<&Parent>,
-        )>() {
-            visit(
-                entity,
-                body,
-                transform,
-                previous,
-                teleport,
-                dirty,
-                parent.is_some(),
-            );
+        for (entity, body, transform, previous, teleport, dirty, parent, controller) in
+            self.world.query_mut::<(
+                Entity,
+                &RigidBodyComponent,
+                &mut Transform,
+                &mut PreviousTransform,
+                &mut PhysicsTeleport,
+                &mut TransformDirty,
+                Option<&Parent>,
+                Option<&CharacterController>,
+            )>()
+        {
+            let owner = if parent.is_some() {
+                BodyOwner::Parent
+            } else if controller.is_some() {
+                BodyOwner::Character
+            } else {
+                BodyOwner::Body
+            };
+            visit(entity, body, transform, previous, teleport, dirty, owner);
         }
     }
 
@@ -256,7 +285,7 @@ impl Scene {
             )>()
             .iter()
         {
-            if parent.is_some() {
+            if parent.is_some() || !controller.enabled {
                 continue;
             }
             visit(

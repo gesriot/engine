@@ -14,6 +14,18 @@ impl Scene {
         self.set_component(entity, component)
     }
 
+    pub fn set_interactable_enabled(
+        &mut self,
+        entity: Entity,
+        enabled: bool,
+    ) -> Result<(), SceneError> {
+        self.world
+            .query_one_mut::<&mut Interactable>(entity)
+            .map_err(|_| SceneError::MissingComponent(entity, "Interactable"))?
+            .enabled = enabled;
+        Ok(())
+    }
+
     pub fn set_interactor(
         &mut self,
         entity: Entity,
@@ -33,11 +45,14 @@ impl Scene {
             .min_by_key(|&(_, uuid, _)| uuid)
     }
 
+    /// Only those that offer their action now.
     pub fn visit_interactables(&self, mut visit: impl FnMut(Entity, Uuid, &Interactable)) {
         for (entity, &uuid, component) in
             self.world.query::<(Entity, &Uuid, &Interactable)>().iter()
         {
-            visit(entity, uuid, component);
+            if component.enabled {
+                visit(entity, uuid, component);
+            }
         }
     }
 

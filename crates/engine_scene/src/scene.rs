@@ -9,6 +9,7 @@ mod render_mesh_columns;
 mod render_sources;
 mod transform_propagation;
 
+pub use physics::BodyOwner;
 pub use render_mesh_columns::RenderMeshColumns;
 
 use std::{

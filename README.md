@@ -288,6 +288,47 @@ cargo run --release --locked -p engine_runtime --example skinned_crowd -- --coun
 
 See [BENCHMARKS.md](BENCHMARKS.md#v2-8-скелетная-анимация) for the 1080p benchmark procedure.
 
+### Strikes and messages
+
+A script finds who is near and tells it what happened; the other script decides
+what that means. The engine knows neither health nor damage:
+
+```lua
+local function strike(self)
+    local x, y, z = self.entity:get_world_position()
+    local yaw = select(2, self.entity:get_rotation_euler())
+    for _, near in Scene.overlap_sphere(x, y, z, 1.4, self.entity) do
+        local tx, ty, tz = near.entity:get_world_position()
+        local dx, dz = tx - x, tz - z
+        local reach = math.sqrt(dx * dx + dz * dz)
+        local ahead = dx * math.sin(yaw) + dz * math.cos(yaw) > 0.5 * reach
+        local wall = Scene.raycast(x, y, z, dx, 0, dz, reach, self.entity)
+        if ahead and not (wall and wall.entity ~= near.entity) then
+            near.entity:send("hit", { damage = 12 })
+        end
+    end
+end
+
+-- In the script of the one who is hit:
+on_message = function(self, name, data, sender)
+    if name == "hit" then self.state.health -= data.damage end
+end
+```
+
+`Scene.overlap_sphere(x, y, z, radius[, exclude])` lists every entity with a solid
+collider in the sphere as `{ entity, distance }`, from the nearest surface to the
+farthest. `Scene.raycast` and `Scene.sphere_cast` take the same optional last
+argument to leave one entity out.
+
+Messages carry the same values as `Game.state` and arrive in order at the frame
+boundary, next to `on_equipment_changed`. What a handler sends arrives at the
+next boundary. A removed receiver is not an error; a scene change or loading
+drops messages on their way.
+
+`entity:set_character_enabled(false)` takes the capsule away and stops the
+character, `entity:set_interactable(false)` withdraws the action. Both are the
+**Enabled** checkbox of the component in the Inspector and are saved.
+
 ### Clocks and resident schedules
 
 Open `assets/scenes/save_demo.ron` in a fresh game. Both NPCs walk across the

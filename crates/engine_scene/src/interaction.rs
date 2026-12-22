@@ -6,6 +6,9 @@ use crate::SceneError;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Interactable {
+    /// Without it the entity offers no action.
+    #[serde(skip_serializing_if = "crate::is_true")]
+    pub enabled: bool,
     pub verb: String,
     pub hint: String,
     pub range: f32,
@@ -14,6 +17,7 @@ pub struct Interactable {
 impl Default for Interactable {
     fn default() -> Self {
         Self {
+            enabled: true,
             verb: "interaction-use".into(),
             hint: "interaction-use-hint".into(),
             range: 2.5,

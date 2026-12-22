@@ -730,6 +730,73 @@ fn save_and_restore_preserves_an_airborne_character() -> Result<()> {
 }
 
 #[test]
+fn scripts_switch_components_off_and_a_slot_keeps_them_off() -> Result<()> {
+    use engine_scene::{CharacterController, Interactable};
+
+    let mut f = Fixture::new()?;
+    let mut scene = Scene::new();
+    let body = tagged(&mut scene, "Body")?;
+    let id = scene.uuid(body).context("fixture character UUID")?;
+    scene.set_character_controller(body, CharacterController::default())?;
+    let mut parcel = Scene::new();
+    let root = tagged(&mut parcel, "Parcel")?;
+    parcel.set_interactable(root, Interactable::default())?;
+    fs::create_dir_all(f.assets.root().join("prefabs"))?;
+    f.write_scene("prefabs/parcel.prefab.ron", &parcel)?;
+    let switch = scripted(
+        &f,
+        &mut scene,
+        "switch",
+        r#"return { on_start = function(self)
+            local body = Scene.find_by_name("Body")
+            body:set_character_enabled(false)
+            body:set_position(1, 2, 3)
+            assert(not pcall(function() body:set_interactable(false) end))
+            -- The parcel appears at the end of the frame, already closed.
+            Scene.spawn_prefab("prefabs/parcel.prefab.ron", 0, 0, 0):set_interactable(false)
+        end }"#,
+    )?;
+    let mut sim = f.simulation(scene);
+    let check = |sim: &Simulation| -> Result<()> {
+        let scene = sim.scene();
+        let body = scene.entity_by_uuid(id).context("switched character")?;
+        assert_eq!(
+            scene.world_position_now(body),
+            Some(Vec3::new(1.0, 2.0, 3.0))
+        );
+        assert!(
+            scene
+                .component::<CharacterController>(body)
+                .is_some_and(|controller| !controller.enabled)
+        );
+        let parcel = scene
+            .find_by_name("Parcel")
+            .and_then(|uuid| scene.entity_by_uuid(uuid))
+            .context("spawned parcel")?;
+        assert!(
+            scene
+                .component::<Interactable>(parcel)
+                .is_some_and(|target| !target.enabled)
+        );
+        Ok(())
+    };
+    let mut input = InputState::default();
+    for _ in 0..5 {
+        sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+    }
+    assert!(!sim.is_script_faulted(switch));
+    check(&sim)?;
+    sim.apply_game_command(save("off"), &mut f.assets)?;
+    let saved = f.store.load("off")?;
+    assert!(saved.scenes[&saved.active_scene].characters.is_empty());
+    sim.apply_game_command(load("off"), &mut f.assets)?;
+    for _ in 0..5 {
+        sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+    }
+    check(&sim)
+}
+
+#[test]
 fn lua_post_process_is_restored_with_the_scene_snapshot() -> Result<()> {
     use engine_scene::{Bloom, ColorGrading, Fog, PostProcess};
 

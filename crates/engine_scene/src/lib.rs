@@ -46,8 +46,13 @@ pub use physics_components::{
 pub use post_process::{Bloom, ColorGrading, Fog, PostProcess};
 pub use prefab::{PrefabAsset, PrefabInstance, PrefabNode, PrefabOverride, prefab_node_uuid};
 pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
-pub use scene::{RenderMeshColumns, Scene};
+pub use scene::{BodyOwner, RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};
 pub use script_props::{ScriptComponent, ScriptPropValue};
 pub use terrain::{Terrain, TerrainHit, TerrainSample};
 pub use uuid::Uuid;
+
+/// Scene files leave out a switch that is on.
+fn is_true(value: &bool) -> bool {
+    *value
+}
