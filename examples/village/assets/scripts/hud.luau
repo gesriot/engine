@@ -61,7 +61,7 @@ local function hud(ui)
 
     local foe = Game.state.foe
     if foe ~= nil then
-        local panel = ui:panel("foe", "top", 500)
+        local panel = ui:panel("foe", "top-right", 360)
         panel:progress(foe.health, Loc.t(foe.name))
         panel:text(Loc.t("village-fight-hint", { attack = key("attack"), block = key("block") }))
     end
