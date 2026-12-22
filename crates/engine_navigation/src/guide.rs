@@ -57,6 +57,10 @@ impl Guide {
             .is_some_and(|(from, to)| search.find(map, from, to, &mut self.route));
         if !found {
             self.failed = Some((goal, now));
+            if kept.is_some() {
+                // The route led near this goal before it went out of reach.
+                self.route.clear();
+            }
             return None;
         }
         self.failed = None;

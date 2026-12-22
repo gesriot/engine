@@ -429,6 +429,24 @@ fn a_moving_goal_is_followed_and_a_lost_one_is_tried_twice_a_second() -> Result<
 }
 
 #[test]
+fn an_old_route_does_not_lead_to_a_goal_that_is_out_of_reach_now() -> Result<()> {
+    let mut world = World::floor(12.0, 12.0)?;
+    world.block([8.0, 0.25, 8.0], [1.5, 0.25, 1.5])?;
+    let map = world.map()?;
+    let (mut guide, mut search) = (Guide::default(), Search::default());
+    let feet = Vec3::new(-8.0, 0.0, 8.0);
+    // The goal climbs the block, less than a tenth of the way from its foot.
+    let (foot, top) = (Vec3::new(6.1, 0.0, 8.0), Vec3::new(6.9, 0.5, 8.0));
+    assert!(guide.lead(&map, &mut search, feet, foot, 0.0).is_some());
+    for tick in 0..60 {
+        let now = 2.0 + f64::from(tick) / 60.0;
+        assert_eq!(guide.lead(&map, &mut search, feet, top, now), None, "{now}");
+    }
+    assert!(guide.lead(&map, &mut search, feet, foot, 3.0).is_some());
+    Ok(())
+}
+
+#[test]
 fn a_huge_maze_is_searched_within_the_limit() -> Result<()> {
     let mut world = World::floor(60.0, 60.0)?;
     // Walls with a gap at alternate ends: the way is as long as it gets.
