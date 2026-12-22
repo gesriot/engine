@@ -57,7 +57,7 @@ A development launch from the checkout’s `target/` opens the engine demo proje
 - Hold the right mouse button over **Viewport** to enter flight mode. Move the mouse to look around, use **W/A/S/D** to move relative to the view and **Q/E** to move down/up. Release the button to leave flight mode.
 - Hover over **Viewport** and scroll with the mouse wheel or trackpad to move along the viewing direction without entering flight mode.
 - The **Viewport** header holds the Move, Rotate and Scale tools (**W/E/R**), World/Local axes and snapping. Grid, colliders, waypoints, antialiasing, exposure and shadow options are in the **View** menu.
-- Close the editor with the window controls. Escape does not exit the editor.
+- Close the editor with the window controls (Cmd+Q also works on macOS). It asks about unsaved work. Escape does not exit the editor.
 
 ### Edit and save a scene
 
@@ -136,7 +136,7 @@ cargo run --locked -p engine_assets --example write_skinned_townsfolk
 
 Open `scenes/save_demo.ron` in the editor and enter Play, or run
 `cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
-Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens or closes the pause menu: choose Continue, Save, Load, English or Russian, UI scale and mixer volumes, rebind Jump or Interact, enter a character name, or quit. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+F1** to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
+Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens or closes the pause menu: choose Continue, Save, Load, English or Russian, UI scale and mixer volumes, rebind Jump or Interact, enter a character name, or quit. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+Esc** (or Shift+F1) to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
 
