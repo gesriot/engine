@@ -100,6 +100,10 @@ fn sine(step: i32) -> f32 {
     if quadrant >= 2 { -value } else { value }
 }
 
+/// Steps of 7.5 degrees at each finger joint.
+const RELAXED: i32 = 5;
+const FIST: i32 = 9;
+
 struct Bone {
     name: String,
     parent: Option<u16>,
@@ -221,13 +225,19 @@ impl Figure {
     fn finger(&mut self, side: &str, name: &str, hand: u16, index: usize, x: f32) {
         const LENGTH: [f32; 5] = [0.075, 0.111, 0.118, 0.108, 0.085];
         let length = LENGTH[index];
-        let p0 = self.pos(hand)
-            + Vec3::new(
-                x * (0.057 + index as f32 * 0.008),
-                -0.084,
-                0.050 - index as f32 * 0.026,
-            );
-        let vector = Vec3::new(x * 0.21, -1.0, if index == 0 { 0.52 } else { 0.11 });
+        // Each finger starts inside the palm, so no pose opens a gap there.
+        let (base, vector) = if index == 0 {
+            (
+                Vec3::new(x * -0.006, -0.042, 0.050),
+                Vec3::new(x * -0.10, -1.0, 0.62),
+            )
+        } else {
+            (
+                Vec3::new(x * 0.010, -0.082, 0.060 - index as f32 * 0.024),
+                Vec3::new(x * 0.06, -1.0, 0.05),
+            )
+        };
+        let p0 = self.pos(hand) + base;
         let mut parent = hand;
         for segment in 0..3 {
             let step = length / 3.0;
@@ -237,7 +247,7 @@ impl Figure {
                 Some(parent),
                 position,
             );
-            let width = 0.012 - segment as f32 * 0.0015;
+            let width = 0.0145 - segment as f32 * 0.0015;
             self.ellipsoid(
                 position + vector * (0.5 * step),
                 Vec3::new(width, step * 0.68, width),
@@ -263,11 +273,12 @@ struct Limb {
 }
 
 impl Limb {
-    /// A closed hand, held through the whole clip. `x` is the side.
-    fn fist(&self, x: i32, keys: usize) -> impl Iterator<Item = (u16, Vec<[f32; 4]>)> {
+    /// Fingers bent by so many steps at each joint through the whole clip.
+    /// `x` is the side.
+    fn bent(&self, x: i32, curl: i32, keys: usize) -> impl Iterator<Item = (u16, Vec<[f32; 4]>)> {
         let first = self.fingers;
         (0..15).map(move |index| {
-            let curl = if index < 3 { 4 } else { 9 };
+            let curl = if index < 3 { curl / 2 } else { curl };
             (first + index, vec![turn([0, 0, -curl * x]); keys])
         })
     }
@@ -320,7 +331,7 @@ fn side(figure: &mut Figure, name: &str, x: f32, pelvis: u16, chest: u16) -> Lim
     figure.limb([elbow, hand], 0.066, 0.072, SKIN);
     figure.vertical_part(
         figure.pos(hand) - Vec3::Y * 0.032,
-        Vec3::new(0.062, 0.083, 0.075),
+        Vec3::new(0.040, 0.083, 0.066),
         hand,
         SKIN,
         (16, 8),
@@ -427,8 +438,9 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
     let chest = figure.joint("chest", Some(spine), Vec3::new(0.0, 0.550, 0.0));
     let neck = figure.joint("neck", Some(chest), Vec3::new(0.0, 0.714, 0.0));
     let head = figure.joint("head", Some(neck), Vec3::new(0.0, 0.838, 0.0));
-    let left = side(&mut figure, "left", -1.0, pelvis, chest);
-    let right = side(&mut figure, "right", 1.0, pelvis, chest);
+    // The figure looks to +Z with +Y up, so its own right side is at -X.
+    let left = side(&mut figure, "left", 1.0, pelvis, chest);
+    let right = side(&mut figure, "right", -1.0, pelvis, chest);
 
     figure.ellipsoid(
         Vec3::new(0.0, 0.385, 0.0),
@@ -555,14 +567,17 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         "idle",
         &[0.0, 0.6, 1.2, 1.8, 2.4],
         [
-            (spine, about(Vec3::Z, [0, -1, 0, 1, 0])),
-            (chest, about(Vec3::Y, [0, 1, 0, -1, 0])),
-            (head, about(Vec3::Y, [-1, 2, 1, -2, -1])),
+            (spine, about(Vec3::Z, [0, 1, 0, -1, 0])),
+            (chest, about(Vec3::Y, [0, -1, 0, 1, 0])),
+            (head, about(Vec3::Y, [1, -2, -1, 2, 1])),
             (left.arm, about(Vec3::X, [0, -1, 0, 1, 0])),
             (right.arm, about(Vec3::X, [1, 2, 1, 0, 1])),
             (right.elbow, about(Vec3::X, [-1, -3, -2, -1, -1])),
-            (right.hand, about(Vec3::Z, [0, 1, 0, -1, 0])),
-        ],
+            (right.hand, about(Vec3::Z, [0, -1, 0, 1, 0])),
+        ]
+        .into_iter()
+        .chain(left.bent(1, RELAXED, 5))
+        .chain(right.bent(-1, RELAXED, 5)),
         None,
     );
     let walk = clip(
@@ -570,8 +585,8 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         "walk",
         &[0.0, 0.25, 0.5, 0.75, 1.0],
         [
-            (pelvis, about(Vec3::Y, [1, 0, -1, 0, 1])),
-            (chest, about(Vec3::Y, [-1, 0, 1, 0, -1])),
+            (pelvis, about(Vec3::Y, [-1, 0, 1, 0, -1])),
+            (chest, about(Vec3::Y, [1, 0, -1, 0, 1])),
             (left.thigh, about(Vec3::X, [-4, 0, 4, 0, -4])),
             (right.thigh, about(Vec3::X, [4, 0, -4, 0, 4])),
             (left.shin, about(Vec3::X, [1, 5, 0, 2, 1])),
@@ -580,7 +595,10 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
             (right.toes, about(Vec3::X, [2, 1, 0, 0, 2])),
             (left.arm, about(Vec3::X, [3, 0, -3, 0, 3])),
             (right.arm, about(Vec3::X, [-3, 0, 3, 0, -3])),
-        ],
+        ]
+        .into_iter()
+        .chain(left.bent(1, RELAXED, 5))
+        .chain(right.bent(-1, RELAXED, 5)),
         None,
     );
     // A wind-up over the shoulder, a fast blow that lands with the arm out
@@ -595,12 +613,12 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 spine,
                 turns([
                     [0, 0, 0],
-                    [0, 1, 0],
-                    [-1, 2, 0],
-                    [-1, 2, 0],
+                    [0, -1, 0],
+                    [-1, -2, 0],
+                    [-1, -2, 0],
                     [1, 0, 0],
-                    [2, -2, 0],
-                    [1, -1, 0],
+                    [2, 2, 0],
+                    [1, 1, 0],
                     [0, 0, 0],
                 ]),
             ),
@@ -608,12 +626,12 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 chest,
                 turns([
                     [0, 0, 0],
-                    [0, 2, 0],
-                    [-1, 4, 0],
-                    [-1, 4, 0],
-                    [1, -1, 0],
-                    [2, -4, 0],
-                    [1, -2, 0],
+                    [0, -2, 0],
+                    [-1, -4, 0],
+                    [-1, -4, 0],
+                    [1, 1, 0],
+                    [2, 4, 0],
+                    [1, 2, 0],
                     [0, 0, 0],
                 ]),
             ),
@@ -621,12 +639,12 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 head,
                 turns([
                     [0, 0, 0],
-                    [0, -2, 0],
-                    [1, -5, 0],
-                    [1, -5, 0],
-                    [-1, 2, 0],
-                    [-2, 4, 0],
-                    [-1, 2, 0],
+                    [0, 2, 0],
+                    [1, 5, 0],
+                    [1, 5, 0],
+                    [-1, -2, 0],
+                    [-2, -4, 0],
+                    [-1, -2, 0],
                     [0, 0, 0],
                 ]),
             ),
@@ -634,12 +652,12 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 right.arm,
                 turns([
                     [0, 0, 0],
-                    [-7, 0, 2],
-                    [-15, 2, 3],
-                    [-16, 2, 3],
-                    [-11, 1, 0],
-                    [-5, -3, 0],
-                    [-3, -1, 0],
+                    [-7, 0, -2],
+                    [-15, -2, -3],
+                    [-16, -2, -3],
+                    [-11, -1, 0],
+                    [-5, 3, 0],
+                    [-3, 1, 0],
                     [0, 0, 0],
                 ]),
             ),
@@ -673,12 +691,12 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 left.arm,
                 turns([
                     [0, 0, 0],
-                    [-3, 0, -1],
-                    [-6, 0, -1],
-                    [-6, 0, -1],
-                    [-1, 0, -2],
-                    [3, 0, -2],
-                    [1, 0, -1],
+                    [-3, 0, 1],
+                    [-6, 0, 1],
+                    [-6, 0, 1],
+                    [-1, 0, 2],
+                    [3, 0, 2],
+                    [1, 0, 1],
                     [0, 0, 0],
                 ]),
             ),
@@ -697,8 +715,8 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
             ),
         ]
         .into_iter()
-        .chain(left.fist(-1, times.len()))
-        .chain(right.fist(1, times.len())),
+        .chain(left.bent(1, FIST, times.len()))
+        .chain(right.bent(-1, FIST, times.len())),
         None,
     );
     let times = [0.0, 0.6, 1.2];
@@ -707,18 +725,18 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         "block",
         &times,
         [
-            (spine, turns([[1, 1, 0], [1, 1, 0], [1, 1, 0]])),
-            (chest, turns([[0, 2, 0], [1, 2, 0], [0, 2, 0]])),
-            (head, turns([[0, -3, 0], [-1, -3, 0], [0, -3, 0]])),
-            (right.arm, turns([[-6, -4, 0], [-6, -4, 0], [-6, -4, 0]])),
+            (spine, turns([[1, -1, 0], [1, -1, 0], [1, -1, 0]])),
+            (chest, turns([[0, -2, 0], [1, -2, 0], [0, -2, 0]])),
+            (head, turns([[0, 3, 0], [-1, 3, 0], [0, 3, 0]])),
+            (right.arm, turns([[-6, 4, 0], [-6, 4, 0], [-6, 4, 0]])),
             (right.elbow, turns([[-9, 0, 0], [-9, 0, 0], [-9, 0, 0]])),
-            (right.hand, turns([[1, -6, 0], [1, -6, 0], [1, -6, 0]])),
-            (left.arm, turns([[-5, 2, 0], [-5, 2, 0], [-5, 2, 0]])),
+            (right.hand, turns([[1, 6, 0], [1, 6, 0], [1, 6, 0]])),
+            (left.arm, turns([[-5, -2, 0], [-5, -2, 0], [-5, -2, 0]])),
             (left.elbow, turns([[-10, 0, 0], [-10, 0, 0], [-10, 0, 0]])),
         ]
         .into_iter()
-        .chain(left.fist(-1, times.len()))
-        .chain(right.fist(1, times.len())),
+        .chain(left.bent(1, FIST, times.len()))
+        .chain(right.bent(-1, FIST, times.len())),
         None,
     );
     let times = [0.0, 0.08, 0.22, 0.42];
@@ -727,18 +745,15 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         "hurt",
         &times,
         [
+            (spine, turns([[0, 0, 0], [-2, 1, 0], [-1, 0, 0], [0, 0, 0]])),
+            (chest, turns([[0, 0, 0], [-3, 2, 0], [-1, 1, 0], [0, 0, 0]])),
             (
-                spine,
-                turns([[0, 0, 0], [-2, -1, 0], [-1, 0, 0], [0, 0, 0]]),
+                head,
+                turns([[0, 0, 0], [-3, -2, -1], [2, -1, 0], [0, 0, 0]]),
             ),
-            (
-                chest,
-                turns([[0, 0, 0], [-3, -2, 0], [-1, -1, 0], [0, 0, 0]]),
-            ),
-            (head, turns([[0, 0, 0], [-3, 2, 1], [2, 1, 0], [0, 0, 0]])),
             (
                 right.arm,
-                turns([[0, 0, 0], [-2, 0, 4], [-1, 0, 2], [0, 0, 0]]),
+                turns([[0, 0, 0], [-2, 0, -4], [-1, 0, -2], [0, 0, 0]]),
             ),
             (
                 right.elbow,
@@ -746,7 +761,7 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
             ),
             (
                 left.arm,
-                turns([[0, 0, 0], [-3, 0, -4], [-1, 0, -2], [0, 0, 0]]),
+                turns([[0, 0, 0], [-3, 0, 4], [-1, 0, 2], [0, 0, 0]]),
             ),
             (
                 left.elbow,
@@ -754,8 +769,8 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
             ),
         ]
         .into_iter()
-        .chain(left.fist(-1, times.len()))
-        .chain(right.fist(1, times.len())),
+        .chain(left.bent(1, FIST, times.len()))
+        .chain(right.bent(-1, FIST, times.len())),
         None,
     );
     // Knees give way, then the body falls on its back. The pelvis comes down
@@ -794,8 +809,8 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 chest,
                 turns([
                     [0, 0, 0],
-                    [-2, 1, 0],
-                    [2, 1, 0],
+                    [-2, -1, 0],
+                    [2, -1, 0],
                     [2, 0, 0],
                     [0, 0, 0],
                     [0, 0, 0],
@@ -811,19 +826,19 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                     [3, 0, 0],
                     [-1, 0, 0],
                     [1, 0, 0],
-                    [0, 2, 0],
+                    [0, -2, 0],
                 ]),
             ),
             (
                 right.arm,
                 turns([
                     [0, 0, 0],
-                    [-3, 0, 3],
-                    [-4, 0, 3],
-                    [-3, 0, 5],
-                    [2, 0, 6],
-                    [1, 0, 6],
-                    [2, 0, 6],
+                    [-3, 0, -3],
+                    [-4, 0, -3],
+                    [-3, 0, -5],
+                    [2, 0, -6],
+                    [1, 0, -6],
+                    [2, 0, -6],
                 ]),
             ),
             (
@@ -854,12 +869,12 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                 left.arm,
                 turns([
                     [0, 0, 0],
-                    [-3, 0, -3],
-                    [-4, 0, -4],
-                    [-3, 0, -6],
-                    [2, 0, -8],
-                    [1, 0, -8],
-                    [2, 0, -8],
+                    [-3, 0, 3],
+                    [-4, 0, 4],
+                    [-3, 0, 6],
+                    [2, 0, 8],
+                    [1, 0, 8],
+                    [2, 0, 8],
                 ]),
             ),
             (
@@ -881,9 +896,9 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                     [-1, 0, 0],
                     [-7, 0, 0],
                     [-6, 0, 0],
-                    [-1, 0, -1],
-                    [-1, 0, -1],
-                    [0, 0, -1],
+                    [-1, 0, 1],
+                    [-1, 0, 1],
+                    [0, 0, 1],
                 ]),
             ),
             (
@@ -893,9 +908,9 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                     [0, 0, 0],
                     [-6, 0, 0],
                     [-7, 0, 0],
-                    [-3, 0, 1],
-                    [-3, 0, 1],
-                    [-3, 0, 1],
+                    [-3, 0, -1],
+                    [-3, 0, -1],
+                    [-3, 0, -1],
                 ]),
             ),
             (
@@ -922,7 +937,10 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
                     [6, 0, 0],
                 ]),
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(left.bent(1, RELAXED, times.len()))
+        .chain(right.bent(-1, RELAXED, times.len())),
         Some((
             pelvis,
             [

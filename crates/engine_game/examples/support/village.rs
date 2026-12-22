@@ -855,7 +855,7 @@ impl<'a> Builder<'a> {
                         .context("village resident model UUID")?,
                     bone: "right.hand".into(),
                     offset: Transform {
-                        position: Vec3::new(0.055, -0.22, 0.068),
+                        position: Vec3::new(0.022, -0.19, 0.0),
                         scale: Vec3::new(0.11, 0.14, 0.11),
                         ..Default::default()
                     },

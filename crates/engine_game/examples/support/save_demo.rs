@@ -309,7 +309,7 @@ impl Demo<'_> {
                 owner,
                 bone: "right.hand".into(),
                 offset: Transform {
-                    position: Vec3::new(0.065, -0.235, 0.063),
+                    position: Vec3::new(0.022, -0.205, 0.0),
                     scale: Vec3::new(0.115, 0.145, 0.105),
                     ..Default::default()
                 },

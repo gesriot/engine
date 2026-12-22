@@ -17,7 +17,7 @@
         model: "prefabs/worn_short_sword.prefab.ron",
         bone: "right.hand",
         offset: (
-            position: (-0.012, -0.055, 0.0),
+            position: (0.022, -0.068, 0.0),
             rotation: (0.0, -0.70710677, 0.0, 0.70710677),
             scale: (1.0, 1.0, 1.0),
         ),
