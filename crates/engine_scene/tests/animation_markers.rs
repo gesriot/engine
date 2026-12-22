@@ -4,7 +4,7 @@ use std::{fs, path::Path, thread, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_scene::{AnimationOverlay, Animator, Entity, Scene};
+use engine_scene::{AnimationOverlay, AnimationPreview, Animator, Entity, Scene};
 
 #[path = "../../engine_assets/tests/support/skinned_arm.rs"]
 mod skinned_arm;
@@ -131,7 +131,8 @@ fn only_the_current_clip_in_motion_passes_markers() -> Result<()> {
     // Edit and its preview move the pose only.
     arm.scene
         .play_animation(arm.entity, "bend", 0.0, None, None)?;
-    arm.scene.set_animation_preview(arm.entity, true)?;
+    arm.scene
+        .set_animation_preview(arm.entity, AnimationPreview::Playing)?;
     arm.scene.update_animation_poses(&arm.assets, 0.9, false);
     assert!(!arm.scene.has_animation_events());
     Ok(())

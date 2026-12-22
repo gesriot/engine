@@ -13,8 +13,8 @@ mod overlay;
 use self::overlay::Overlay;
 use super::Scene;
 use crate::{
-    AnimationEvent, AnimationOverlay, AnimationPlayback, Animator, BoneAttachment, Entity, Parent,
-    RenderGlobalTransform, RenderSkinPose, SceneError, Uuid,
+    AnimationEvent, AnimationOverlay, AnimationPlayback, AnimationPreview, Animator,
+    BoneAttachment, Entity, Parent, RenderGlobalTransform, RenderSkinPose, SceneError, Uuid,
 };
 
 /// A long frame of a very short or fast clip passes only so many repeats.
@@ -80,7 +80,7 @@ struct Player {
     fade: Option<Fade>,
     overlay: Option<Box<Overlay>>,
     mode: Option<Mode>,
-    preview: bool,
+    preview: AnimationPreview,
     dirty: bool,
     locals: Vec<JointTransform>,
     source: Vec<JointTransform>,
@@ -186,7 +186,18 @@ impl Player {
         if self.mode != Some(mode) {
             self.reset_mode(animator, &resolved, mode);
         }
-        let dt = if mode == Mode::Edit { 0.0 } else { dt };
+        let held = match self.preview {
+            AnimationPreview::Held(time) if mode == Mode::Preview => Some(time),
+            _ => None,
+        };
+        if let (Some(time), Some(clip), Some(current)) = (held, self.clip, &mut self.current) {
+            current.time = time.min(resolved.clips[clip].1);
+        }
+        let dt = if mode == Mode::Edit || held.is_some() {
+            0.0
+        } else {
+            dt
+        };
         let overlay = self.overlay.as_mut().filter(|overlay| overlay.is_active());
         if self.dirty || (dt > 0.0 && (self.current.is_some() || overlay.is_some())) {
             let time = if let (Some(clip), Some(current)) = (self.clip, &mut self.current) {
@@ -525,7 +536,7 @@ impl Scene {
                 }
                 let mode = if play {
                     Mode::Play
-                } else if player.preview {
+                } else if player.preview != AnimationPreview::Off {
                     Mode::Preview
                 } else {
                     Mode::Edit
@@ -707,20 +718,24 @@ impl Scene {
     pub fn set_animation_preview(
         &mut self,
         entity: Entity,
-        enabled: bool,
+        preview: AnimationPreview,
     ) -> Result<(), SceneError> {
+        if let AnimationPreview::Held(time) = preview {
+            nonnegative(time, "time must be finite and nonnegative")?;
+        }
         let entity = self.animator_owner(entity);
         let mut player = self
             .world
             .get::<&mut Player>(entity)
             .map_err(|_| SceneError::MissingAnimator(entity))?;
-        player.preview = enabled;
+        player.preview = preview;
+        player.dirty = true;
         Ok(())
     }
 
-    pub fn animation_preview(&self, entity: Entity) -> bool {
+    pub fn animation_preview(&self, entity: Entity) -> AnimationPreview {
         self.component::<Player>(self.animator_owner(entity))
-            .is_some_and(|player| player.preview)
+            .map_or_else(Default::default, |player| player.preview)
     }
 
     pub fn render_skin_pose(&self, entity: Entity) -> Option<Ref<'_, RenderSkinPose>> {

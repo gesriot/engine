@@ -901,8 +901,8 @@ mod tests {
     use crate::undo::Placement;
     use engine_assets::MaterialData;
     use engine_scene::{
-        GlobalTransform, PhysicsTeleport, PreviousTransform, RenderGlobalTransform,
-        RigidBodyComponent, SerializedEntity,
+        AnimationPreview, GlobalTransform, PhysicsTeleport, PreviousTransform,
+        RenderGlobalTransform, RigidBodyComponent, SerializedEntity,
     };
     use glam::{Mat4, Quat};
     use std::collections::BTreeMap;
@@ -1050,7 +1050,8 @@ mod tests {
             "Edit holds at the clip's first frame"
         );
 
-        state.scene_mut().set_animation_preview(entity, true)?;
+        let playing = AnimationPreview::Playing;
+        state.scene_mut().set_animation_preview(entity, playing)?;
         state.update_scene(frame, &mut input)?;
         state.update_scene(frame, &mut input)?;
         assert_ne!(sample(&state)?, first);
@@ -1058,9 +1059,33 @@ mod tests {
         assert!(!state.title().starts_with('*'));
         assert_eq!(state.serialize(uuid, "Animator")?, authored);
 
-        state.scene_mut().set_animation_preview(entity, false)?;
+        // A chosen moment stays put, also when it is the first thing asked.
+        let time = |state: &EditorState| state.scene().animation(entity).map(|now| now.time);
+        let running = sample(&state)?;
+        for preview in [AnimationPreview::Playing, AnimationPreview::Off] {
+            state.scene_mut().set_animation_preview(entity, preview)?;
+            state.update_scene(frame, &mut input)?;
+            let held = AnimationPreview::Held(0.16);
+            state.scene_mut().set_animation_preview(entity, held)?;
+            for _ in 0..2 {
+                state.update_scene(frame, &mut input)?;
+                assert_eq!(time(&state), Some(0.16));
+                assert!(sample(&state)?.abs_diff_eq(running, 1e-5));
+            }
+        }
+        state.scene_mut().set_animation_preview(entity, playing)?;
+        state.update_scene(frame, &mut input)?;
+        assert!(time(&state).is_some_and(|time| (time - 0.24).abs() < 1e-5));
+        let past = AnimationPreview::Held(99.0);
+        state.scene_mut().set_animation_preview(entity, past)?;
+        state.update_scene(frame, &mut input)?;
+        assert!(time(&state).is_some_and(|time| time < 99.0));
+
+        let off = AnimationPreview::Off;
+        state.scene_mut().set_animation_preview(entity, off)?;
         state.update_scene(frame, &mut input)?;
         assert_eq!(sample(&state)?, first);
+        assert_eq!(state.serialize(uuid, "Animator")?, authored);
         Ok(())
     }
 

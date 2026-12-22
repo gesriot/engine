@@ -102,6 +102,17 @@ pub struct AnimationPlayback {
     pub looping: bool,
 }
 
+/// What the default clip does in Edit, without changing the scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AnimationPreview {
+    /// The first pose is shown.
+    #[default]
+    Off,
+    Playing,
+    /// Stopped at this clip time, in seconds.
+    Held(f32),
+}
+
 /// How a second clip plays over the current one.
 #[derive(Clone, Copy, Debug)]
 pub struct AnimationOverlay<'a> {

@@ -21,7 +21,8 @@ mod script_props;
 mod terrain;
 
 pub use animation::{
-    AnimationEvent, AnimationOverlay, AnimationPlayback, Animator, BoneAttachment, RenderSkinPose,
+    AnimationEvent, AnimationOverlay, AnimationPlayback, AnimationPreview, Animator,
+    BoneAttachment, RenderSkinPose,
 };
 pub use audio::{AudioListener, AudioSource};
 pub use character_controller::{CharacterController, CharacterMotion};

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
-use egui::{ComboBox, Ui};
-use engine_assets::{AssetServer, SkinData};
-use engine_scene::{Animator, BoneAttachment, Scene, Uuid};
+use egui::{ComboBox, Slider, Ui};
+use engine_assets::{AssetServer, ClipMarker, SkinData};
+use engine_scene::{AnimationPreview, Animator, BoneAttachment, Scene, Uuid};
 
 use crate::{hierarchy::HierarchyDrag, state::EditorMode};
 
@@ -86,35 +86,80 @@ pub(super) fn draw_animator(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
         .checkbox(&mut animator.autoplay, "Autoplay in Play")
         .changed();
 
-    if let Some(playback) = state.scene().animation(entity) {
-        ui.weak(format!("{} · {:.2} s", playback.name, playback.time));
-    }
     if state.mode() == EditorMode::Edit {
-        let preview = state.scene().animation_preview(entity);
-        let caption = if preview {
-            "Stop Preview"
+        let clip = if animator.clip.is_empty() {
+            (!model.clips().is_empty()).then_some(0)
         } else {
-            "Preview Clip"
+            model
+                .clips()
+                .iter()
+                .position(|clip| clip.name() == animator.clip)
         };
-        let available = if animator.clip.is_empty() {
-            !model.clips().is_empty()
+        if let Some(clip) = clip {
+            let preview = state.scene().animation_preview(entity);
+            let time = state
+                .scene()
+                .animation(entity)
+                .map_or(0.0, |playback| playback.time);
+            let duration = model.clips()[clip].duration();
+            let markers = state.assets.clip_markers(handle, clip);
+            if let Some(preview) = draw_preview(ui, preview, time, duration, markers) {
+                state.scene_mut().set_animation_preview(entity, preview)?;
+            }
         } else {
-            model.clip(&animator.clip).is_some()
-        };
-        if ui
-            .add_enabled(preview || available, egui::Button::new(caption))
-            .clicked()
-        {
-            state.scene_mut().set_animation_preview(entity, !preview)?;
-        }
-        if !available && !preview {
             ui.weak("Choose a default clip to preview it in Edit mode.");
         }
+    } else if let Some(playback) = state.scene().animation(entity) {
+        ui.weak(format!("{} · {:.2} s", playback.name, playback.time));
     }
     if changed {
         edit.update = Some(Update::Animator(animator));
     }
     Ok(edit)
+}
+
+/// Playback, the moment shown and the markers of the previewed clip.
+fn draw_preview(
+    ui: &mut Ui,
+    preview: AnimationPreview,
+    mut time: f32,
+    duration: f32,
+    markers: &[ClipMarker],
+) -> Option<AnimationPreview> {
+    let mut next = None;
+    let playing = preview == AnimationPreview::Playing;
+    let caption = if playing {
+        "Stop Preview"
+    } else {
+        "Preview Clip"
+    };
+    if ui.button(caption).clicked() {
+        next = Some(if playing {
+            AnimationPreview::Off
+        } else {
+            AnimationPreview::Playing
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.label("Time");
+        let slider = Slider::new(&mut time, 0.0..=duration)
+            .fixed_decimals(2)
+            .suffix(" s");
+        if ui.add(slider).changed() {
+            next = Some(AnimationPreview::Held(time));
+        }
+    });
+    if markers.is_empty() {
+        ui.weak("This clip has no markers.");
+    }
+    for marker in markers {
+        let shown = preview == AnimationPreview::Held(marker.time);
+        let caption = format!("{} · {:.2} s", marker.name, marker.time);
+        if ui.selectable_label(shown, caption).clicked() {
+            next = Some(AnimationPreview::Held(marker.time));
+        }
+    }
+    next
 }
 
 pub(super) fn draw_bone_attachment(

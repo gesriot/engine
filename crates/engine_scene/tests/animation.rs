@@ -3,9 +3,9 @@ use std::fs;
 use anyhow::{Context, Result};
 use engine_assets::{AssetPath, AssetServer};
 use engine_scene::{
-    Animator, BoneAttachment, ComponentRegistry, DeserializeContext, Entity, GlobalTransform,
-    MeshComponent, RenderGlobalTransform, Scene, SceneError, SceneFile, SerializeContext,
-    Transform,
+    AnimationPreview, Animator, BoneAttachment, ComponentRegistry, DeserializeContext, Entity,
+    GlobalTransform, MeshComponent, RenderGlobalTransform, Scene, SceneError, SceneFile,
+    SerializeContext, Transform,
 };
 use glam::{Mat4, Quat, Vec3};
 
@@ -201,7 +201,7 @@ fn animator_round_trip_does_not_store_playback_and_edit_preview_has_its_own_cloc
             .time,
         0.0
     );
-    scene.set_animation_preview(arm, true)?;
+    scene.set_animation_preview(arm, AnimationPreview::Playing)?;
     scene.update_animation_poses(&assets, 0.25, false);
     assert_eq!(
         scene.animation(arm).context("Edit preview advances")?.time,

@@ -227,8 +227,9 @@ Pass `nil` to `Audio.music` to fade out, or call `Audio.current_music()` to read
 Select a glTF model in the Asset Browser to see its named clips. Importing a
 skinned model gives the rendered mesh an `Animator`. In Edit it shows the
 first pose; use **Preview Clip** in the Inspector to play it without starting the
-game. Configure a `BoneAttachment` with the owner's UUID, bone and local offset.
-It changes the visible pose, not the physics body.
+game, or drag **Time** to stop at a moment. Configure a `BoneAttachment` with
+the owner's UUID, bone and local offset. It changes the visible pose, not the
+physics body.
 
 ```lua
 self.entity:play_animation("walk", 0.2, 1.0, true)
@@ -270,6 +271,7 @@ on_animation_event = function(self, clip, marker)
 end
 ```
 
+The Inspector lists the markers of the previewed clip; click one to see its pose.
 A clip without a loop sends `end` when it stops, so a file cannot use that name.
 Clips that fade out, seeking and the Edit preview send nothing. The hook runs
 after the poses and bone attachments of the frame, before `on_late_update`. An
