@@ -66,7 +66,8 @@ impl Scene {
         self.set_component(entity, terrain)
     }
 
-    pub(crate) fn terrain_in_subtree(&self, root: Entity) -> Option<Entity> {
+    /// A terrain at `root` or below it. Such a branch can only be moved.
+    pub fn terrain_in_subtree(&self, root: Entity) -> Option<Entity> {
         let mut found = None;
         self.visit_terrain_components(|entity, _| {
             let mut cursor = Some(entity);

@@ -732,7 +732,7 @@ impl Viewer<'_> {
             let game_view = self.game_view();
             let brush_mode = terrain::controls(ui, self.editor);
             if !brush_mode && !game_view {
-                self.gizmo.controls(ui);
+                self.gizmo.controls(ui, self.editor);
             }
             let link = crate::waypoints::toolbar_controls(ui, self.editor);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

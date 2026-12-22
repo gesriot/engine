@@ -73,15 +73,25 @@ impl ViewportGizmo {
         self.drag.is_some()
     }
 
-    pub(crate) fn controls(&mut self, ui: &mut Ui) {
+    pub(crate) fn controls(&mut self, ui: &mut Ui, editor: &EditorState) {
         ui.add_enabled_ui(!self.dragging(), |ui| {
+            let move_only = move_only(editor);
+            let shown = self.tool_for(move_only);
             for (tool, key) in [
                 (Tool::Translate, "W"),
                 (Tool::Rotate, "E"),
                 (Tool::Scale, "R"),
             ] {
-                ui.selectable_value(&mut self.tool, tool, tool.label())
-                    .on_hover_text(format!("Shortcut: {key}"));
+                let allowed = !move_only || tool == Tool::Translate;
+                let button = egui::Button::selectable(shown == tool, tool.label());
+                if ui
+                    .add_enabled(allowed, button)
+                    .on_hover_text(format!("Shortcut: {key}"))
+                    .on_disabled_hover_text("Terrain can only be moved.")
+                    .clicked()
+                {
+                    self.tool = tool;
+                }
             }
             ui.separator();
             let axes = if self.local { "Local" } else { "World" };
@@ -104,7 +114,16 @@ impl ViewportGizmo {
         std::mem::take(&mut self.drop_requested)
     }
 
-    fn shortcuts(&mut self, ui: &Ui, viewport: &HandleViewport) {
+    /// The chosen tool, or Move where the scene allows nothing else.
+    fn tool_for(&self, move_only: bool) -> Tool {
+        if move_only {
+            Tool::Translate
+        } else {
+            self.tool
+        }
+    }
+
+    fn shortcuts(&mut self, ui: &Ui, viewport: &HandleViewport, move_only: bool) {
         if self.dragging()
             || ui.ctx().text_edit_focused()
             || !(viewport.hovered || viewport.focused)
@@ -122,7 +141,8 @@ impl ViewportGizmo {
             ]
             .into_iter()
             .find_map(|(key, tool)| input.consume_key(Modifiers::NONE, key).then_some(tool))
-        }) {
+        }) && (!move_only || tool == Tool::Translate)
+        {
             self.tool = tool;
         }
     }
@@ -136,8 +156,9 @@ impl ViewportGizmo {
         camera: EditorCamera,
     ) -> Result<bool> {
         let first_pass = ui.ctx().current_pass_index() == 0;
+        let move_only = move_only(editor);
         if first_pass {
-            self.shortcuts(ui, &viewport);
+            self.shortcuts(ui, &viewport, move_only);
         }
 
         let Some(uuid) = editor.selected else {
@@ -173,7 +194,7 @@ impl ViewportGizmo {
             view_matrix: camera.view().as_dmat4().into(),
             projection_matrix: gizmo_projection(EditorCamera::projection(viewport.aspect)).into(),
             viewport: viewport.rect,
-            modes: match self.tool {
+            modes: match self.tool_for(move_only) {
                 Tool::Translate => GizmoMode::all_translate(),
                 Tool::Rotate => GizmoMode::all_rotate(),
                 Tool::Scale => GizmoMode::all_scale(),
@@ -306,6 +327,17 @@ impl ViewportGizmo {
         self.target = None;
         self.finish_drag(editor)
     }
+}
+
+/// A terrain cannot be rotated or scaled, on its own or with a parent.
+fn move_only(editor: &EditorState) -> bool {
+    let scene = editor.scene();
+    editor.selection_ids().any(|id| {
+        scene
+            .entity_by_uuid(id)
+            .and_then(|entity| scene.terrain_in_subtree(entity))
+            .is_some()
+    })
 }
 
 /// Mirror the offscreen viewport's uniform dimension cap before deriving its
@@ -556,6 +588,37 @@ mod tests {
                 })
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_terrain_and_its_parent_are_offered_only_the_move_tool() -> Result<()> {
+        let mut editor = EditorState::new(engine_core::logging::LogBuffer::new(4))?;
+        let scene = editor.scene_mut();
+        let [parent, terrain, cube] = [scene.spawn()?, scene.spawn()?, scene.spawn()?];
+        scene.set_terrain(
+            terrain,
+            engine_scene::Terrain {
+                path: "terrains/hill.terrain.ron".parse()?,
+            },
+        )?;
+        scene.set_parent(terrain, Some(parent))?;
+        let ids = [parent, terrain, cube]
+            .map(|entity| scene.uuid(entity).expect("fixture entity is in the scene"));
+        let gizmo = ViewportGizmo {
+            tool: Tool::Rotate,
+            ..Default::default()
+        };
+        for (id, tool) in ids
+            .into_iter()
+            .zip([Tool::Translate, Tool::Translate, Tool::Rotate])
+        {
+            editor.select(id)?;
+            assert!(gizmo.tool_for(move_only(&editor)) == tool);
+        }
+        // One terrain in a group holds back the whole group.
+        editor.set_selection(vec![ids[1], ids[2]])?;
+        assert!(move_only(&editor));
+        Ok(())
     }
 
     #[test]
