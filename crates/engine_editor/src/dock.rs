@@ -3,10 +3,11 @@ use std::time::Duration;
 use egui::{
     Event, Id, MouseWheelUnit, PointerButton, Pos2, Rect, Sense, TextureId, Ui, WidgetText,
 };
-use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use egui_dock::{DockArea, DockState, TabViewer};
 use engine_game::SimulationTimings;
 use engine_render::{RenderStats, RenderTimings, ViewportSettings};
 use glam::Vec2;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     asset_browser::{AssetAction, AssetDrag},
@@ -17,6 +18,7 @@ use crate::{
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::{Hierarchy, HierarchyAction},
     inspector,
+    layout::Panels,
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
@@ -24,8 +26,8 @@ use crate::{
     waypoints,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Tab {
     Viewport,
     Hierarchy,
     Inspector,
@@ -306,28 +308,14 @@ fn pointer_uv(rect: Rect, pointer: Pos2) -> Vec2 {
 
 impl Default for EditorDock {
     fn default() -> Self {
-        let mut state = DockState::new(vec![
-            Tab::Viewport,
-            Tab::Dialogue,
-            Tab::Blueprint,
-            Tab::Item,
-        ]);
-        let tree = state.main_surface_mut();
-        let [top, _] = tree.split_below(
-            NodeIndex::root(),
-            0.74,
-            vec![
-                Tab::Assets,
-                Tab::Console,
-                Tab::Problems,
-                Tab::Stats,
-                Tab::GameState,
-            ],
-        );
-        let [center, _] = tree.split_left(top, 0.19, vec![Tab::Hierarchy]);
-        tree.split_right(center, 0.72, vec![Tab::Inspector]);
+        Self::with_panels(&Panels::default())
+    }
+}
+
+impl EditorDock {
+    pub(crate) fn with_panels(panels: &Panels) -> Self {
         Self {
-            state,
+            state: panels.to_dock(),
             hierarchy: Hierarchy::default(),
             toolbar: Toolbar::default(),
             gizmo: ViewportGizmo::default(),
@@ -344,9 +332,11 @@ impl Default for EditorDock {
             prefab_drop: None,
         }
     }
-}
 
-impl EditorDock {
+    pub(crate) fn panels(&self) -> Panels {
+        Panels::from_dock(&self.state)
+    }
+
     pub(crate) fn set_game_capture(&mut self, active: bool) {
         self.game_capture = active;
     }
@@ -478,6 +468,7 @@ impl EditorDock {
         max_target_dimension: u32,
     ) -> ViewportInput {
         editor.reconcile_selection();
+        let mut reset_layout = false;
         let action = egui::Panel::top(Id::new("toolbar"))
             .show(ui, |ui| {
                 self.toolbar.show(
@@ -487,11 +478,15 @@ impl EditorDock {
                         settings: &mut self.viewport_settings,
                         waypoints: &mut self.show_waypoints,
                         post: &mut self.preview_post,
+                        reset_layout: &mut reset_layout,
                     },
                     !self.game_capture && !flying,
                 )
             })
             .inner;
+        if reset_layout {
+            self.state = Panels::default().to_dock();
+        }
         if editor.mode() == EditorMode::Edit {
             // Every Play starts with the game itself.
             self.play_view = PlayView::Game;
@@ -2242,6 +2237,25 @@ mod tests {
         screen.step(vec![undo()]);
         assert_eq!(screen.state.scene().entity_count(), 0);
         assert!(screen.state.items.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn view_menu_brings_the_standard_panels_back() -> anyhow::Result<()> {
+        let state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        let mut screen = Screen::new(state);
+        let hierarchy = screen.dock.state.find_tab(&Tab::Hierarchy);
+        let console = screen.dock.state.find_tab(&Tab::Console);
+        let (hierarchy, console) = hierarchy.zip(console).expect("standard tabs");
+        let left = egui_dock::TabInsert::Split(egui_dock::Split::Left);
+        screen
+            .dock
+            .state
+            .move_tab(hierarchy, (console.node_path(), left));
+        assert_ne!(screen.dock.panels(), Panels::default());
+        screen.click_text("View")?;
+        screen.click_text("Reset Layout")?;
+        assert_eq!(screen.dock.panels(), Panels::default());
         Ok(())
     }
 

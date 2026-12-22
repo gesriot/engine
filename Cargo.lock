@@ -1057,6 +1057,7 @@ dependencies = [
  "image",
  "pollster",
  "ron",
+ "serde",
  "tempfile",
  "tracing",
  "tracing-subscriber",

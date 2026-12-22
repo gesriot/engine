@@ -20,6 +20,7 @@ pub(crate) struct ViewOptions<'a> {
     pub(crate) settings: &'a mut ViewportSettings,
     pub(crate) waypoints: &'a mut bool,
     pub(crate) post: &'a mut bool,
+    pub(crate) reset_layout: &'a mut bool,
 }
 
 #[derive(Default)]
@@ -577,6 +578,7 @@ fn view_menu(ui: &mut Ui, state: &EditorState, view: ViewOptions<'_>) {
         settings,
         waypoints,
         post,
+        reset_layout,
     } = view;
     let edit = state.mode() == EditorMode::Edit;
     ui.checkbox(&mut settings.grid, "Grid");
@@ -587,6 +589,10 @@ fn view_menu(ui: &mut Ui, state: &EditorState, view: ViewOptions<'_>) {
         .on_hover_text("Preview the active scene camera's post-processing in Edit.");
     ui.separator();
     ui.menu_button("Rendering", |ui| rendering_options(ui, settings));
+    ui.separator();
+    if menu_item(ui, true, "Reset Layout", None) {
+        *reset_layout = true;
+    }
 }
 
 pub(crate) fn rendering_options(ui: &mut Ui, settings: &mut ViewportSettings) {

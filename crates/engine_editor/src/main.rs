@@ -21,6 +21,7 @@ mod graph_view;
 mod hierarchy;
 mod inspector;
 mod launch;
+mod layout;
 mod placement;
 mod prefab_editor;
 mod state;
@@ -55,6 +56,7 @@ use engine_render::{
 use engine_scripting::GameUiMode;
 use glam::{Mat4, Vec2, Vec3};
 use launch::Launch;
+use layout::{Area, Layout, WindowPlace};
 use state::{EditorMode, EditorState};
 use toolbar::{Leave, ProjectRequest};
 use winit::{
@@ -81,6 +83,8 @@ struct EditorWindow {
     gpu: GpuContext,
     window: Arc<Window>,
     title: String,
+    place: WindowPlace,
+    place_changed: bool,
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
     viewport_texture: egui::TextureId,
@@ -157,16 +161,25 @@ impl EditorWindow {
         event_loop: &ActiveEventLoop,
         title: String,
         asset_root: &std::path::Path,
+        layout: &Layout,
     ) -> Result<Self, WindowFailure> {
+        let mut attributes = WindowAttributes::default()
+            .with_title(title.as_str())
+            .with_inner_size(LogicalSize::new(1440.0, 900.0))
+            .with_min_inner_size(LogicalSize::new(800.0, 500.0))
+            .with_maximized(layout.window.maximized);
+        let screens: Vec<_> = event_loop
+            .available_monitors()
+            .map(|monitor| Area::new(monitor.position(), monitor.size()))
+            .collect();
+        if let Some(area) = layout.window.restored_on(&screens) {
+            attributes = attributes
+                .with_position(area.position())
+                .with_inner_size(area.size());
+        }
         let window = Arc::new(
             event_loop
-                .create_window(
-                    WindowAttributes::default()
-                        .with_title(title.as_str())
-                        .with_inner_size(LogicalSize::new(1440.0, 900.0))
-                        .with_min_inner_size(LogicalSize::new(800.0, 500.0))
-                        .with_maximized(true),
-                )
+                .create_window(attributes)
                 .context("creating the editor window")
                 .map_err(WindowFailure::Other)?,
         );
@@ -224,10 +237,12 @@ impl EditorWindow {
             gpu,
             window,
             title,
+            place: layout.window,
+            place_changed: false,
             egui_ctx,
             egui_winit,
             viewport_texture,
-            dock: EditorDock::default(),
+            dock: EditorDock::with_panels(&layout.panels),
             camera: EditorCamera::default(),
             edit_camera: None,
             navigation_pivot: None,
@@ -298,7 +313,7 @@ impl EditorWindow {
         recent_projects: Vec<RecentProject>,
         parallel_culling_ready: bool,
     ) {
-        self.dock = EditorDock::default();
+        self.dock = EditorDock::with_panels(&self.dock.panels());
         self.dock.set_recent_projects(recent_projects);
         if !parallel_culling_ready {
             self.dock.start_with_serial_culling();
@@ -547,6 +562,10 @@ impl EditorWindow {
     ) -> Result<(), WindowFailure> {
         if !self.drawable() {
             return Ok(());
+        }
+        // Moving and maximizing send several events; look when they are over.
+        if std::mem::take(&mut self.place_changed) {
+            self.place.record(&self.window);
         }
         let Some(frame) = self
             .surface
@@ -927,6 +946,7 @@ struct EditorApp {
     settled: bool,
     parallel_culling_ready: bool,
     gpu_loss: Option<GpuLossSimulation>,
+    config_dir: PathBuf,
 }
 
 impl EditorApp {
@@ -1028,6 +1048,12 @@ impl ApplicationHandler for EditorApp {
         if !self.settled && self.error.is_none() {
             self.recover_scene();
         }
+        if let Some(window) = &self.window
+            && let Err(error) =
+                Layout::new(window.place, window.dock.panels()).save(&self.config_dir)
+        {
+            tracing::warn!(error = %format_args!("{error:#}"), "Could not save the layout");
+        }
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -1036,6 +1062,7 @@ impl ApplicationHandler for EditorApp {
                 event_loop,
                 self.state.title(),
                 self.state.asset_browser.root(),
+                &Layout::load(&self.config_dir),
             ) {
                 Ok(mut window) => {
                     window.game_ui.configure(&self.ui_theme, &self.ui_fonts);
@@ -1147,7 +1174,9 @@ impl ApplicationHandler for EditorApp {
                 }
             }
             WindowEvent::Destroyed => event_loop.exit(),
+            WindowEvent::Moved(_) => window.place_changed = true,
             WindowEvent::Resized(size) => {
+                window.place_changed = true;
                 // A queued Win32 WM_SIZE can describe a client rect that has
                 // already changed. Keep the zero-size minimize signal, but use
                 // the current physical extent for nonzero configurations.
@@ -1484,6 +1513,7 @@ fn run(log_path: &mut Option<PathBuf>, console: bool) -> Result<()> {
         settled: false,
         parallel_culling_ready,
         gpu_loss,
+        config_dir: log_dir,
     };
     event_loop
         .run_app_on_demand(&mut app)

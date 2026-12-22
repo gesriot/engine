@@ -69,6 +69,7 @@ A development launch from the checkout’s `target/` opens the engine demo proje
 - Add **EnvironmentComponent** in Inspector to override the procedural sky. Choose the built-in, or enter a Radiance `.hdr` path relative to `assets/`. Change its intensity independently of the viewport's EV100.
 - **Play** edits an isolated copy of the scene. **Pause** keeps that copy available for edits, and **Stop** returns to the original. To try physics, open `scenes/physics_demo.ron` from Asset Browser, start **Play**, and toggle **View → Colliders** to inspect the collision shapes. Luau files under the project asset root hot reload in Play; edit the acceleration in `player.luau` to try it.
 - During Play and Pause, **Viewport** shows the camera and HUD of the game. Click it to give the game the mouse and keyboard; **Shift+Esc** or **Shift+F1** takes them back and leaves the game on screen. Switch **Game / Scene** above the picture to fly around with the editor camera, select and move objects while the game runs. A scene without a camera shows the Scene view. **Stop** puts the editor camera back where it was.
+- Drag tabs and borders to arrange the panels. The panels, the size and place of the window and whether it was maximized are kept for the next launch in `editor-layout.ron`, beside the list of recent projects in your user data. **View → Reset Layout** brings the standard panels back.
 
 See [manual checks](docs/manual-checks.md) for the visual acceptance checklist.
 
