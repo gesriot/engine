@@ -15,6 +15,34 @@ use crate::Simulation;
 mod fixture;
 
 #[test]
+fn sphere_overlap_reports_the_ground_only_within_reach() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fixture::write_to(dir.path())?;
+    let mut assets = AssetServer::with_root(dir.path())?;
+    let path = fixture::PATH.parse()?;
+    assets.load_terrain(&path)?;
+    let mut scene = Scene::new();
+    let terrain = scene.spawn()?;
+    scene.set_terrain(terrain, Terrain { path })?;
+    let mut world = PhysicsWorld::new();
+    world.sync_in(&mut scene, &assets)?;
+    for (x, z) in [(-1.6, -1.6), (0.25, 1.62), (1.51, -0.42)] {
+        let ground = scene
+            .terrain_at(&assets, x, z)
+            .context("height inside terrain")?;
+        // The nearest point lies along the normal, unless a rise is closer.
+        let center = Vec3::new(x, ground.height, z) + ground.normal * 0.3;
+        let found = world.overlap_sphere(center, 0.31, None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].entity, terrain);
+        assert!(found[0].distance <= 0.3 + 1e-4, "{found:?}");
+        let above = center + Vec3::Y * 20.0;
+        assert!(world.overlap_sphere(above, 0.31, None).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn terrain_cpu_picking_height_and_rapier_agree_on_both_triangles() -> Result<()> {
     let dir = tempfile::tempdir()?;
     fixture::write_to(dir.path())?;

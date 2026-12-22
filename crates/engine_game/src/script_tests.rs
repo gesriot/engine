@@ -571,6 +571,67 @@ return {
 }
 
 #[test]
+fn script_overlap_lists_solid_entities_and_a_ray_can_leave_one_out() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let mut solid = |name: &str, x: f32| -> Result<Entity> {
+        let entity = scene.spawn()?;
+        scene.set_tag(entity, Tag(name.into()))?;
+        scene.set_transform(
+            entity,
+            Transform {
+                position: Vec3::X * x,
+                ..Default::default()
+            },
+        )?;
+        scene.set_collider(entity, ColliderComponent::default())?;
+        Ok(entity)
+    };
+    let hero = solid("Hero", 0.0)?;
+    solid("Near", 2.0)?;
+    solid("Far", 4.0)?;
+    let uuid = fixture.attach(
+        &mut scene,
+        hero,
+        "hero",
+        r#"
+        local frame = 0
+        return { on_update = function(self)
+            frame += 1
+            local near = Scene.find_by_name("Near")
+            local function names(...)
+                local found = {}
+                for _, hit in ipairs(Scene.overlap_sphere(...)) do
+                    table.insert(found, string.format("%.2f", hit.distance))
+                    assert(hit.entity:is_valid())
+                end
+                return table.concat(found, " ")
+            end
+            if frame == 1 then
+                assert(names(0, 0, 0, 5) == "0.00 1.50 3.50", names(0, 0, 0, 5))
+                assert(names(0, 0, 0, 2, self.entity) == "1.50")
+                assert(names(0, 9, 0, 2) == "")
+                assert(not pcall(Scene.overlap_sphere, 0, 0, 0, -1))
+                assert(Scene.raycast(0, 0, 0, 1, 0, 0, 9).entity == self.entity)
+                assert(Scene.raycast(0, 0, 0, 1, 0, 0, 9, self.entity).entity == near)
+                near:destroy()
+            elseif frame == 2 then
+                -- No fixed step has run: the collider is there, its owner is not.
+                assert(names(0, 0, 0, 5, self.entity) == "3.50")
+                self.entity:set_position(0, 7, 0)
+            end
+        end }"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    for _ in 0..2 {
+        sim.tick(Duration::from_millis(1), &fixture.assets)?;
+    }
+    assert!(!sim.is_script_faulted(uuid));
+    assert_eq!(position(&sim, hero)?.y, 7.0, "both frames passed");
+    Ok(())
+}
+
+#[test]
 fn script_collision_exit_keeps_the_removed_contact_identity_as_a_stale_handle() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut scene = Scene::new();

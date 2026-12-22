@@ -476,3 +476,109 @@ fn collision_events_include_start_and_removal_end_for_entity_pair() -> Result<()
     assert!(world.events().is_empty());
     Ok(())
 }
+
+#[test]
+fn sphere_overlap_finds_every_solid_shape_once_from_near_to_far() -> Result<()> {
+    let assets = AssetServer::new()?;
+    let mut scene = Scene::new();
+    let mut world = PhysicsWorld::new();
+    let shaped = |shape| ColliderComponent {
+        shape,
+        ..Default::default()
+    };
+    let ball = shaped(ColliderShape::Ball { radius: 0.5 });
+    let capsule = shaped(ColliderShape::Capsule {
+        half_height: 0.5,
+        radius: 0.25,
+    });
+    let plane = shaped(ColliderShape::TriMesh {
+        mesh: assets.mesh_handle(&"builtin://plane".parse()?)?,
+        source_mesh_path: None,
+    });
+    let around = spawn(&mut scene, Vec3::ZERO, None, cuboid(Vec3::splat(0.25)))?;
+    let near = spawn(
+        &mut scene,
+        Vec3::new(1.5, 0.0, 0.0),
+        Some(RigidBodyKind::Dynamic),
+        ball,
+    )?;
+    let upright = spawn(&mut scene, Vec3::new(0.0, 0.75, 1.5), None, capsule)?;
+    let floor = spawn(&mut scene, Vec3::Y * -1.5, None, plane)?;
+    // Turned by 45 degrees: the corner reaches 1.7 m, a box around it more.
+    let corner = spawn(
+        &mut scene,
+        Vec3::new(-1.7 - 2.0_f32.sqrt(), 0.0, 0.0),
+        None,
+        cuboid(Vec3::ONE),
+    )?;
+    let position = Vec3::new(-1.7 - 2.0_f32.sqrt(), 0.0, 0.0);
+    scene.set_transform(
+        corner,
+        Transform {
+            position,
+            rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_4),
+            ..Default::default()
+        },
+    )?;
+    let hero = scene.spawn()?;
+    scene.set_transform(
+        hero,
+        Transform {
+            position: Vec3::new(0.0, 0.0, -1.2),
+            ..Default::default()
+        },
+    )?;
+    scene.set_character_controller(hero, Default::default())?;
+    spawn(
+        &mut scene,
+        Vec3::X * 0.3,
+        None,
+        ColliderComponent {
+            is_sensor: true,
+            ..cuboid(Vec3::ONE)
+        },
+    )?;
+    spawn(&mut scene, Vec3::X * 9.0, None, cuboid(Vec3::ONE))?;
+    // Colliders answer before the first step, like the casts.
+    world.sync_in(&mut scene, &assets)?;
+
+    let found = world.overlap_sphere(Vec3::ZERO, 2.0, None);
+    let expected = [
+        (around, 0.0),
+        (hero, 0.9),
+        (near, 1.0),
+        (upright, 1.270_691),
+        (floor, 1.5),
+        (corner, 1.7),
+    ];
+    assert_eq!(
+        found.iter().map(|hit| hit.entity).collect::<Vec<_>>(),
+        expected.map(|(entity, _)| entity)
+    );
+    for (hit, (_, distance)) in found.iter().zip(expected) {
+        assert!((hit.distance - distance).abs() < 1e-4, "{hit:?}");
+        assert_eq!(scene.uuid(hit.entity), Some(hit.uuid));
+    }
+    // The reach ends exactly at the radius and one entity may be left out.
+    let found = world.overlap_sphere(Vec3::ZERO, 1.05, Some(around));
+    let found: Vec<_> = found.iter().map(|hit| hit.entity).collect();
+    assert_eq!(found, [hero, near]);
+    assert!(world.overlap_sphere(Vec3::NAN, 1.0, None).is_empty());
+    assert!(world.overlap_sphere(Vec3::ZERO, 0.0, None).is_empty());
+    Ok(())
+}
+
+#[test]
+fn sphere_overlap_orders_equal_distances_by_uuid() -> Result<()> {
+    let assets = AssetServer::new()?;
+    let mut scene = Scene::new();
+    let mut world = PhysicsWorld::new();
+    for position in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, Vec3::Y] {
+        spawn(&mut scene, position, None, cuboid(Vec3::splat(0.25)))?;
+    }
+    world.sync_in(&mut scene, &assets)?;
+    let found = world.overlap_sphere(Vec3::ZERO, 1.0, None);
+    assert_eq!(found.len(), 5);
+    assert!(found.is_sorted_by_key(|hit| hit.uuid), "{found:?}");
+    Ok(())
+}

@@ -384,6 +384,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
     )?;
     scene.set("raycast", lua.create_function(raycast)?)?;
     scene.set("sphere_cast", lua.create_function(sphere_cast)?)?;
+    scene.set("overlap_sphere", lua.create_function(overlap_sphere)?)?;
 
     let input = lua.create_table()?;
     crate::input_actions::install_action_api(lua, &input)?;
@@ -481,11 +482,11 @@ fn install_terrain_api(lua: &Lua) -> mlua::Result<()> {
     lua.globals().set("Terrain", terrain)
 }
 
-type RayArguments = (f32, f32, f32, f32, f32, f32, f32);
+type RayArguments = (f32, f32, f32, f32, f32, f32, f32, Option<AnyUserData>);
 
 fn raycast(
     lua: &Lua,
-    (ox, oy, oz, dx, dy, dz, max_dist): RayArguments,
+    (ox, oy, oz, dx, dy, dz, max_dist, exclude): RayArguments,
 ) -> mlua::Result<Option<Table>> {
     let origin = Vec3::new(ox, oy, oz);
     let direction = Vec3::new(dx, dy, dz);
@@ -494,11 +495,15 @@ fn raycast(
             "raycast requires finite arguments and a nonnegative maximum distance".into(),
         ));
     }
+    let exclude = excluded_uuid(exclude)?;
     // Copy the hit/UUID out of app_data before creating any Lua values.
     let hit = read_context(lua, |ctx| {
+        let excluded = exclude.and_then(|uuid| ctx.scene.entity_by_uuid(uuid));
         Ok(ctx
             .physics
-            .raycast(origin, direction, max_dist)
+            .raycast_where(origin, direction, max_dist, |entity, _| {
+                Some(entity) != excluded
+            })
             .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
     })?;
     hit.map(|(hit, uuid)| hit_table(lua, hit, EntityHandle(uuid)))
@@ -524,9 +529,7 @@ fn sphere_cast(
             "sphere_cast requires finite arguments, positive radius and nonnegative maximum distance",
         ));
     }
-    let exclude = exclude
-        .map(|handle| handle.borrow::<EntityHandle>().map(|id| id.0))
-        .transpose()?;
+    let exclude = excluded_uuid(exclude)?;
     let hit = read_context(lua, |ctx| {
         let excluded = exclude.and_then(|uuid| ctx.scene.entity_by_uuid(uuid));
         Ok(ctx
@@ -535,6 +538,41 @@ fn sphere_cast(
             .and_then(|hit| Some((hit, ctx.scene.uuid(hit.entity)?))))
     })?;
     hit.map(|(hit, uuid)| hit_table(lua, hit, EntityHandle(uuid)))
+        .transpose()
+}
+
+/// `{ entity, distance }` of everything solid around a point.
+fn overlap_sphere(
+    lua: &Lua,
+    (x, y, z, radius, exclude): (f32, f32, f32, f32, Option<AnyUserData>),
+) -> mlua::Result<Table> {
+    let center = Vec3::new(x, y, z);
+    if !center.is_finite() || !radius.is_finite() || radius <= 0.0 {
+        return Err(mlua::Error::runtime(
+            "overlap_sphere requires a finite center and a positive radius",
+        ));
+    }
+    let exclude = excluded_uuid(exclude)?;
+    let found = read_context(lua, |ctx| {
+        let excluded = exclude.and_then(|uuid| ctx.scene.entity_by_uuid(uuid));
+        let mut found = ctx.physics.overlap_sphere(center, radius, excluded);
+        // A collider outlives its removed entity until the next fixed step.
+        found.retain(|overlap| ctx.scene.uuid(overlap.entity).is_some());
+        Ok(found)
+    })?;
+    let result = lua.create_table_with_capacity(found.len(), 0)?;
+    for overlap in found {
+        let row = lua.create_table_with_capacity(0, 2)?;
+        row.set("entity", EntityHandle(overlap.uuid))?;
+        row.set("distance", overlap.distance)?;
+        result.push(row)?;
+    }
+    Ok(result)
+}
+
+fn excluded_uuid(handle: Option<AnyUserData>) -> mlua::Result<Option<Uuid>> {
+    handle
+        .map(|handle| handle.borrow::<EntityHandle>().map(|id| id.0))
         .transpose()
 }
 

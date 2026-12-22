@@ -2,7 +2,7 @@
 
 mod conversion;
 
-pub use world::{CollisionEvent, FIXED_DT, PhysicsError, PhysicsWorld, RayHit};
+pub use world::{CollisionEvent, FIXED_DT, Overlap, PhysicsError, PhysicsWorld, RayHit};
 
 mod world;
 

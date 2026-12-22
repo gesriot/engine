@@ -43,6 +43,15 @@ pub struct RayHit {
     pub distance: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overlap {
+    pub entity: Entity,
+    pub uuid: Uuid,
+    /// From the center of the sphere to the nearest point of the collider;
+    /// zero inside a solid one.
+    pub distance: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollisionEvent {
     CollisionStart { a: Entity, b: Entity },
@@ -759,6 +768,54 @@ impl PhysicsWorld {
             }
         }
         result
+    }
+
+    /// Entities with a solid collider within a sphere, each one once, from the
+    /// nearest to the farthest and by UUID at equal distances.
+    pub fn overlap_sphere(
+        &self,
+        center: Vec3,
+        radius: f32,
+        excluded: Option<Entity>,
+    ) -> Vec<Overlap> {
+        let mut found: Vec<Overlap> = Vec::new();
+        if !center.is_finite() || !radius.is_finite() || radius <= 0.0 {
+            return found;
+        }
+        let center = point(center);
+        for (handle, collider) in self.colliders.iter() {
+            let Some(&ColliderIdentity { entity, uuid }) = self.collider_entities.get(&handle)
+            else {
+                continue;
+            };
+            if collider.is_sensor() || Some(entity) == excluded {
+                continue;
+            }
+            let Some(pose) = self.collider_pose(collider) else {
+                continue;
+            };
+            let Some(nearest) = collider
+                .shape()
+                .project_point_with_max_dist(&pose, &center, true, radius)
+            else {
+                continue;
+            };
+            let distance = (nearest.point - center).norm();
+            match found.iter_mut().find(|other| other.entity == entity) {
+                Some(other) => other.distance = other.distance.min(distance),
+                None => found.push(Overlap {
+                    entity,
+                    uuid,
+                    distance,
+                }),
+            }
+        }
+        found.sort_unstable_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then_with(|| a.uuid.cmp(&b.uuid))
+        });
+        found
     }
 
     fn collider_pose(&self, collider: &Collider) -> Option<Isometry3<f32>> {
