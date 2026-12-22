@@ -240,9 +240,15 @@ impl Default for WindowPlace {
 impl WindowPlace {
     pub(crate) fn record(&mut self, window: &Window) {
         self.maximized = window.is_maximized();
+        // winit opens a macOS window by the place of its content, not its frame.
+        let position = if cfg!(target_os = "macos") {
+            window.inner_position()
+        } else {
+            window.outer_position()
+        };
         if !self.maximized
             && window.fullscreen().is_none()
-            && let Ok(position) = window.outer_position()
+            && let Ok(position) = position
         {
             self.restored = Some(Area::new(position, window.inner_size()));
         }
