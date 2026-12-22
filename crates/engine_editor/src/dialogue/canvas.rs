@@ -3,13 +3,14 @@ use std::collections::BTreeMap;
 use egui::{Color32, Pos2, Ui};
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, OutPinId, Snarl,
-    ui::{PinInfo, PinPlacement, SnarlPin, SnarlStyle, SnarlViewer, SnarlWidget},
+    ui::{PinInfo, SnarlPin, SnarlViewer, SnarlWidget},
 };
 use engine_assets::AssetPath;
 use engine_gameplay::{BranchCase, DIALOGUE_END, DialogueGraph, DialogueNode, SayNext};
 use engine_scene::Uuid;
 
 use super::files;
+use crate::graph_view;
 
 pub(super) fn build_view(graph: &DialogueGraph) -> Snarl<String> {
     let mut view = Snarl::new();
@@ -53,14 +54,7 @@ pub(super) fn show(
 ) {
     let size = ui.available_size().max(egui::Vec2::ZERO);
     let salt = ("dialogue-canvas", address.to_string());
-    let shown = ui.id().with(&salt);
-    let first = ui.data(|data| data.get_temp::<()>(shown)).is_none();
-    // Fitting a large graph makes its text unreadable. Open it at a readable
-    // zoom instead, with the start node at the left edge.
-    let reading_start = (first && size.min_elem() > 0.0).then(|| {
-        ui.data_mut(|data| data.insert_temp(shown, ()));
-        ui.next_widget_position() + egui::vec2(24.0, size.y * 0.35)
-    });
+    let reading_start = graph_view::reading_start(ui, &salt, size);
     let mut viewer = Viewer {
         graph,
         address,
@@ -68,14 +62,8 @@ pub(super) fn show(
         status,
         reading_start,
     };
-    // Pins on the edge of a node leave its labels readable.
-    let style = SnarlStyle {
-        pin_placement: Some(PinPlacement::Edge),
-        pin_size: Some(9.0),
-        ..SnarlStyle::new()
-    };
     SnarlWidget::new()
-        .style(style)
+        .style(graph_view::style())
         .id_salt(salt)
         .min_size(size)
         .max_size(size)
@@ -193,8 +181,6 @@ struct Viewer<'a> {
     reading_start: Option<egui::Pos2>,
 }
 
-const READABLE_ZOOM: f32 = 0.85;
-
 impl SnarlViewer<String> for Viewer<'_> {
     fn current_transform(
         &mut self,
@@ -202,11 +188,9 @@ impl SnarlViewer<String> for Viewer<'_> {
         view: &mut Snarl<String>,
     ) {
         if let Some(target) = self.reading_start.take()
-            && to_global.scaling < READABLE_ZOOM
             && let Some((start, _)) = view.nodes_pos().find(|(_, id)| **id == self.graph.start)
         {
-            to_global.scaling = READABLE_ZOOM;
-            to_global.translation = target.to_vec2() - start.to_vec2() * READABLE_ZOOM;
+            graph_view::zoom_to_readable(to_global, target, start);
         }
     }
 

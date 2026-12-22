@@ -102,7 +102,9 @@ impl field::Visit for EventText {
     fn record_debug(&mut self, field: &field::Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
             let _ = write!(self.message, "{value:?}");
-        } else {
+        } else if !field.name().starts_with("log.") {
+            // `log.*` is the source location of a bridged `log` record. The log
+            // file leaves it out too.
             if !self.fields.is_empty() {
                 self.fields.push(' ');
             }
@@ -189,7 +191,7 @@ mod tests {
         let subscriber = tracing_subscriber::registry().with(buffer.clone());
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!("discard me");
-            tracing::warn!(count = 3, "retry");
+            tracing::warn!(count = 3, log.file = "src/lib.rs", "retry");
             tracing::info!("done");
         });
         let entries = buffer.snapshot();

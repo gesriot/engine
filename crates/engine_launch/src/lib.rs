@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use engine_project::ProjectError;
 
 pub use chooser::{Choice, StartupMode, choose_project};
-pub use native::{UnsavedChoice, ask_unsaved, create_project, pick_project_folder, show_error};
+pub use native::{create_project, pick_project_folder, show_error};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {

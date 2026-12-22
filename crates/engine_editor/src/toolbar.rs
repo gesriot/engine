@@ -26,7 +26,22 @@ pub(crate) struct ViewOptions<'a> {
 pub(crate) struct Toolbar {
     dialog: Option<Dialog>,
     recent_projects: Vec<RecentProject>,
-    project_request: Option<ProjectRequest>,
+    leaving: Option<LeaveStep>,
+    opened_scene: bool,
+}
+
+/// Leaving the project, by closing the window or by opening another one.
+pub(crate) enum Leave {
+    Quit,
+    Open(ProjectRequest),
+}
+
+/// What the dock should do next about leaving.
+pub(crate) enum LeaveStep {
+    /// Ask about unsaved work, if there is any.
+    Ask(Leave),
+    Save(Leave),
+    Go(Leave),
 }
 
 pub(crate) enum ProjectRequest {
@@ -54,6 +69,7 @@ pub(crate) enum Action {
 enum Replacement {
     New,
     Load(AssetPath),
+    Leave(Leave),
 }
 
 enum Dialog {
@@ -87,8 +103,55 @@ impl Toolbar {
         self.recent_projects = projects;
     }
 
-    pub(crate) fn take_project_request(&mut self) -> Option<ProjectRequest> {
-        self.project_request.take()
+    pub(crate) fn take_leaving(&mut self) -> Option<LeaveStep> {
+        self.leaving.take()
+    }
+
+    /// Ask what to do with unsaved work. The dialog belongs to the editor: a
+    /// system one opened while the window closes can stay invisible on Windows.
+    pub(crate) fn ask_before_leaving(&mut self, leave: Leave, error: Option<String>) {
+        self.dialog = Some(Dialog::ConfirmDiscard {
+            replacement: Replacement::Leave(leave),
+            error,
+        });
+    }
+
+    /// Leave as soon as the open Save As dialog has written the new scene.
+    /// Returns the request when no such dialog is open.
+    pub(crate) fn leave_after_naming(&mut self, leave: Leave) -> Option<Leave> {
+        match &mut self.dialog {
+            Some(Dialog::SaveAs { then, .. }) => {
+                *then = Some(Replacement::Leave(leave));
+                None
+            }
+            _ => Some(leave),
+        }
+    }
+
+    /// True once after another scene has been opened.
+    pub(crate) fn take_opened_scene(&mut self) -> bool {
+        std::mem::take(&mut self.opened_scene)
+    }
+
+    fn replace(&mut self, state: &mut EditorState, replacement: Replacement) -> Result<()> {
+        match replacement {
+            Replacement::Leave(leave) => {
+                self.leaving = Some(LeaveStep::Ask(leave));
+                return Ok(());
+            }
+            Replacement::New => state.new_scene()?,
+            Replacement::Load(address) => {
+                let source = disk_path(state.asset_browser.root(), &address, true)?;
+                let file = if prefab_editor::is_prefab(&address) {
+                    PrefabAsset::read(&source)?.into_scene_file()
+                } else {
+                    SceneFile::read(&source)?
+                };
+                state.load_scene(address, file)?;
+            }
+        }
+        self.opened_scene = true;
+        Ok(())
     }
 
     /// The top bar: menus, transport buttons and the current mode.
@@ -142,10 +205,10 @@ impl Toolbar {
         }
         ui.separator();
         if menu_item(ui, true, "Open Project…", None) {
-            self.project_request = Some(ProjectRequest::OpenFolder);
+            self.leaving = Some(LeaveStep::Ask(Leave::Open(ProjectRequest::OpenFolder)));
         }
         if menu_item(ui, true, "New Project…", None) {
-            self.project_request = Some(ProjectRequest::NewProject);
+            self.leaving = Some(LeaveStep::Ask(Leave::Open(ProjectRequest::NewProject)));
         }
         ui.menu_button("Recent Projects", |ui| {
             if self.recent_projects.is_empty() {
@@ -155,12 +218,16 @@ impl Toolbar {
                 let current = state
                     .project()
                     .is_some_and(|project| project.root() == recent.root.as_path());
+                // Two copies of a project share a name; the folder tells them apart.
+                let button =
+                    Button::new(recent.name.as_str()).shortcut_text(short_path(&recent.root));
                 if ui
-                    .add_enabled(!current, Button::new(recent.name.as_str()))
+                    .add_enabled(!current, button)
                     .on_hover_text(recent.root.display().to_string())
                     .clicked()
                 {
-                    self.project_request = Some(ProjectRequest::Recent(recent.root.clone()));
+                    let request = ProjectRequest::Recent(recent.root.clone());
+                    self.leaving = Some(LeaveStep::Ask(Leave::Open(request)));
                     ui.close();
                 }
             }
@@ -184,9 +251,13 @@ impl Toolbar {
         };
         match dialog {
             Dialog::ConfirmDiscard { replacement, error } => {
-                let name = state
-                    .scene_path()
-                    .map_or_else(|| "this new scene".into(), ToString::to_string);
+                let name = if matches!(replacement, Replacement::Leave(_)) {
+                    "this project".into()
+                } else {
+                    state
+                        .scene_path()
+                        .map_or_else(|| "this new scene".into(), ToString::to_string)
+                };
                 let response = Modal::new(Id::new("scene-discard")).show(ctx, |ui| {
                     ui.heading("Save changes?");
                     ui.label(format!("You have unsaved changes in {name}."));
@@ -204,12 +275,24 @@ impl Toolbar {
                     .inner
                 });
                 let (save_first, discard, cancel) = response.inner;
+                let replacement = match replacement {
+                    // Only the dock knows every open document.
+                    Replacement::Leave(leave) if save_first => {
+                        self.leaving = Some(LeaveStep::Save(leave));
+                        return;
+                    }
+                    Replacement::Leave(leave) if discard => {
+                        self.leaving = Some(LeaveStep::Go(leave));
+                        return;
+                    }
+                    other => other,
+                };
                 if save_first {
                     match state.scene_path().cloned() {
                         // A failed save keeps both the scene and the question.
                         Some(address) => match save(state, address) {
                             Ok(()) => {
-                                if let Err(error) = replace(state, replacement) {
+                                if let Err(error) = self.replace(state, replacement) {
                                     tracing::error!(error = %format_args!("{error:#}"), "Could not replace scene");
                                 }
                             }
@@ -224,7 +307,7 @@ impl Toolbar {
                         None => self.open_save_as(state, Some(replacement)),
                     }
                 } else if discard {
-                    if let Err(error) = replace(state, replacement) {
+                    if let Err(error) = self.replace(state, replacement) {
                         tracing::error!(%error, "Could not replace scene");
                     }
                 } else if !cancel && !response.should_close() {
@@ -261,7 +344,7 @@ impl Toolbar {
                     {
                         Ok(()) => {
                             if let Some(replacement) = then
-                                && let Err(error) = replace(state, replacement)
+                                && let Err(error) = self.replace(state, replacement)
                             {
                                 tracing::error!(%error, "Could not replace scene");
                             }
@@ -417,7 +500,7 @@ impl Toolbar {
             });
             Ok(())
         } else {
-            replace(state, replacement)
+            self.replace(state, replacement)
         }
     }
 
@@ -581,19 +664,16 @@ fn save(state: &mut EditorState, address: AssetPath) -> Result<()> {
     state.save_scene(address, &target)
 }
 
-fn replace(state: &mut EditorState, replacement: Replacement) -> Result<()> {
-    match replacement {
-        Replacement::New => state.new_scene(),
-        Replacement::Load(address) => {
-            let source = disk_path(state.asset_browser.root(), &address, true)?;
-            let file = if prefab_editor::is_prefab(&address) {
-                PrefabAsset::read(&source)?.into_scene_file()
-            } else {
-                SceneFile::read(&source)?
-            };
-            state.load_scene(address, file)
-        }
+/// The end of a long path is what tells two folders apart.
+fn short_path(path: &Path) -> String {
+    const LIMIT: usize = 44;
+    let text = path.display().to_string();
+    let length = text.chars().count();
+    if length <= LIMIT {
+        return text;
     }
+    let tail: String = text.chars().skip(length - LIMIT + 1).collect();
+    format!("…{tail}")
 }
 
 /// AssetPath handles the lexical checks; a scene file cannot be a built-in or a sub-asset.

@@ -307,6 +307,14 @@ impl ApplicationHandler for Chooser<'_> {
         let response = window.input.on_window_event(&window.window, &event);
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            // The editor runs without the system menu that would handle this.
+            #[cfg(target_os = "macos")]
+            WindowEvent::KeyboardInput { event: key, .. }
+                if key.physical_key == winit::keyboard::KeyCode::KeyQ
+                    && window.context.input(|input| input.modifiers.mac_cmd) =>
+            {
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 // The startup WM_SIZE on Windows can be queued with the
                 // default extent, before the requested client size is applied.
@@ -373,9 +381,8 @@ impl ChooserWindow {
                     .with_min_inner_size(LogicalSize::new(380.0, 260.0)),
             )?,
         );
-        let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
-            event_loop.owned_display_handle(),
-        ));
+        let descriptor =
+            engine_render::window_instance_descriptor(Box::new(event_loop.owned_display_handle()));
         let (gpu, surface) = pollster::block_on(GpuContext::for_window_with_options(
             descriptor,
             window.clone(),

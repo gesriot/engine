@@ -359,6 +359,7 @@ impl EditorState {
         self.terrain_saves_published(paths);
         self.scene_path = Some(address);
         self.dirty = false;
+        self.undo.mark_saved();
         self.asset_browser.refresh();
         Ok(())
     }
@@ -543,9 +544,10 @@ impl EditorState {
             self.undo
                 .undo(&mut self.editor_scene, &mut self.assets, &self.components)?
         };
-        // An undo after Save can itself create unsaved edits.
-        self.dirty |= changed;
         if changed {
+            // An undo after Save can itself create unsaved edits, and an undo
+            // back to the saved scene leaves none.
+            self.dirty = !self.undo.is_saved();
             if let Some(path) = terrain_path {
                 self.terrain_tools.changed(path);
             }
@@ -1890,6 +1892,28 @@ mod tests {
     }
 
     #[test]
+    fn undo_back_to_the_saved_scene_leaves_nothing_to_save() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let project = Project::create(folder.path(), "Saved", None)?;
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        let address = state.scene_path().context("the start scene")?.clone();
+        let file = state.assets.root().join(address.to_string());
+        state.create_entity(None, None)?;
+        state.save_scene(address, &file)?;
+        assert!(!state.is_dirty());
+        state.undo_or_redo(false)?;
+        assert!(state.is_dirty(), "the file still has the entity");
+        state.undo_or_redo(true)?;
+        assert!(!state.is_dirty());
+        // The saved state is gone once another edit replaces it.
+        state.undo_or_redo(false)?;
+        state.create_entity(None, None)?;
+        state.undo_or_redo(false)?;
+        assert!(state.is_dirty());
+        Ok(())
+    }
+
+    #[test]
     fn new_discards_history_and_user_assets_and_restores_untitled() -> Result<()> {
         let mut state = EditorState::new(LogBuffer::new(8))?;
         state.load_scene(
@@ -1901,7 +1925,7 @@ mod tests {
         )?;
         state.create_entity(None, Some(Primitive::Plane))?;
         state.undo_or_redo(false)?;
-        assert!(state.undo.can_redo() && state.is_dirty());
+        assert!(state.undo.can_redo() && !state.is_dirty());
         let custom = state
             .assets
             .add_material("materials/a.glb".parse()?, MaterialData::default())?;

@@ -14,7 +14,8 @@ use crate::{
     inspector, prefab_editor,
 };
 
-const TILE: egui::Vec2 = vec2(92.0, 84.0);
+// Two lines of a name fit in the bottom panel of a 1366x768 window.
+const TILE: egui::Vec2 = vec2(92.0, 70.0);
 
 pub(crate) enum AssetAction {
     Import(AssetPath),
@@ -470,7 +471,7 @@ impl AssetBrowser {
         let Some(path) = self.selected.clone() else {
             ui.weak(match &self.selected_folder {
                 Some(_) => "Double-click to open the folder.",
-                None => "Double-click opens an asset. Right-click shows what it can do.",
+                None => "Double-click opens an asset. Right-click a file for more.",
             });
             return;
         };
@@ -594,10 +595,10 @@ fn tile(ui: &mut Ui, name: &str, icon: (&str, Color32), selected: bool) -> egui:
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, fill);
     painter.text(
-        rect.center_top() + vec2(0.0, 26.0),
+        rect.center_top() + vec2(0.0, 20.0),
         Align2::CENTER_CENTER,
         icon.0,
-        egui::FontId::proportional(32.0),
+        egui::FontId::proportional(28.0),
         icon.1,
     );
     let mut job = egui::text::LayoutJob::simple(
@@ -608,8 +609,9 @@ fn tile(ui: &mut Ui, name: &str, icon: (&str, Color32), selected: bool) -> egui:
     );
     job.halign = egui::Align::Center;
     job.wrap.max_rows = 2;
-    job.wrap.break_anywhere = true;
-    let text = Rect::from_min_max(rect.left_top() + vec2(4.0, 50.0), rect.max);
+    // Break after "_" or "." where possible, not inside a word.
+    job.wrap.break_anywhere = false;
+    let text = Rect::from_min_max(rect.left_top() + vec2(4.0, 39.0), rect.max);
     painter.galley(text.center_top(), painter.layout_job(job), color);
     response
 }

@@ -28,13 +28,6 @@ pub(crate) fn pick_new_project_folder(parent: Option<&Window>) -> Option<PathBuf
     pick_folder(parent, "Choose a Folder for the New Project", true)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UnsavedChoice {
-    Save,
-    Discard,
-    Cancel,
-}
-
 #[cfg(any(windows, target_os = "macos"))]
 fn pick_folder(parent: Option<&Window>, title: &str, create: bool) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
@@ -49,24 +42,6 @@ fn pick_folder(parent: Option<&Window>, title: &str, create: bool) -> Option<Pat
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) const fn has_folder_picker() -> bool {
     true
-}
-
-/// Ask what to do with unsaved changes. Closing the dialog keeps the document.
-#[cfg(any(windows, target_os = "macos"))]
-pub fn ask_unsaved(parent: Option<&Window>) -> UnsavedChoice {
-    let mut dialog = rfd::MessageDialog::new()
-        .set_title("Unsaved Changes")
-        .set_description("Save your changes before closing the project?")
-        .set_level(rfd::MessageLevel::Warning)
-        .set_buttons(rfd::MessageButtons::YesNoCancel);
-    if let Some(parent) = parent {
-        dialog = dialog.set_parent(parent);
-    }
-    match dialog.show() {
-        rfd::MessageDialogResult::Yes => UnsavedChoice::Save,
-        rfd::MessageDialogResult::No => UnsavedChoice::Discard,
-        _ => UnsavedChoice::Cancel,
-    }
 }
 
 /// Show a native error message even when there is no terminal or engine window.
@@ -123,31 +98,6 @@ pub(crate) fn has_folder_picker() -> bool {
         std::env::split_paths(&path)
             .any(|base| base.join("zenity").is_file() || base.join("kdialog").is_file())
     })
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn ask_unsaved(_parent: Option<&Window>) -> UnsavedChoice {
-    let title = "Unsaved Changes";
-    let message = "Discard unsaved changes?";
-    command_output(
-        "zenity",
-        &["--question", "--title", title, "--text", message],
-    )
-    .or_else(|| command_output("kdialog", &["--title", title, "--yesno", message]))
-    .or_else(|| {
-        command_output(
-            "xmessage",
-            &[
-                "-buttons",
-                "Discard:0,Cancel:1",
-                "-default",
-                "Cancel",
-                message,
-            ],
-        )
-    })
-    .filter(|output| output.status.success())
-    .map_or(UnsavedChoice::Cancel, |_| UnsavedChoice::Discard)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

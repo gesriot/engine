@@ -20,7 +20,7 @@ use crate::{
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
-    toolbar::{ProjectRequest, Toolbar},
+    toolbar::{Leave, LeaveStep, Toolbar},
     waypoints,
 };
 
@@ -294,7 +294,7 @@ fn pointer_uv(rect: Rect, pointer: Pos2) -> Vec2 {
 
 impl Default for EditorDock {
     fn default() -> Self {
-        let mut state = DockState::new(vec![Tab::Viewport, Tab::Dialogue]);
+        let mut state = DockState::new(vec![Tab::Viewport, Tab::Dialogue, Tab::Blueprint]);
         let tree = state.main_surface_mut();
         let [top, _] = tree.split_below(
             NodeIndex::root(),
@@ -302,7 +302,6 @@ impl Default for EditorDock {
             vec![
                 Tab::Assets,
                 Tab::Console,
-                Tab::Blueprint,
                 Tab::Problems,
                 Tab::Stats,
                 Tab::GameState,
@@ -380,8 +379,37 @@ impl EditorDock {
         self.toolbar.set_recent_projects(projects);
     }
 
-    pub(crate) fn take_project_request(&mut self) -> Option<ProjectRequest> {
-        self.toolbar.take_project_request()
+    /// Returns the request when nothing is unsaved. Otherwise a dialog asks
+    /// first and `continue_leaving` reports the answer.
+    pub(crate) fn request_leave(
+        &mut self,
+        editor: &mut EditorState,
+        leave: Leave,
+    ) -> Option<Leave> {
+        let error = match self.prepare_project_change(editor) {
+            Ok(false) => return Some(leave),
+            Ok(true) => None,
+            Err(error) => Some(format!("{error:#}")),
+        };
+        self.toolbar.ask_before_leaving(leave, error);
+        None
+    }
+
+    /// Follow the menus and the dialog of this frame.
+    pub(crate) fn continue_leaving(&mut self, editor: &mut EditorState) -> Option<Leave> {
+        let leave = match self.toolbar.take_leaving()? {
+            LeaveStep::Ask(leave) => return self.request_leave(editor, leave),
+            LeaveStep::Go(leave) => return Some(leave),
+            LeaveStep::Save(leave) => leave,
+        };
+        let error = match self.save_all(editor) {
+            Ok(true) => return Some(leave),
+            Ok(false) => "Some documents could not be saved. See the Console.".into(),
+            Err(error) => format!("Could not save: {error:#}"),
+        };
+        let leave = self.toolbar.leave_after_naming(leave)?;
+        self.toolbar.ask_before_leaving(leave, Some(error));
+        None
     }
 
     pub(crate) fn prepare_project_change(
@@ -477,6 +505,8 @@ impl EditorDock {
                 DockArea::new(&mut self.state)
                     .show_close_buttons(false)
                     .show_leaf_close_all_buttons(false)
+                    // A collapsed side panel leaves an empty column.
+                    .show_leaf_collapse_buttons(false)
                     .show_inside(ui, &mut viewer);
             });
         // The dock may visit Hierarchy before Viewport. Apply the tree's
@@ -492,6 +522,8 @@ impl EditorDock {
             (viewer.focus_blueprint, Tab::Blueprint),
             (viewer.focus_dialogue, Tab::Dialogue),
             (viewer.focus_item, Tab::Inspector),
+            // Show the scene that was just opened, not the dialogue in front.
+            (self.toolbar.take_opened_scene(), Tab::Viewport),
         ] {
             if requested && let Some(path) = self.state.find_tab(&tab) {
                 if let Err(error) = self.state.set_active_tab(path) {
@@ -784,7 +816,8 @@ impl TabViewer for Viewer<'_> {
             }
         }
 
-        let (brush_mode, link) = viewport_header(ui, self.stats, self.gizmo, self.editor);
+        let (brush_mode, link) =
+            viewport_header(ui, self.stats, self.gizmo, self.editor, self.game_capture);
         if let Some(link) = link {
             self.editor.queue_document(link);
         }
@@ -945,6 +978,7 @@ fn viewport_header(
     stats: RenderStats,
     gizmo: &mut ViewportGizmo,
     state: &mut EditorState,
+    game_capture: bool,
 ) -> (bool, Option<crate::toolbar::Action>) {
     ui.horizontal_wrapped(|ui| {
         let brush_mode = terrain::controls(ui, state);
@@ -954,12 +988,19 @@ fn viewport_header(
         let link = crate::waypoints::toolbar_controls(ui, state);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.weak("?").on_hover_text(
-                "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse or Alt + Shift + left mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: Shift+F1 returns control to the editor",
+                "Right mouse + WASD/QE: fly\nMiddle mouse or Alt + left mouse: orbit\nCtrl + middle mouse or Alt + Shift + left mouse: pan\nWheel or touchpad scroll: zoom towards the cursor\nF: frame the selection\nPlay: Shift+Esc or Shift+F1 returns control to the editor",
             );
             ui.weak(format!("{} draws", stats.draw_calls)).on_hover_text(format!(
                 "Visible meshes: {}\nScene draws: {}\nShadow draws: {}",
                 stats.visible_objects, stats.draw_calls, stats.shadow_draw_calls
             ));
+            if state.mode() == EditorMode::Play {
+                ui.weak(if game_capture {
+                    "Shift+Esc releases the mouse"
+                } else {
+                    "Click the view to play"
+                });
+            }
         });
         (brush_mode, link)
     })
@@ -1521,6 +1562,81 @@ mod tests {
 
         state.items.open(state.assets.root(), None);
         assert!(dock.prepare_project_change(&mut state)?);
+        Ok(())
+    }
+
+    #[test]
+    fn closing_with_unsaved_work_asks_in_the_editor_and_follows_the_answer() -> anyhow::Result<()> {
+        use anyhow::Context;
+        use engine_core::logging::LogBuffer;
+        use engine_project::Project;
+
+        let folder = tempfile::tempdir()?;
+        let project = Project::create(folder.path(), "Close", None)?;
+        let scene = project.startup_scene_path().to_path_buf();
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        let mut dock = EditorDock::default();
+        let ctx = egui::Context::default();
+        let frame = |dock: &mut EditorDock, state: &mut EditorState, label: &str, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                dock.toolbar.show_dialogs(ui.ctx(), state, None);
+            });
+            output.textures_delta.clear();
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        let click = |dock: &mut EditorDock, state: &mut EditorState, label: &str| {
+            frame(dock, state, label, vec![]);
+            let at = frame(dock, state, label, vec![]).context("the button is drawn")?;
+            for pressed in [true, false] {
+                let button = Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(dock, state, label, vec![Event::PointerMoved(at), button]);
+            }
+            anyhow::Ok(())
+        };
+
+        assert!(dock.request_leave(&mut state, Leave::Quit).is_some());
+        let original = std::fs::read(&scene)?;
+        state.create_entity(None, None)?;
+
+        assert!(dock.request_leave(&mut state, Leave::Quit).is_none());
+        click(&mut dock, &mut state, "Cancel")?;
+        assert!(dock.continue_leaving(&mut state).is_none());
+        assert!(state.is_dirty() && !dock.toolbar.modal_open());
+
+        assert!(dock.request_leave(&mut state, Leave::Quit).is_none());
+        click(&mut dock, &mut state, "Don't Save")?;
+        assert!(dock.continue_leaving(&mut state).is_some());
+        assert_eq!(std::fs::read(&scene)?, original);
+
+        assert!(dock.request_leave(&mut state, Leave::Quit).is_none());
+        click(&mut dock, &mut state, "Save")?;
+        assert!(dock.continue_leaving(&mut state).is_some());
+        assert_ne!(std::fs::read(&scene)?, original);
+
+        // A new scene needs a name first; the editor still closes afterwards.
+        state.new_scene()?;
+        state.create_entity(None, None)?;
+        assert!(dock.request_leave(&mut state, Leave::Quit).is_none());
+        click(&mut dock, &mut state, "Save")?;
+        assert!(dock.continue_leaving(&mut state).is_none());
+        click(&mut dock, &mut state, "Save")?;
+        assert!(dock.continue_leaving(&mut state).is_some());
+        assert!(state.scene_path().is_some() && !state.is_dirty());
         Ok(())
     }
 

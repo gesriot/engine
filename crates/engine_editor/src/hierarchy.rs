@@ -356,6 +356,8 @@ pub(crate) struct Row<'a> {
     pub(crate) prefab: bool,
 }
 
+const MIN_NAME_WIDTH: f32 = 80.0;
+
 fn row_indent(depth: u32) -> f32 {
     INDENT * depth.min(40) as f32
 }
@@ -365,14 +367,23 @@ pub(crate) fn tree_row(ui: &mut Ui, row: &Row<'_>) -> (egui::Response, bool) {
     let left = row_indent(row.depth);
     let text_left = left + INDENT + ICON_WIDTH;
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let name = ui
-        .painter()
-        .layout_no_wrap(row.name.to_owned(), font.clone(), Color32::PLACEHOLDER);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        row.name.to_owned(),
+        font.clone(),
+        Color32::PLACEHOLDER,
+    );
+    // A long name ends in "…". Only deep nesting makes the tree scroll sideways.
+    let text_width = (ui.available_width() - text_left - 6.0).max(MIN_NAME_WIDTH);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+    let name = ui.painter().layout_job(job);
     let size = vec2(
         ui.available_width().max(text_left + name.size().x + 6.0),
         ui.spacing().interact_size.y,
     );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    if name.elided {
+        response = response.on_hover_text(row.name);
+    }
     let toggle = row.expanded.map(|expanded| {
         let center = rect.left_center() + vec2(left + INDENT * 0.5, 0.0);
         let area = Rect::from_center_size(center, vec2(INDENT, size.y));
@@ -535,5 +546,32 @@ fn create_menu(ui: &mut Ui, actions: &mut Vec<HierarchyAction>) {
             actions.push(HierarchyAction::Create(None, primitive));
             ui.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_is_shortened_to_the_panel_width() {
+        let ctx = egui::Context::default();
+        let mut widths = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_max_width(160.0);
+            for name in ["Sun", "Player (click Viewport for WASD / Space / Shift)"] {
+                let row = Row {
+                    name,
+                    icon: ("📦", Color32::WHITE),
+                    depth: 0,
+                    expanded: None,
+                    selected: false,
+                    prefab: false,
+                };
+                widths.push(tree_row(ui, &row).0.rect.width());
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!(widths, [160.0, 160.0]);
     }
 }

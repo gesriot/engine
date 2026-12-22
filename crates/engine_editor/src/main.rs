@@ -17,6 +17,7 @@ mod game_state;
 #[path = "../../shared/game_ui.rs"]
 mod game_ui;
 mod gizmo;
+mod graph_view;
 mod hierarchy;
 mod inspector;
 mod launch;
@@ -55,7 +56,7 @@ use engine_scripting::GameUiMode;
 use glam::{Mat4, Vec2, Vec3};
 use launch::Launch;
 use state::{EditorMode, EditorState};
-use toolbar::ProjectRequest;
+use toolbar::{Leave, ProjectRequest};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -165,9 +166,8 @@ impl EditorWindow {
                 .context("creating the editor window")
                 .map_err(WindowFailure::Other)?,
         );
-        let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
-            event_loop.owned_display_handle(),
-        ));
+        let descriptor =
+            engine_render::window_instance_descriptor(Box::new(event_loop.owned_display_handle()));
         let (gpu, surface) = pollster::block_on(GpuContext::for_window(
             descriptor,
             window.clone(),
@@ -246,17 +246,33 @@ impl EditorWindow {
         })
     }
 
-    fn confirm_close_project(&mut self, state: &mut EditorState) -> Result<bool> {
+    /// Ask about unsaved work before leaving. True when there is none.
+    fn may_leave(&mut self, state: &mut EditorState, leave: Leave) -> bool {
         self.reset_gameplay_focus();
         self.cancel_navigation();
-        if !self.dock.prepare_project_change(state)? {
-            return Ok(true);
+        if self.dock.request_leave(state, leave).is_some() {
+            return true;
         }
-        match engine_launch::ask_unsaved(Some(self.window.as_ref())) {
-            engine_launch::UnsavedChoice::Save => self.dock.save_all(state),
-            engine_launch::UnsavedChoice::Discard => Ok(true),
-            engine_launch::UnsavedChoice::Cancel => Ok(false),
-        }
+        // The question is drawn in this window, which can be closed from the
+        // taskbar while it is minimized.
+        self.window.set_minimized(false);
+        self.window.focus_window();
+        self.window.request_redraw();
+        false
+    }
+
+    /// Modifiers as of the latest event, which egui may not have seen yet.
+    fn modifiers(&self) -> egui::Modifiers {
+        self.egui_winit
+            .egui_input()
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::ModifiersChanged(modifiers) => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.egui_ctx.input(|input| input.modifiers))
     }
 
     fn report_project_error(&self, error: &anyhow::Error) {
@@ -663,6 +679,10 @@ impl EditorWindow {
         if state.mode() != EditorMode::Play {
             state.assets.poll_terrain_changes();
         }
+        let watch_files = !self.play_focused;
+        if let Some(simulation) = state.simulation_mut() {
+            simulation.set_watch_files(watch_files);
+        }
         let simulation_timings = state.update_scene(self.time.raw_delta(), &mut self.gameplay_input)
             .unwrap_or_else(|error| {
                 tracing::error!(error = %format_args!("{error:#}"), "Simulation error; Play paused");
@@ -888,6 +908,8 @@ struct EditorApp {
     recent_projects: Vec<RecentProject>,
     window: Option<EditorWindow>,
     error: Option<anyhow::Error>,
+    /// Unsaved work was saved or knowingly dropped.
+    settled: bool,
     parallel_culling_ready: bool,
     gpu_loss: Option<GpuLossSimulation>,
 }
@@ -898,9 +920,6 @@ impl EditorApp {
             return;
         };
         let result = (|| -> Result<()> {
-            if !window.confirm_close_project(&mut self.state)? {
-                return Ok(());
-            }
             let parent = Some(window.window.as_ref());
             let project = match request {
                 ProjectRequest::OpenFolder => engine_launch::pick_project_folder(parent)
@@ -943,6 +962,30 @@ impl EditorApp {
         }
     }
 
+    /// Close the editor after unsaved work has been settled.
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        self.settled = true;
+        event_loop.exit();
+    }
+
+    fn recover_scene(&mut self) {
+        let root = self.state.asset_browser.root().to_owned();
+        match self.state.recover_scene(&root) {
+            Ok(Some(path)) => {
+                tracing::warn!(path = %path.display(), "Saved scene recovery copy");
+                eprintln!(
+                    "engine_editor: saved scene recovery copy to {}",
+                    path.display()
+                );
+            }
+            Ok(None) => tracing::info!("No unsaved scene changes; no recovery copy needed"),
+            Err(error) => {
+                tracing::error!(error = %format_args!("{error:#}"), "Could not save scene recovery copy");
+                eprintln!("engine_editor: could not save scene recovery copy: {error:#}");
+            }
+        }
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, failure: WindowFailure) {
         if self.error.is_some() {
             return;
@@ -950,21 +993,7 @@ impl EditorApp {
         let error = match failure {
             WindowFailure::Other(error) => error,
             WindowFailure::Gpu(error) => {
-                let root = self.state.asset_browser.root().to_owned();
-                match self.state.recover_scene(&root) {
-                    Ok(Some(path)) => {
-                        tracing::warn!(path = %path.display(), "Saved scene recovery copy");
-                        eprintln!(
-                            "engine_editor: saved scene recovery copy to {}",
-                            path.display()
-                        );
-                    }
-                    Ok(None) => tracing::info!("No unsaved scene changes; no recovery copy needed"),
-                    Err(error) => {
-                        tracing::error!(error = %format_args!("{error:#}"), "Could not save scene recovery copy");
-                        eprintln!("engine_editor: could not save scene recovery copy: {error:#}");
-                    }
-                }
+                self.recover_scene();
                 error
             }
         };
@@ -978,6 +1007,14 @@ impl EditorApp {
 }
 
 impl ApplicationHandler for EditorApp {
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // macOS can end the application from the Dock or at logout without
+        // asking the window first.
+        if !self.settled && self.error.is_none() {
+            self.recover_scene();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             match EditorWindow::open(
@@ -1033,7 +1070,8 @@ impl ApplicationHandler for EditorApp {
             && window.shift_down
             && matches!(&event, WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
                 if event.state == ElementState::Pressed && !event.repeat
-                    && event.physical_key == PhysicalKey::Code(KeyCode::F1))
+                    // F1 needs Fn on a Mac keyboard.
+                    && matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape | KeyCode::F1)))
         {
             if let Some(sim) = self.state.simulation_mut() {
                 sim.presentation_mut().cancel_rebind();
@@ -1088,11 +1126,11 @@ impl ApplicationHandler for EditorApp {
             let _ = window.egui_winit.on_window_event(&window.window, &event);
         }
         match event {
-            WindowEvent::CloseRequested => match window.confirm_close_project(&mut self.state) {
-                Ok(true) => event_loop.exit(),
-                Ok(false) => {}
-                Err(error) => window.report_project_error(&error),
-            },
+            WindowEvent::CloseRequested => {
+                if window.may_leave(&mut self.state, Leave::Quit) {
+                    self.quit(event_loop);
+                }
+            }
             WindowEvent::Destroyed => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 // A queued Win32 WM_SIZE can describe a client rect that has
@@ -1143,6 +1181,25 @@ impl ApplicationHandler for EditorApp {
                 ..
             } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    // The usual application menu is off: its Quit ends the
+                    // process without asking about unsaved work.
+                    #[cfg(target_os = "macos")]
+                    if event.state == ElementState::Pressed && window.modifiers().mac_cmd {
+                        use winit::platform::macos::ActiveEventLoopExtMacOS as _;
+                        match key {
+                            KeyCode::KeyQ => {
+                                if window.may_leave(&mut self.state, Leave::Quit) {
+                                    self.quit(event_loop);
+                                }
+                                return;
+                            }
+                            KeyCode::KeyH => {
+                                event_loop.hide_application();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
                     // egui-winit may not emit a key for OS clipboard shortcuts.
                     // Preserve this key for the separate scene clipboard.
                     if event.state == ElementState::Pressed
@@ -1155,17 +1212,9 @@ impl ApplicationHandler for EditorApp {
                             _ => None,
                         }
                     {
-                        let raw = window.egui_winit.egui_input_mut();
-                        let modifiers = raw
-                            .events
-                            .iter()
-                            .rev()
-                            .find_map(|event| match event {
-                                egui::Event::ModifiersChanged(modifiers) => Some(*modifiers),
-                                _ => None,
-                            })
-                            .unwrap_or_else(|| window.egui_ctx.input(|input| input.modifiers));
+                        let modifiers = window.modifiers();
                         if modifiers.command {
+                            let raw = window.egui_winit.egui_input_mut();
                             raw.events.push(egui::Event::Key {
                                 key,
                                 physical_key: Some(key),
@@ -1226,8 +1275,12 @@ impl ApplicationHandler for EditorApp {
                     window.redraw(event_loop, &mut self.state, self.gpu_loss.as_ref())
                 {
                     self.fail(event_loop, error);
-                } else if let Some(request) = window.dock.take_project_request() {
-                    self.project_action(event_loop, request);
+                } else {
+                    match window.dock.continue_leaving(&mut self.state) {
+                        Some(Leave::Quit) => self.quit(event_loop),
+                        Some(Leave::Open(request)) => self.project_action(event_loop, request),
+                        None => {}
+                    }
                 }
             }
             _ => {}
@@ -1384,7 +1437,13 @@ fn run(log_path: &mut Option<PathBuf>, console: bool) -> Result<()> {
         return inspector::items::generate_cli(&project, &id);
     }
 
-    let mut event_loop = EventLoop::new().context("creating the window event loop")?;
+    let mut events = EventLoop::builder();
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::EventLoopBuilderExtMacOS as _;
+        events.with_default_menu(false);
+    }
+    let mut event_loop = events.build().context("creating the window event loop")?;
     let Some(project) = open_startup_project(launch, &executable, &recents, &mut event_loop)?
     else {
         tracing::info!("Project selection cancelled");
@@ -1407,6 +1466,7 @@ fn run(log_path: &mut Option<PathBuf>, console: bool) -> Result<()> {
         recent_projects,
         window: None,
         error: None,
+        settled: false,
         parallel_culling_ready,
         gpu_loss,
     };

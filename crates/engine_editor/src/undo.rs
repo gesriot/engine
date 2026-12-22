@@ -410,26 +410,46 @@ impl EditorCommand {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct UndoStack {
     history: Vec<EditorCommand>,
     // The boundary between commands already applied and commands that can be redone.
     cursor: usize,
+    /// The cursor that matches the file, while that state is still reachable.
+    saved: Option<usize>,
+}
+
+impl Default for UndoStack {
+    fn default() -> Self {
+        Self {
+            history: Vec::new(),
+            cursor: 0,
+            saved: Some(0),
+        }
+    }
 }
 
 impl UndoStack {
     pub(crate) fn push(&mut self, command: EditorCommand) {
         self.history.truncate(self.cursor);
+        self.saved = self.saved.filter(|&saved| saved <= self.cursor);
         if self.history.len() == HISTORY_LIMIT {
             self.history.remove(0);
+            self.saved = self.saved.and_then(|saved| saved.checked_sub(1));
         }
         self.history.push(command);
         self.cursor = self.history.len();
     }
 
     pub(crate) fn clear(&mut self) {
-        self.history.clear();
-        self.cursor = 0;
+        *self = Self::default();
+    }
+
+    pub(crate) fn mark_saved(&mut self) {
+        self.saved = Some(self.cursor);
+    }
+
+    pub(crate) fn is_saved(&self) -> bool {
+        self.saved == Some(self.cursor)
     }
 
     pub(crate) fn can_undo(&self) -> bool {

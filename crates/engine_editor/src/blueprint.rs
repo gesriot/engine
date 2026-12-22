@@ -19,6 +19,8 @@ use engine_scripting::{
     StateVariable, Value, ValueType,
 };
 
+use crate::graph_view;
+
 const UNTITLED: &str = "blueprints/untitled.bp.ron";
 const ROOT_UNTITLED: &str = "untitled.bp.ron";
 const VALUE_TYPES: [ValueType; 4] = [
@@ -142,6 +144,8 @@ struct Document {
     graph: Blueprint,
     view: Snarl<ViewNode>,
     address: String,
+    /// The address it was opened under. Typing a new one keeps the view.
+    canvas: String,
     is_new: bool,
     dirty: bool,
     saved_script: Option<String>,
@@ -194,6 +198,7 @@ impl Document {
         Ok(Self {
             graph,
             view,
+            canvas: address.clone(),
             address,
             is_new,
             dirty: false,
@@ -294,7 +299,7 @@ impl BlueprintEditor {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         let Some(doc) = &mut self.document else {
-            ui.label("Open a .bp.ron file or choose New Blueprint in Asset Browser.");
+            ui.label("Open a .bp.ron file, or choose Create → Blueprint in Asset Browser.");
             return false;
         };
 
@@ -324,14 +329,17 @@ impl BlueprintEditor {
                 .show(ui, |ui| show_variables(ui, doc, &mut self.error));
         });
         {
+            let size = ui.available_size().max(egui::Vec2::ZERO);
+            let salt = ("blueprint-canvas", doc.canvas.clone());
             let mut viewer = GraphViewer {
                 graph: &mut doc.graph,
                 dirty: &mut doc.dirty,
                 error: &mut self.error,
+                reading_start: graph_view::reading_start(ui, &salt, size),
             };
-            let size = ui.available_size().max(egui::Vec2::ZERO);
             SnarlWidget::new()
-                .id_salt(("blueprint-canvas", &doc.address))
+                .style(graph_view::style())
+                .id_salt(salt)
                 .min_size(size)
                 .max_size(size)
                 .show(&mut doc.view, &mut viewer, ui);
@@ -474,6 +482,8 @@ struct GraphViewer<'a> {
     graph: &'a mut Blueprint,
     dirty: &'a mut bool,
     error: &'a mut Option<String>,
+    /// Where to put the leftmost node when the graph is shown for the first time.
+    reading_start: Option<Pos2>,
 }
 
 impl GraphViewer<'_> {
@@ -503,6 +513,20 @@ impl GraphViewer<'_> {
 }
 
 impl SnarlViewer<ViewNode> for GraphViewer<'_> {
+    fn current_transform(
+        &mut self,
+        to_global: &mut egui::emath::TSTransform,
+        view: &mut Snarl<ViewNode>,
+    ) {
+        if let Some(target) = self.reading_start.take()
+            && let Some((leftmost, _)) = view
+                .nodes_pos()
+                .min_by(|(a, _), (b, _)| a.x.total_cmp(&b.x))
+        {
+            graph_view::zoom_to_readable(to_global, target, leftmost);
+        }
+    }
+
     fn title(&mut self, node: &ViewNode) -> String {
         node.title.clone()
     }
@@ -802,6 +826,7 @@ mod tests {
             graph: &mut doc.graph,
             dirty: &mut doc.dirty,
             error: &mut error,
+            reading_start: None,
         };
         viewer.connect(
             &OutPin {
@@ -947,6 +972,26 @@ mod tests {
         output.textures_delta.clear();
         assert!(!output.shapes.is_empty());
         assert!(editor.error.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn first_view_puts_the_leftmost_node_at_the_reading_position() -> Result<()> {
+        let mut graph = Blueprint::default();
+        graph.add_node(NodeKind::OnStart, [900.0, 10.0])?;
+        graph.add_node(NodeKind::OnStart, [-300.0, 40.0])?;
+        let mut doc = Document::new(graph, "test.bp.ron".into(), false)?;
+        let target = egui::pos2(24.0, 90.0);
+        let mut viewer = GraphViewer {
+            graph: &mut doc.graph,
+            dirty: &mut doc.dirty,
+            error: &mut None,
+            reading_start: Some(target),
+        };
+        let mut transform = egui::emath::TSTransform::from_scaling(0.2);
+        viewer.current_transform(&mut transform, &mut doc.view);
+        assert!((transform * egui::pos2(-300.0, 40.0)).distance(target) < 0.01);
+        assert!(transform.scaling > 0.8);
         Ok(())
     }
 }

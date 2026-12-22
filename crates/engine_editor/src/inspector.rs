@@ -468,7 +468,8 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
         }
 
         ui.add_space(4.0);
-        ui.weak("ID")
+        let short: String = uuid.to_string().chars().take(8).collect();
+        ui.weak(format!("ID {short}…"))
             .on_hover_text(format!("{uuid}\nClick to copy"))
             .interact(egui::Sense::click())
             .clicked()
@@ -671,6 +672,16 @@ fn draw_tag(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
     Ok(edit)
 }
 
+/// A number that fits a third of the panel. Never shows "-0.0".
+fn compact_number(value: f64, decimals: std::ops::RangeInclusive<usize>) -> String {
+    if value.abs() >= 100_000.0 {
+        return format!("{value:.2e}");
+    }
+    let scale = 10_f64.powi(*decimals.end() as i32);
+    let rounded = (value * scale).round() / scale;
+    egui::emath::format_with_decimals_in_range(rounded + 0.0, decimals)
+}
+
 fn drag_vec3(ui: &mut Ui, label: &str, value: &mut Vec3, speed: f32, edit: &mut Edit) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -695,6 +706,7 @@ fn drag_vec3(ui: &mut Ui, label: &str, value: &mut Vec3, speed: f32, edit: &mut 
             let field = DragValue::new(component)
                 .speed(speed)
                 .max_decimals(shown)
+                .custom_formatter(compact_number)
                 .prefix(axis);
             changed |= edit.drag(&ui.add_sized(size, field));
         }
@@ -1446,6 +1458,15 @@ fn asset_path_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_fields_stay_short_and_never_show_minus_zero() {
+        assert_eq!(compact_number(123_456_789.0, 0..=1), "1.23e8");
+        assert_eq!(compact_number(-0.000_01, 1..=3), "0.0");
+        assert_eq!(compact_number(-0.0, 1..=3), "0.0");
+        assert_eq!(compact_number(-12.25, 0..=2), "-12.25");
+        assert_eq!("1.23e8".parse(), Ok(123_000_000.0));
+    }
 
     #[test]
     fn euler_cache_preserves_equivalent_angles_until_the_rotation_changes() {
