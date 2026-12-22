@@ -19,6 +19,7 @@ use crate::{
 pub(crate) struct ViewOptions<'a> {
     pub(crate) settings: &'a mut ViewportSettings,
     pub(crate) waypoints: &'a mut bool,
+    pub(crate) navigation: &'a mut bool,
     pub(crate) post: &'a mut bool,
     pub(crate) reset_layout: &'a mut bool,
 }
@@ -575,6 +576,7 @@ fn view_menu(ui: &mut Ui, state: &EditorState, view: ViewOptions<'_>) {
     let ViewOptions {
         settings,
         waypoints,
+        navigation,
         post,
         reset_layout,
     } = view;
@@ -583,6 +585,11 @@ fn view_menu(ui: &mut Ui, state: &EditorState, view: ViewOptions<'_>) {
     ui.checkbox(&mut settings.collider_wireframe, "Colliders");
     ui.add_enabled(edit, egui::Checkbox::new(waypoints, "Waypoints"))
         .on_hover_text("Show the named goals of residents in Edit.");
+    ui.add_enabled(edit, egui::Checkbox::new(navigation, "Navigation"))
+        .on_hover_text(
+            "Show in Edit where the selected character can walk, or one of the standard size. \
+             Waypoints off the map are red.",
+        );
     ui.add_enabled(edit, egui::Checkbox::new(post, "Post-processing"))
         .on_hover_text("Preview the active scene camera's post-processing in Edit.");
     ui.separator();

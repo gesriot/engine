@@ -5,7 +5,7 @@ use egui::{
 };
 use egui_dock::{DockArea, DockState, TabViewer};
 use engine_game::SimulationTimings;
-use engine_render::{RenderStats, RenderTimings, ViewportSettings};
+use engine_render::{OverlayVertex, RenderStats, RenderTimings, ViewportSettings};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,7 @@ use crate::{
     hierarchy::{Hierarchy, HierarchyAction},
     inspector,
     layout::Panels,
+    navigation_view::NavigationView,
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
@@ -74,6 +75,8 @@ pub struct EditorDock {
     gizmo: ViewportGizmo,
     viewport_settings: ViewportSettings,
     show_waypoints: bool,
+    show_navigation: bool,
+    navigation_view: NavigationView,
     preview_post: bool,
     navigation: PointerNavigation,
     play_view: PlayView,
@@ -321,6 +324,8 @@ impl EditorDock {
             gizmo: ViewportGizmo::default(),
             viewport_settings: ViewportSettings::default(),
             show_waypoints: false,
+            show_navigation: false,
+            navigation_view: NavigationView::default(),
             preview_post: false,
             navigation: PointerNavigation::default(),
             play_view: PlayView::default(),
@@ -339,6 +344,10 @@ impl EditorDock {
 
     pub(crate) fn set_game_capture(&mut self, active: bool) {
         self.game_capture = active;
+    }
+
+    pub(crate) fn take_navigation_triangles(&mut self) -> Option<Vec<OverlayVertex>> {
+        self.navigation_view.take_triangles()
     }
 
     pub(crate) fn preview_post(&self) -> bool {
@@ -477,6 +486,7 @@ impl EditorDock {
                     crate::toolbar::ViewOptions {
                         settings: &mut self.viewport_settings,
                         waypoints: &mut self.show_waypoints,
+                        navigation: &mut self.show_navigation,
                         post: &mut self.preview_post,
                         reset_layout: &mut reset_layout,
                     },
@@ -490,6 +500,13 @@ impl EditorDock {
         if editor.mode() == EditorMode::Edit {
             // Every Play starts with the game itself.
             self.play_view = PlayView::Game;
+            if self.show_navigation {
+                let now = ui.input(|input| input.time);
+                self.navigation_view.update(editor, now);
+            }
+        }
+        if !self.show_navigation {
+            self.navigation_view.hide();
         }
         let game_camera = editor.simulation().is_some_and(|simulation| {
             crate::game_camera::camera_with_preference(
@@ -515,7 +532,8 @@ impl EditorDock {
             game_capture: self.game_capture,
             input_allowed: !self.toolbar.modal_open() && ui.input(|input| input.focused),
             navigation: &mut self.navigation,
-            show_waypoints: self.show_waypoints,
+            show_waypoints: self.show_waypoints || self.show_navigation,
+            navigation_view: &self.navigation_view,
             stats: self.render_stats,
             stats_panel: &self.stats_panel,
             blueprint: &mut self.blueprint,
@@ -676,6 +694,7 @@ struct Viewer<'a> {
     game_capture: bool,
     navigation: &'a mut PointerNavigation,
     show_waypoints: bool,
+    navigation_view: &'a NavigationView,
     stats: RenderStats,
     stats_panel: &'a StatsPanel,
     blueprint: &'a mut BlueprintEditor,
@@ -944,6 +963,7 @@ impl TabViewer for Viewer<'_> {
             waypoints::overlay(
                 ui,
                 self.editor,
+                self.navigation_view,
                 rect,
                 self.camera,
                 aspect,

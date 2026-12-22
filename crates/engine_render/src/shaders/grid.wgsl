@@ -17,6 +17,21 @@ fn fs_main(in: WireOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color, 1.0);
 }
 
+struct OverlayOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+}
+
+@vertex
+fn vs_overlay(@location(0) position: vec3<f32>, @location(1) color: vec4<f32>) -> OverlayOutput {
+    return OverlayOutput(view_projection * vec4<f32>(position, 1.0), color);
+}
+
+@fragment
+fn fs_overlay(in: OverlayOutput) -> @location(0) vec4<f32> {
+    return in.color;
+}
+
 struct GridOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) xz: vec2<f32>,

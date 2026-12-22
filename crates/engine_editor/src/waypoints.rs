@@ -4,12 +4,13 @@ use engine_scene::{Scene, SerializedEntity, Uuid, Waypoint};
 use glam::Vec4;
 use std::collections::HashSet;
 
-use crate::{camera::EditorCamera, state::EditorState};
+use crate::{camera::EditorCamera, navigation_view::NavigationView, state::EditorState};
 
 const MARKER_RADIUS: f32 = 4.5;
 const MARKER_HIT_RADIUS: f32 = 9.0;
 const POINT_COLOR: Color32 = Color32::from_rgb(79, 212, 219);
 const SELECTED_COLOR: Color32 = Color32::from_rgb(255, 190, 83);
+const OFF_MAP_COLOR: Color32 = Color32::from_rgb(255, 84, 72);
 
 pub(crate) fn normalize_copied_points(
     scene: &Scene,
@@ -42,6 +43,7 @@ pub(crate) fn normalize_copied_points(
 pub(crate) fn overlay(
     ui: &Ui,
     editor: &EditorState,
+    navigation: &NavigationView,
     rect: Rect,
     camera: EditorCamera,
     aspect: f32,
@@ -69,13 +71,18 @@ pub(crate) fn overlay(
             POINT_COLOR
         };
         painter.circle_filled(pos, MARKER_RADIUS + 1.0, Color32::BLACK);
-        painter.circle_filled(pos, MARKER_RADIUS, color);
+        let marker = if navigation.is_off(position) {
+            OFF_MAP_COLOR
+        } else {
+            color
+        };
+        painter.circle_filled(pos, MARKER_RADIUS, marker);
         painter.text(
             pos + egui::vec2(MARKER_RADIUS + 4.0, 0.0),
             Align2::LEFT_CENTER,
             &point.name,
             FontId::proportional(12.0),
-            color,
+            if selected { color } else { marker },
         );
         if let Some(pointer) = pick {
             let distance = pointer.distance_sq(pos);

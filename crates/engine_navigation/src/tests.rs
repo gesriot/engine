@@ -458,6 +458,46 @@ fn a_huge_maze_is_searched_within_the_limit() -> Result<()> {
 }
 
 #[test]
+fn the_drawn_map_lies_on_the_ground_and_leaves_out_the_obstacles() -> Result<()> {
+    let mut world = World::floor(10.0, 6.0)?;
+    world.block([0.0, 1.0, 0.0], [1.0, 1.0, 2.0])?;
+    // A ramp along one side.
+    let slope = Quat::from_rotation_z(0.35);
+    world.solid(
+        ColliderShape::Cuboid {
+            half_extents: Vec3::new(3.0, 0.25, 1.0),
+        },
+        Transform {
+            position: Vec3::new(6.0, 0.5, 4.0),
+            rotation: slope,
+            ..Default::default()
+        },
+    )?;
+    let map = world.map()?;
+    let mut physics = PhysicsWorld::new();
+    physics.sync_in(&mut world.scene, &world.assets)?;
+    let (mut area, mut highest) = (0.0, 0.0_f32);
+    let mut result = Ok(());
+    map.drape(|_, [a, b, c]| {
+        area += 0.5 * (b - a).cross(c - a).length();
+        highest = highest.max(a.y);
+        let middle = (a + b + c) / 3.0;
+        let ground = physics
+            .raycast(middle + Vec3::Y * 0.5, Vec3::NEG_Y, 2.0)
+            .map(|hit| hit.position.y);
+        if ground.is_none_or(|ground| (ground - middle.y).abs() > 0.2) && result.is_ok() {
+            result = Err(anyhow::anyhow!("{middle} is not on the ground {ground:?}"));
+        }
+        assert!(middle.x.abs() > 1.2 || middle.z.abs() > 2.2 || middle.y > 1.9);
+    });
+    result?;
+    // The floor without its rim, the ramp and what stands on it.
+    assert!((180.0..222.0).contains(&area), "{area}");
+    assert!(highest > 1.2, "{highest}");
+    Ok(())
+}
+
+#[test]
 fn the_shortest_way_is_as_long_as_the_way_back_and_stays_on_the_map() -> Result<()> {
     let mut world = World::floor(20.0, 20.0)?;
     // Blocks of different sizes and turns; some of them touch.

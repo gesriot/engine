@@ -8,6 +8,7 @@ use crate::{
     build::{CELL_HEIGHT, Grid, TILE_CELLS},
 };
 
+mod drape;
 mod turns;
 
 /// A place off the map stands for the nearest one within this distance.

@@ -22,6 +22,7 @@ mod hierarchy;
 mod inspector;
 mod launch;
 mod layout;
+mod navigation_view;
 mod placement;
 mod prefab_editor;
 mod state;
@@ -795,6 +796,12 @@ impl EditorWindow {
                 .flatten();
             let view_projection = EditorCamera::projection(aspect) * self.camera.view();
             let mut settings = self.dock.viewport_settings();
+            settings.overlay = state.mode() == EditorMode::Edit;
+            if let Some(triangles) = self.dock.take_navigation_triangles()
+                && let Err(error) = self.renderer.set_overlay(&self.gpu.device, &triangles)
+            {
+                tracing::error!(%error, "Could not show the navigation map");
+            }
             let (camera, post_process) = if let Some((camera, exposure, post)) = game_camera {
                 settings.ev100 = exposure;
                 settings.grid = false;

@@ -11,6 +11,7 @@ use engine_assets::{AssetServer, EnvironmentMapData, Handle};
 use engine_core::{Aabb, Frustum};
 use engine_scene::{DayCycleSample, Entity, EnvironmentComponent, LightKind, PostProcess, Scene};
 use glam::{Mat3, Mat4, Vec3, Vec4};
+use wgpu::util::DeviceExt;
 
 use crate::{
     GpuTimestampFrame, GpuTimestampPass, ViewportTarget, WindowFrame,
@@ -84,6 +85,8 @@ pub struct ViewportSettings {
     pub shadow_split_lambda: f32,
     pub shadow_debug_cascades: bool,
     pub collider_wireframe: bool,
+    /// Draw the triangles given to [`PbrRenderer::set_overlay`].
+    pub overlay: bool,
 }
 
 impl Default for ViewportSettings {
@@ -97,8 +100,18 @@ impl Default for ViewportSettings {
             shadow_split_lambda: DEFAULT_CASCADE_SPLIT_LAMBDA,
             shadow_debug_cascades: false,
             collider_wireframe: false,
+            overlay: true,
         }
     }
+}
+
+/// A corner of a translucent triangle that an editor lays over the scene.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct OverlayVertex {
+    pub position: [f32; 3],
+    /// Linear color and opacity, independent of the exposure.
+    pub color: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -435,6 +448,7 @@ struct ScenePipelines {
     terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
+    overlay: wgpu::RenderPipeline,
     wire: wgpu::RenderPipeline,
 }
 
@@ -644,6 +658,18 @@ impl ScenePipelines {
             None,
         );
         let overlay_depth = depth(false, wgpu::CompareFunction::LessEqual);
+        let surface_depth = wgpu::DepthStencilState {
+            // Polygon depth is interpolated at the sample, like the ground;
+            // line-list depth can instead come from a nearby point on the
+            // line. On M4/Metal, −4 and −8 still left gaps; −16 through
+            // −1024 passed at 1× and 4×, while −4096 with slope −2 drew
+            // through the cube. Stay in the middle of the passing range.
+            bias: wgpu::DepthBiasState {
+                constant: -128,
+                ..Default::default()
+            },
+            ..overlay_depth.clone()
+        };
         let grid = make(
             ("vs_grid", "fs_grid"),
             &layouts.grid_pipeline,
@@ -653,18 +679,22 @@ impl ScenePipelines {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 ..Default::default()
             },
-            wgpu::DepthStencilState {
-                // Polygon depth is interpolated at the sample, like the ground;
-                // line-list depth can instead come from a nearby point on the
-                // line. On M4/Metal, −4 and −8 still left gaps; −16 through
-                // −1024 passed at 1× and 4×, while −4096 with slope −2 drew
-                // through the cube. Stay in the middle of the passing range.
-                bias: wgpu::DepthBiasState {
-                    constant: -128,
-                    ..Default::default()
-                },
-                ..overlay_depth.clone()
-            },
+            surface_depth.clone(),
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+        const OVERLAY_ATTRS: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
+        let overlay = make(
+            ("vs_overlay", "fs_overlay"),
+            &layouts.grid_pipeline,
+            &shaders.grid,
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<OverlayVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &OVERLAY_ATTRS,
+            })],
+            wgpu::PrimitiveState::default(),
+            surface_depth,
             Some(wgpu::BlendState::ALPHA_BLENDING),
         );
         const WIRE_ATTRS: [wgpu::VertexAttribute; 2] =
@@ -693,6 +723,7 @@ impl ScenePipelines {
             terrain,
             sky,
             grid,
+            overlay,
             wire,
         }
     }
@@ -922,6 +953,8 @@ pub struct PbrRenderer {
     frame_group: wgpu::BindGroup,
     shadow: ShadowMap,
     collider_wire: ColliderWireOverlay,
+    /// Vertices of the translucent triangles over the scene and their count.
+    overlay: Option<(wgpu::Buffer, u32)>,
     cache: GpuAssetCache,
     candidates: CandidateBuffer,
     world_bounds: WorldBounds,
@@ -1025,6 +1058,7 @@ impl PbrRenderer {
             frame_group,
             shadow,
             collider_wire: ColliderWireOverlay::default(),
+            overlay: None,
             cache: GpuAssetCache::new(device),
             candidates: CandidateBuffer::default(),
             world_bounds: WorldBounds::default(),
@@ -1039,6 +1073,32 @@ impl PbrRenderer {
             stats: RenderStats::default(),
             timings: RenderTimings::default(),
         }
+    }
+
+    /// Lay translucent triangles over the scenes drawn from now on, in place of
+    /// the previous ones. An empty list removes the layer.
+    pub fn set_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        triangles: &[OverlayVertex],
+    ) -> Result<(), RenderError> {
+        const LABEL: &str = "scene overlay";
+        self.overlay = None;
+        if triangles.is_empty() {
+            return Ok(());
+        }
+        let count = u32::try_from(triangles.len()).map_err(|_| RenderError::Capacity(LABEL))?;
+        let bytes: &[u8] = bytemuck::cast_slice(triangles);
+        if bytes.len() as u64 > device.limits().max_buffer_size {
+            return Err(RenderError::Capacity(LABEL));
+        }
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(LABEL),
+            contents: bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.overlay = Some((buffer, count));
+        Ok(())
     }
 
     /// Call together with AssetServer::clear_non_builtin on a successful New/Load, never on Stop.
@@ -1503,6 +1563,14 @@ impl PbrRenderer {
                         (draw.item.key, instance..instance + 1)
                     }),
             );
+            if frame.settings.overlay
+                && let Some((buffer, count)) = &self.overlay
+            {
+                pass.set_pipeline(&self.pipelines.overlay);
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, 0..1);
+            }
             if let Some(count) = wire {
                 let buffer = self
                     .collider_wire

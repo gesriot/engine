@@ -379,9 +379,12 @@ sets the starting time and game seconds per real second. Lua reads
 Pause freeze fixed steps.
 
 Place uniquely named Waypoints at foot height, one for each goal of a schedule.
-Turn on **Waypoints** in the **View** menu to see them. Residents find their own
-way around walls, water and each other. Assign a root CharacterController and
-Resident with a schedule relative to the assets root. For example:
+Turn on **Waypoints** in the **View** menu to see them. **Navigation** in the
+same menu lays the map over the scene in Edit, for the size of the selected
+character; waypoints off the map turn red. It follows every edit and Undo by
+itself. Residents find their own way around walls, water and each other. Assign
+a root CharacterController and Resident with a schedule relative to the assets
+root. For example:
 
 ```ron
 (version: 1, entries: [
@@ -394,14 +397,14 @@ The previous day's final entry applies before the first entry today.
 `entity:go_to(point)` requests a manual route and returns a boolean;
 `entity:follow_schedule()` resumes the schedule.
 `entity:resident()` reports `point`, `activity`, `moving`, and `scheduled`.
-A script can handle `on_arrive(self, point, activity)`; manual arrival has
-no activity. Schedules reload in Play
-and the runtime; an invalid edit keeps the last working one. Residents turn
-with a fixed angular speed limit while walking or speaking. Game State shows the
-clock and residents in Play; `engine_runtime --check` names points off the map
-and goals of a schedule with no way between them. Links between waypoints from
-older versions are read and ignored. Slot v3 saves the clock and resident intent;
-routes are rebuilt. v2 slots use the project's starting time.
+A script can handle `on_arrive(self, point, activity)`; manual arrival has no
+activity. Schedules reload in Play and the runtime; an invalid edit keeps the
+last working one. Residents turn with a fixed angular speed limit while walking
+or speaking. Game State shows the clock and residents in Play;
+`engine_runtime --check` names points off the map and goals of a schedule with
+no way between them. Links between waypoints from older versions are read and
+ignored. Slot v3 saves the clock and resident intent; routes are rebuilt. v2
+slots use the project's starting time.
 
 ### Player settings
 
