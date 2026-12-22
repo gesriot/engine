@@ -33,6 +33,7 @@ enum Tab {
     Assets,
     Blueprint,
     Dialogue,
+    Item,
     Problems,
     Stats,
     GameState,
@@ -48,6 +49,7 @@ impl Tab {
             Self::Assets => "Asset Browser",
             Self::Blueprint => "Blueprint",
             Self::Dialogue => "Dialogue",
+            Self::Item => "Item",
             Self::Problems => "Problems",
             Self::Stats => "Stats",
             Self::GameState => "Game State",
@@ -304,7 +306,12 @@ fn pointer_uv(rect: Rect, pointer: Pos2) -> Vec2 {
 
 impl Default for EditorDock {
     fn default() -> Self {
-        let mut state = DockState::new(vec![Tab::Viewport, Tab::Dialogue, Tab::Blueprint]);
+        let mut state = DockState::new(vec![
+            Tab::Viewport,
+            Tab::Dialogue,
+            Tab::Blueprint,
+            Tab::Item,
+        ]);
         let tree = state.main_surface_mut();
         let [top, _] = tree.split_below(
             NodeIndex::root(),
@@ -546,7 +553,7 @@ impl EditorDock {
         for (requested, tab) in [
             (viewer.focus_blueprint, Tab::Blueprint),
             (viewer.focus_dialogue, Tab::Dialogue),
-            (viewer.focus_item, Tab::Inspector),
+            (viewer.focus_item, Tab::Item),
             // Show the scene that was just opened, not the dialogue in front.
             (self.toolbar.take_opened_scene(), Tab::Viewport),
         ] {
@@ -592,10 +599,10 @@ impl EditorDock {
                         viewer.editor.asset_browser.refresh();
                     }
                 }
-                Some(Tab::Inspector)
-                    if viewer.editor.mode() == EditorMode::Edit && viewer.item_inspector_open() =>
-                {
-                    viewer.editor.save_item_asset();
+                Some(Tab::Item) => {
+                    if viewer.editor.mode() == EditorMode::Edit {
+                        viewer.editor.save_item_asset();
+                    }
                 }
                 _ if viewer.editor.mode() == EditorMode::Edit => {
                     action = Some(crate::toolbar::Action::Save);
@@ -624,12 +631,7 @@ impl EditorDock {
             && let Some(redo) =
                 history_shortcut(ui.ctx(), flying || viewer.input.navigation.blocked)
         {
-            if viewer.item_inspector_open()
-                && self
-                    .state
-                    .find_active_focused()
-                    .is_some_and(|(_, tab)| *tab == Tab::Inspector)
-            {
+            if focused_tab(&mut self.state) == Some(Tab::Item) {
                 viewer.editor.items.history(redo);
             } else {
                 let _ = viewer.editor.undo_or_redo(redo);
@@ -693,16 +695,8 @@ struct Viewer<'a> {
 }
 
 impl Viewer<'_> {
-    fn item_inspector_open(&self) -> bool {
-        self.editor.selected.is_none() && self.editor.items.is_open()
-    }
-
-    fn inspect_item(&mut self, address: Option<engine_assets::AssetPath>) {
+    fn open_item(&mut self, address: Option<engine_assets::AssetPath>) {
         if self.editor.mode() != EditorMode::Edit {
-            return;
-        }
-        if let Err(error) = self.editor.set_selection(Vec::new()) {
-            tracing::error!(%error, "Could not clear entity selection");
             return;
         }
         self.editor.items.open(self.editor.assets.root(), address);
@@ -835,6 +829,7 @@ impl TabViewer for Viewer<'_> {
                 | Tab::Assets
                 | Tab::Blueprint
                 | Tab::Dialogue
+                | Tab::Item
         ); 2]
     }
 
@@ -849,6 +844,7 @@ impl TabViewer for Viewer<'_> {
                 self.inspector_visible = true;
                 return inspector::show(ui, self.editor);
             }
+            Tab::Item => return inspector::show_item(ui, self.editor),
             Tab::Console => return self.editor.console.show(ui, &self.editor.logs),
             Tab::Stats => return self.stats_panel.show(ui),
             Tab::GameState => return game_state::show(ui, self.editor.simulation()),
@@ -884,11 +880,11 @@ impl TabViewer for Viewer<'_> {
                         None
                     }
                     Some(AssetAction::OpenItem(address)) => {
-                        self.inspect_item(Some(address));
+                        self.open_item(Some(address));
                         None
                     }
                     Some(AssetAction::NewItem) => {
-                        self.inspect_item(None);
+                        self.open_item(None);
                         None
                     }
                     Some(AssetAction::NewDialogue) => {
@@ -1727,12 +1723,42 @@ mod tests {
         fs::create_dir_all(root.join("dialogues"))?;
         let original_dialogue = DialogueGraph::default().to_ron()?;
         fs::write(&dialogue_file, &original_dialogue)?;
+        let mut prefab = engine_scene::Scene::new();
+        prefab.spawn()?;
+        fs::create_dir_all(root.join("prefabs"))?;
+        engine_scene::SceneFile::from_scene(
+            &prefab,
+            &engine_scene::SerializeContext {
+                assets: &engine_assets::AssetServer::with_root(&root)?,
+            },
+            &engine_scene::ComponentRegistry::new(),
+        )?
+        .write_atomic(&root.join("prefabs/coin.prefab.ron"))?;
+        let item_file = root.join("items/coin.item.ron");
+        let item = engine_gameplay::ItemDefinition {
+            name: "item-coin-name".into(),
+            description: "item-coin-description".into(),
+            icon: "items/coin.png".into(),
+            world: "prefabs/coin.prefab.ron".into(),
+            stack: 1,
+            tags: Vec::new(),
+            props: Default::default(),
+            equip: None,
+        }
+        .to_ron()?;
+        // Saving writes the file in the usual form, without this comment.
+        let original_item = format!("// By hand\n{item}");
+        fs::create_dir_all(root.join("items"))?;
+        fs::write(&item_file, &original_item)?;
 
         let mut dock = EditorDock::default();
         dock.blueprint.request(&root, OpenRequest::New);
         dock.dialogue.open(&project, dialogue_address);
         let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
         state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+        state
+            .items
+            .open(&root, Some("items/coin.item.ron".parse()?));
 
         let ctx = egui::Context::default();
         let mac = Modifiers::MAC_CMD | Modifiers::COMMAND;
@@ -1785,7 +1811,14 @@ mod tests {
         assert_eq!(fs::read(&startup)?, original_scene);
         assert!(state.is_dirty());
 
+        assert_eq!(fs::read_to_string(&item_file)?, original_item);
+
         step(&mut dock, &mut state, Tab::Dialogue, mac, false)?;
+        step(&mut dock, &mut state, Tab::Item, windows, true)?;
+        assert_eq!(fs::read_to_string(&item_file)?, item);
+        assert_eq!(fs::read(&startup)?, original_scene);
+
+        step(&mut dock, &mut state, Tab::Item, windows, false)?;
         step(&mut dock, &mut state, Tab::Viewport, windows, true)?;
         assert_ne!(fs::read(&startup)?, original_scene);
         assert!(!state.is_dirty());
@@ -2175,6 +2208,40 @@ mod tests {
         play.state
             .update_scene(Duration::ZERO, &mut Default::default())?;
         assert!(play.step(vec![]).0.game_view);
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_has_its_own_tab_and_undo_beside_the_selected_entity() -> anyhow::Result<()> {
+        use egui::{Key, Modifiers};
+
+        let mut state = EditorState::new(engine_core::logging::LogBuffer::new(8))?;
+        state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+        let cube = state.selected;
+        let mut screen = Screen::new(state);
+        assert!(!screen.shows("Save Item"));
+        screen.click_text("Item")?;
+        assert!(screen.state.selected == cube && !screen.shows("Save Item"));
+        let root = screen.state.assets.root().to_owned();
+        screen.state.items.open(&root, None);
+        assert!(screen.shows("Save Item") && screen.shows("Position (m)"));
+
+        screen.click_text("Add Tag")?;
+        assert!(screen.shows("Remove Tag"));
+        let undo = || Event::Key {
+            key: Key::Z,
+            physical_key: Some(Key::Z),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+        };
+        screen.step(vec![undo()]);
+        assert!(!screen.shows("Remove Tag"));
+        assert_eq!(screen.state.scene().entity_count(), 1);
+        screen.click_text("Viewport")?;
+        screen.step(vec![undo()]);
+        assert_eq!(screen.state.scene().entity_count(), 0);
+        assert!(screen.state.items.is_open());
         Ok(())
     }
 

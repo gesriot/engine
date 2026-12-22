@@ -428,7 +428,7 @@ settings and reporting, see [BENCHMARKS.md](BENCHMARKS.md).
 ### Items and inventories
 
 In **Asset Browser**, create an item and edit its description, icon,
-world prefab, stack limit, tags and typed properties in **Inspector**.
+world prefab, stack limit, tags and typed properties in the **Item** tab.
 An item ID is the filename in `assets/items/<id>.item.ron`. Its name and
 description are Fluent keys; icons and the world prefab are asset paths.
 **Generate Icon** renders a transparent 128×128 PNG independently of the

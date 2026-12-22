@@ -273,22 +273,31 @@ pub(crate) fn show(ui: &mut Ui, state: &mut EditorState) {
         });
 }
 
-fn contents(ui: &mut Ui, state: &mut EditorState) {
-    if state.selected.is_none() && state.items.is_open() {
-        let mut items = std::mem::take(&mut state.items);
-        let saved = items.show(
-            ui,
-            state.assets.root(),
-            state.scene(),
-            state.mode(),
-            state.equipment_slots(),
-        );
-        state.items = items;
-        if saved {
-            state.asset_browser.refresh();
-        }
+/// The Item tab: a file in the project, not an entity of the scene.
+pub(crate) fn show_item(ui: &mut Ui, state: &mut EditorState) {
+    if !state.items.is_open() {
+        ui.label("Open an item or choose + Create → Item in Asset Browser.");
         return;
     }
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            let mut items = std::mem::take(&mut state.items);
+            let saved = items.show(
+                ui,
+                state.assets.root(),
+                state.scene(),
+                state.mode(),
+                state.equipment_slots(),
+            );
+            state.items = items;
+            if saved {
+                state.asset_browser.refresh();
+            }
+        });
+}
+
+fn contents(ui: &mut Ui, state: &mut EditorState) {
     let Some(uuid) = state.selected else {
         ui.weak("Select an entity in Hierarchy.");
         return;

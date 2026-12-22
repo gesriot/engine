@@ -377,6 +377,13 @@ impl ItemsInspector {
                     *self = Self::default();
                 }
             });
+            // Beside the buttons: the end of the fields may be out of view.
+            if let Some(status) = &self.status {
+                match status {
+                    Ok(status) => ui.label(status),
+                    Err(error) => ui.colored_label(ui.visuals().error_fg_color, error),
+                };
+            }
             if let Some(document) = &mut self.document {
                 if let Some(address) = &document.address {
                     ui.weak(address.to_string());
@@ -400,12 +407,6 @@ impl ItemsInspector {
                     }
                     draw_item_fields(ui, scene, document, equipment_slots);
                 });
-            }
-            if let Some(status) = &self.status {
-                match status {
-                    Ok(status) => ui.label(status),
-                    Err(error) => ui.colored_label(ui.visuals().error_fg_color, error),
-                };
             }
         });
         save && self.save(root, equipment_slots)
