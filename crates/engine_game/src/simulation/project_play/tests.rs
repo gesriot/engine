@@ -974,6 +974,58 @@ fn animation_events_reach_the_script_after_the_pose_and_before_late_update() -> 
 }
 
 #[test]
+fn overlay_lua_checks_its_options_and_reports_the_clip_in_charge() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (mut scene, arm) = animated_arm(&mut f)?;
+    let source = r#"
+        local function fails(text, call)
+            local ok, message = pcall(call)
+            assert(not ok and string.find(tostring(message), text, 1, true), tostring(message))
+        end
+        local frame = 0
+        return { on_update = function(self)
+            local arm = self.entity
+            frame += 1
+            if frame == 1 then
+                assert(arm:overlay() == nil)
+                arm:stop_overlay()
+                fails("available clips: idle, bend", function() arm:play_overlay("wave") end)
+                fails("no bone named \"tail\"", function() arm:play_overlay("bend", { bone = "tail" }) end)
+                fails("unknown overlay option \"fade\"", function() arm:play_overlay("bend", { fade = 1 }) end)
+                fails("fade_in must be", function() arm:play_overlay("bend", { fade_in = -1 }) end)
+                arm:play_overlay("bend", { bone = "Elbow", fade_in = 0, fade_out = 0.2, speed = 0.5, loop = true })
+            elseif frame == 2 then
+                local over = arm:overlay()
+                assert(over.name == "bend" and over.speed == 0.5 and over.loop)
+                assert(math.abs(over.time - 0.05) < 1e-5, over.time)
+                assert(arm:animation().name == "idle")
+                arm:stop_overlay(0)
+                assert(arm:overlay() == nil)
+                arm:play_animation("bend", 0, 1, false)
+                arm:set_animation_time(0.75)
+                assert(math.abs(arm:animation().time - 0.75) < 1e-6)
+                self.entity:set_position(2, 0, 0)
+            end
+        end }"#;
+    fs::create_dir_all(f.assets.root().join("scripts"))?;
+    fs::write(f.assets.root().join("scripts/arm.luau"), source)?;
+    scene.set_script(arm, engine_scene::ScriptComponent::new("scripts/arm.luau"))?;
+    let uuid = scene.uuid(arm).context("arm UUID")?;
+    let mut sim = f.simulation(scene);
+    for _ in 0..3 {
+        sim.tick(Duration::from_millis(100), &f.assets)?;
+    }
+    assert!(!sim.is_script_faulted(uuid));
+    let position = sim
+        .scene()
+        .component::<Transform>(arm)
+        .context("arm pose")?
+        .position;
+    assert_eq!(position.x, 2.0, "the second frame passed its checks");
+    Ok(())
+}
+
+#[test]
 fn animation_lua_checks_clip_names_and_observes_attached_pose_in_late_update() -> Result<()> {
     let mut f = Fixture::new()?;
     let (mut scene, arm) = animated_arm(&mut f)?;

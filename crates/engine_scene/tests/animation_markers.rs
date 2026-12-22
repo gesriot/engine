@@ -4,7 +4,7 @@ use std::{fs, path::Path, thread, time::Duration};
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_scene::{Animator, Entity, Scene};
+use engine_scene::{AnimationOverlay, Animator, Entity, Scene};
 
 #[path = "../../engine_assets/tests/support/skinned_arm.rs"]
 mod skinned_arm;
@@ -168,5 +168,50 @@ fn an_edited_marker_file_replaces_the_live_one_only_when_it_is_valid() -> Result
     let clip = arm.scene.component::<Animator>(arm.entity);
     let model = clip.and_then(|clip| clip.model()).context("arm model")?;
     assert!(arm.assets.clip_markers(model, 1).is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_overlay_passes_its_own_markers_beside_the_clip_below() -> Result<()> {
+    let both: Vec<_> = LAP.into_iter().chain(["bend:end"]).collect();
+    for rate in [15, 60, 240] {
+        let mut arm = arm(MARKERS)?;
+        arm.scene
+            .play_animation(arm.entity, "idle", 0.0, None, None)?;
+        arm.scene
+            .play_overlay(arm.entity, "bend", &AnimationOverlay::default())?;
+        assert_eq!(arm.run(rate * 2, 1.0 / rate as f32), both, "at {rate}");
+        assert!(arm.scene.animation_overlay(arm.entity).is_none());
+    }
+    // A second call starts over, a stopped overlay goes on in silence.
+    let mut arm = arm(MARKERS)?;
+    arm.scene
+        .play_animation(arm.entity, "idle", 0.0, None, None)?;
+    for _ in 0..2 {
+        arm.scene
+            .play_overlay(arm.entity, "bend", &AnimationOverlay::default())?;
+        assert_eq!(arm.update(0.5), &LAP[..3]);
+    }
+    arm.scene.stop_overlay(arm.entity, Some(2.0))?;
+    assert!(arm.scene.animation_overlay(arm.entity).is_none());
+    assert!(arm.run(15, 0.1).is_empty());
+    Ok(())
+}
+
+#[test]
+fn seeking_passes_nothing_and_leaves_a_finished_clip_silent() -> Result<()> {
+    let mut arm = arm(MARKERS)?;
+    arm.scene.set_animation_time(arm.entity, 2.3)?;
+    let time = |arm: &Arm| arm.scene.animation(arm.entity).map(|clip| clip.time);
+    assert!((time(&arm).context("looping clip")? - 0.3).abs() < 1e-5);
+    assert_eq!(arm.update(0.6), ["bend:late"]);
+    arm.scene
+        .play_animation(arm.entity, "bend", 0.0, None, Some(false))?;
+    arm.scene.set_animation_time(arm.entity, 1000.0)?;
+    assert_eq!(time(&arm), Some(1.0));
+    assert!(arm.run(5, 0.1).is_empty(), "a corpse does not fall again");
+    arm.scene.set_animation_time(arm.entity, 0.9)?;
+    assert_eq!(arm.run(5, 0.1), ["bend:last", "bend:end"]);
+    assert!(arm.scene.set_animation_time(arm.entity, f32::NAN).is_err());
     Ok(())
 }

@@ -8,9 +8,12 @@ use engine_core::Aabb;
 use glam::{Mat4, Vec3};
 use hecs::Ref;
 
+mod overlay;
+
+use self::overlay::Overlay;
 use super::Scene;
 use crate::{
-    AnimationEvent, AnimationPlayback, Animator, BoneAttachment, Entity, Parent,
+    AnimationEvent, AnimationOverlay, AnimationPlayback, Animator, BoneAttachment, Entity, Parent,
     RenderGlobalTransform, RenderSkinPose, SceneError, Uuid,
 };
 
@@ -49,6 +52,23 @@ struct Resolved {
     bones: Vec<(String, usize)>,
 }
 
+impl Resolved {
+    fn clip(&self, name: &str) -> Result<usize, SceneError> {
+        self.clips
+            .iter()
+            .position(|(clip, _)| **clip == *name)
+            .ok_or_else(|| SceneError::UnknownAnimationClip {
+                name: name.to_owned(),
+                available: self
+                    .clips
+                    .iter()
+                    .map(|(name, _)| &**name)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            })
+    }
+}
+
 #[derive(Default)]
 struct Player {
     resolved: Option<Resolved>,
@@ -58,6 +78,7 @@ struct Player {
     /// The end of the current clip was already announced.
     ended: bool,
     fade: Option<Fade>,
+    overlay: Option<Box<Overlay>>,
     mode: Option<Mode>,
     preview: bool,
     dirty: bool,
@@ -115,6 +136,9 @@ impl Player {
         self.clip = None;
         self.ended = false;
         self.current = None;
+        if let Some(overlay) = &mut self.overlay {
+            overlay.reset();
+        }
         if mode == Mode::Play && !animator.autoplay {
             return;
         }
@@ -163,7 +187,8 @@ impl Player {
             self.reset_mode(animator, &resolved, mode);
         }
         let dt = if mode == Mode::Edit { 0.0 } else { dt };
-        if self.dirty || (dt > 0.0 && self.current.is_some()) {
+        let overlay = self.overlay.as_mut().filter(|overlay| overlay.is_active());
+        if self.dirty || (dt > 0.0 && (self.current.is_some() || overlay.is_some())) {
             let time = if let (Some(clip), Some(current)) = (self.clip, &mut self.current) {
                 let (name, duration) = &resolved.clips[clip];
                 let markers = assets.clip_markers(handle, clip);
@@ -206,7 +231,16 @@ impl Player {
                     self.fade = None;
                 }
             }
-            model.global_transforms(&self.locals, &mut self.globals);
+            let locals = if let Some(overlay) = overlay {
+                let clip = overlay.clip();
+                let markers = assets.clip_markers(handle, clip);
+                overlay.pose(model, &self.locals, dt, markers, |marker| {
+                    events.push(AnimationEvent::new(&resolved.clips[clip].0, marker));
+                })
+            } else {
+                &self.locals
+            };
+            model.global_transforms(locals, &mut self.globals);
             let skin = &model.skins()[animator.skin];
             self.write_skin(skin, resolved.inverse_mesh_bind, pose);
             self.dirty = false;
@@ -252,18 +286,7 @@ impl Player {
             .resolved
             .as_ref()
             .ok_or(SceneError::MissingAnimator(entity))?;
-        let Some(index) = resolved.clips.iter().position(|(clip, _)| **clip == *name) else {
-            let available = resolved
-                .clips
-                .iter()
-                .map(|(name, _)| &**name)
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(SceneError::UnknownAnimationClip {
-                name: name.to_owned(),
-                available,
-            });
-        };
+        let index = resolved.clip(name)?;
         let speed = speed.unwrap_or(animator.speed);
         let looping = looping.unwrap_or(animator.looping);
         if let Some(current) = &mut self.current
@@ -313,6 +336,45 @@ impl Player {
         Ok(())
     }
 
+    fn request_overlay(
+        &mut self,
+        (entity, uuid): (Entity, Uuid),
+        name: &str,
+        options: &AnimationOverlay<'_>,
+    ) -> Result<(), SceneError> {
+        let resolved = self
+            .resolved
+            .as_ref()
+            .ok_or(SceneError::MissingAnimator(entity))?;
+        let clip = resolved.clip(name)?;
+        let root = options
+            .bone
+            .map(|name| {
+                resolved
+                    .bones
+                    .iter()
+                    .find(|(bone, _)| bone == name)
+                    .map(|(_, node)| *node)
+                    .ok_or_else(|| SceneError::UnknownAnimationBone {
+                        owner: uuid,
+                        bone: name.to_owned(),
+                    })
+            })
+            .transpose()?;
+        let nodes = self.locals.len();
+        let playback = AnimationPlayback {
+            name: name.to_owned(),
+            time: 0.0,
+            speed: options.speed,
+            looping: options.looping,
+        };
+        self.overlay
+            .get_or_insert_with(|| Box::new(Overlay::new(nodes)))
+            .start(clip, playback, root, (options.fade_in, options.fade_out));
+        self.dirty = true;
+        Ok(())
+    }
+
     fn bone(&self, name: &str) -> Option<Mat4> {
         let binding = self.resolved.as_ref()?;
         let (_, node) = binding.bones.iter().find(|(bone, _)| bone == name)?;
@@ -333,6 +395,15 @@ fn advance(time: f32, delta: f32, speed: f32, duration: f32, looping: bool) -> (
     }
 }
 
+fn at_end(time: f32, speed: f32, duration: f32, looping: bool) -> bool {
+    !looping
+        && if speed >= 0.0 {
+            time >= duration
+        } else {
+            time <= 0.0
+        }
+}
+
 /// Moves playback by `dt` and reports what it passed: each marker once per
 /// pass at any frame rate, in the order of travel, then `None` for the end of
 /// a clip that does not loop. A step includes the moment it starts from and
@@ -350,14 +421,7 @@ fn play(
         return;
     }
     let looping = playback.looping;
-    let at_end = |time: f32| {
-        !looping
-            && if speed > 0.0 {
-                time >= duration
-            } else {
-                time <= 0.0
-            }
-    };
+    let at_end = |time: f32| at_end(time, speed, duration, looping);
     let start = playback.time;
     if !at_end(start) {
         *ended = false;
@@ -548,6 +612,80 @@ impl Scene {
             p.current
                 .as_ref()
                 .expect("playback exists in the borrowed player")
+        }))
+    }
+
+    /// Seek the current clip. No marker is passed on the way, and a clip put
+    /// at its very end does not announce it.
+    pub fn set_animation_time(&mut self, entity: Entity, seconds: f32) -> Result<(), SceneError> {
+        nonnegative(seconds, "time must be finite and nonnegative")?;
+        let entity = self.animator_owner(entity);
+        let mut player = self
+            .world
+            .get::<&mut Player>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?;
+        let player = &mut *player;
+        let (Some(resolved), Some(clip), Some(current)) =
+            (&player.resolved, player.clip, &mut player.current)
+        else {
+            return Err(SceneError::InvalidAnimation("no clip is playing"));
+        };
+        let duration = resolved.clips[clip].1;
+        let (speed, looping) = (current.speed, current.looping);
+        current.time = advance(seconds, 0.0, speed, duration, looping).0;
+        player.ended = at_end(current.time, speed, duration, looping);
+        player.dirty = true;
+        Ok(())
+    }
+
+    /// Play a clip over the current one, from its start on every call.
+    pub fn play_overlay(
+        &mut self,
+        entity: Entity,
+        name: &str,
+        options: &AnimationOverlay<'_>,
+    ) -> Result<(), SceneError> {
+        nonnegative(options.fade_in, "fade_in must be finite and nonnegative")?;
+        nonnegative(options.fade_out, "fade_out must be finite and nonnegative")?;
+        finite(options.speed, "speed must be finite")?;
+        let entity = self.animator_owner(entity);
+        let uuid = self.uuid(entity).ok_or(SceneError::NoSuchEntity(entity))?;
+        self.world
+            .get::<&mut Player>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?
+            .request_overlay((entity, uuid), name, options)
+    }
+
+    /// Give way to the current clip over `fade` seconds, or over the overlay's
+    /// own `fade_out`. Without an overlay there is nothing to stop.
+    pub fn stop_overlay(&mut self, entity: Entity, fade: Option<f32>) -> Result<(), SceneError> {
+        if let Some(fade) = fade {
+            nonnegative(fade, "fade must be finite and nonnegative")?;
+        }
+        let entity = self.animator_owner(entity);
+        let mut player = self
+            .world
+            .get::<&mut Player>(entity)
+            .map_err(|_| SceneError::MissingAnimator(entity))?;
+        let player = &mut *player;
+        if let Some(overlay) = &mut player.overlay {
+            overlay.stop(fade);
+            player.dirty = true;
+        }
+        Ok(())
+    }
+
+    /// The overlay in charge. One that ended or was stopped is already gone,
+    /// even while its pose still fades out.
+    pub fn animation_overlay(&self, entity: Entity) -> Option<Ref<'_, AnimationPlayback>> {
+        let player = self.component::<Player>(self.animator_owner(entity))?;
+        player.overlay.as_ref()?.playback()?;
+        Some(Ref::map(player, |player| {
+            player
+                .overlay
+                .as_ref()
+                .and_then(|overlay| overlay.playback())
+                .expect("playback exists in the borrowed overlay")
         }))
     }
 

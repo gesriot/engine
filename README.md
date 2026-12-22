@@ -238,6 +238,44 @@ lantern:attach_to(self.entity, "right.hand")
 lantern:detach()
 ```
 
+A second clip can play over the current one, on one branch of the skeleton:
+
+```lua
+self.entity:play_overlay("attack", { bone = "chest", fade_in = 0.05, fade_out = 0.2, speed = 1.1 })
+self.entity:play_overlay("block", { bone = "chest", loop = true }) -- holds until it is stopped
+self.entity:stop_overlay(0.15)
+local over = self.entity:overlay() -- as animation(), or nil once it ended or was stopped
+self.entity:set_animation_time(0.4) -- seek the current clip
+```
+
+`bone` covers that bone and everything below it; without it the overlay covers the
+whole body. Both fades last 0.1 s by default. Calling `play_overlay` again starts
+the clip over, and there is one overlay per Animator.
+
+Name the moments of a clip in `<model>.markers.ron` beside the model, in clip
+seconds at speed 1. A name may repeat:
+
+```ron
+(version: 1, clips: {
+    "attack": [(name: "swing", time: 0.32), (name: "hit", time: 0.44)],
+})
+```
+
+The script on the entity with the Animator receives each of them once per pass,
+at any frame rate, for the current clip and for the overlay:
+
+```lua
+on_animation_event = function(self, clip, marker)
+    if clip == "attack" and marker == "hit" then strike(self) end
+end
+```
+
+A clip without a loop sends `end` when it stops, so a file cannot use that name.
+Clips that fade out, seeking and the Edit preview send nothing. The hook runs
+after the poses and bone attachments of the frame, before `on_late_update`. An
+edited marker file is picked up without a restart; an invalid one is reported
+and changes nothing. `--check` finds unknown clips and times outside a clip.
+
 An unknown clip reports the available names. Edit-mode picking uses the deformed
 mesh’s conservative bounds (not individual skinned triangles). Saving keeps Animator settings
 and attachments, not live clip time or crossfade; loading starts the authored

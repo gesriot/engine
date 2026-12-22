@@ -111,6 +111,18 @@ impl GltfModel {
         self.nodes.get(node)?.skin
     }
 
+    /// Is the node `root` itself or below it?
+    pub fn in_branch(&self, mut node: usize, root: usize) -> bool {
+        // The loader accepted the hierarchy as a tree, so the walk ends.
+        while node != root {
+            match self.nodes[node].parent {
+                Some(parent) => node = parent,
+                None => return false,
+            }
+        }
+        true
+    }
+
     /// Converts the glTF document pose to the mesh entity's local frame.
     /// This cancels the scene-imported bind transform of the glTF mesh node,
     /// whose own transform does not otherwise participate in glTF skinning.

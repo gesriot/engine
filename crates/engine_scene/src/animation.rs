@@ -102,6 +102,29 @@ pub struct AnimationPlayback {
     pub looping: bool,
 }
 
+/// How a second clip plays over the current one.
+#[derive(Clone, Copy, Debug)]
+pub struct AnimationOverlay<'a> {
+    /// Covers this bone and everything below it, or the whole skeleton.
+    pub bone: Option<&'a str>,
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub speed: f32,
+    pub looping: bool,
+}
+
+impl Default for AnimationOverlay<'_> {
+    fn default() -> Self {
+        Self {
+            bone: None,
+            fade_in: 0.1,
+            fade_out: 0.1,
+            speed: 1.0,
+            looping: false,
+        }
+    }
+}
+
 /// A marker, or the end of a clip that does not loop, passed in one update.
 #[derive(Clone, Debug)]
 pub struct AnimationEvent {

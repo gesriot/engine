@@ -82,16 +82,21 @@ mod skinned_arm;
 fn warmed_animation_and_bone_attachments_do_not_allocate() -> anyhow::Result<()> {
     use anyhow::Context;
     use engine_assets::{AssetPath, AssetServer};
-    use engine_scene::{Animator, BoneAttachment, MeshComponent, Transform};
+    use engine_scene::{AnimationOverlay, Animator, BoneAttachment, MeshComponent, Transform};
 
     let temp = tempfile::tempdir()?;
     std::fs::write(temp.path().join("arm.glb"), skinned_arm::skinned_arm_glb())?;
+    std::fs::write(
+        temp.path().join("arm.markers.ron"),
+        r#"(version: 1, clips: {"bend": [(name: "hit", time: 0.4), (name: "sound", time: 0.4)]})"#,
+    )?;
     let mut assets = AssetServer::with_root(temp.path())?;
     let path: AssetPath = "arm.glb".parse()?;
     let model = assets.load_gltf_model(&path)?;
     let mesh = assets.load_mesh(&"arm.glb#mesh0.0".parse()?)?;
     let material = assets.material_handle(&"builtin://default_material".parse()?)?;
     let mut scene = Scene::new();
+    let mut arms = Vec::new();
     for i in 0..50 {
         let arm = scene.spawn()?;
         let held = scene.spawn()?;
@@ -102,6 +107,7 @@ fn warmed_animation_and_bone_attachments_do_not_allocate() -> anyhow::Result<()>
         animator.clip = "bend".into();
         animator.start_time = i as f32 / 50.0;
         scene.set_animator(arm, animator)?;
+        arms.push(arm);
         scene.set_bone_attachment(
             held,
             BoneAttachment {
@@ -123,5 +129,31 @@ fn warmed_animation_and_bone_attachments_do_not_allocate() -> anyhow::Result<()>
         let calls = allocations_during(|| render_frame(black_box(&mut scene)));
         assert_eq!(calls, 0, "animated render poses allocated on frame {frame}");
     }
+
+    // Overlays: some hold, some reach their markers, end and give way.
+    let start = |scene: &mut Scene| {
+        for (i, &arm) in arms.iter().enumerate() {
+            let options = AnimationOverlay {
+                bone: Some("Elbow"),
+                looping: i % 2 == 0,
+                ..Default::default()
+            };
+            scene.play_overlay(arm, "bend", &options)?;
+        }
+        Ok::<_, SceneError>(())
+    };
+    let mut events = 0;
+    for round in 0..3 {
+        start(&mut scene)?;
+        for frame in 0..80 {
+            let calls = allocations_during(|| render_frame(black_box(&mut scene)));
+            events += scene.animation_events_mut().len();
+            assert!(
+                calls == 0 || round == 0,
+                "overlays allocated {calls} times on frame {frame} of round {round}"
+            );
+        }
+    }
+    assert!(events > 500, "markers of clips and overlays: {events}");
     Ok(())
 }
