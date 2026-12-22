@@ -3,6 +3,7 @@
 mod dialogue_content;
 mod equipment_visuals;
 mod item_content;
+mod marker_content;
 mod navigation_content;
 #[cfg(test)]
 mod prefab_demo_tests;
@@ -25,6 +26,7 @@ pub use dialogue_content::{
 };
 pub use equipment_visuals::EquipmentVisuals;
 pub use item_content::validate_item_project;
+pub use marker_content::validate_clip_markers;
 pub use navigation_content::validate_navigation_project;
 pub use prefab_watcher::PrefabWatcher;
 pub use scene_content::validate_scenes_and_scripts;

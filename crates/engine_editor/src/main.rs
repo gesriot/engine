@@ -706,6 +706,7 @@ impl EditorWindow {
 
         if state.mode() != EditorMode::Play {
             state.assets.poll_terrain_changes();
+            state.assets.poll_marker_changes();
         }
         let watch_files = !self.play_focused;
         if let Some(simulation) = state.simulation_mut() {

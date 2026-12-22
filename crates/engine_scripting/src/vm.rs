@@ -7,7 +7,7 @@ use std::{
 use engine_assets::{AssetError, AssetPath};
 use engine_gameplay::{ScriptState, StateValue};
 use engine_physics::CollisionEvent;
-use engine_scene::{Entity, Scene, ScriptComponent, ScriptPropValue, Tag, Uuid};
+use engine_scene::{AnimationEvent, Entity, Scene, ScriptComponent, ScriptPropValue, Tag, Uuid};
 use mlua::{Function, Lua, Table, Value};
 
 use crate::{
@@ -67,6 +67,8 @@ pub enum ScriptPhase {
     Update(f32),
     Fixed(f32),
     Collisions,
+    /// Markers and clip ends passed by the poses of this frame.
+    AnimationEvents,
     /// Run after this frame's render poses have been interpolated.
     LateUpdate(f32),
     Ui,
@@ -89,6 +91,7 @@ enum Hook<'a> {
     DialogueEvent(&'a DialogueEvent),
     Arrive(&'a crate::resident::Arrival),
     EquipmentChanged(&'a crate::equipment::EquipmentChange),
+    AnimationEvent(&'a AnimationEvent),
 }
 
 struct Hooks {
@@ -105,6 +108,7 @@ struct Hooks {
     dialogue_event: Option<Function>,
     arrive: Option<Function>,
     equipment_changed: Option<Function>,
+    animation_event: Option<Function>,
 }
 
 impl Hooks {
@@ -123,6 +127,7 @@ impl Hooks {
             dialogue_event: table.raw_get("on_dialogue_event")?,
             arrive: table.raw_get("on_arrive")?,
             equipment_changed: table.raw_get("on_equipment_changed")?,
+            animation_event: table.raw_get("on_animation_event")?,
         })
     }
 
@@ -141,6 +146,7 @@ impl Hooks {
             Hook::DialogueEvent(_) => self.dialogue_event.as_ref(),
             Hook::Arrive(_) => self.arrive.as_ref(),
             Hook::EquipmentChanged(_) => self.equipment_changed.as_ref(),
+            Hook::AnimationEvent(_) => self.animation_event.as_ref(),
         }
     }
 }
@@ -489,6 +495,7 @@ impl ScriptRuntime {
             ScriptPhase::Update(dt) => self.update_all(Hook::Update(dt)),
             ScriptPhase::Fixed(dt) => self.update_all(Hook::Fixed(dt)),
             ScriptPhase::Collisions => self.dispatch_collisions(),
+            ScriptPhase::AnimationEvents => self.dispatch_animation_events(),
             ScriptPhase::LateUpdate(dt) => self.update_all(Hook::LateUpdate(dt)),
             ScriptPhase::Ui => self.update_all(Hook::Ui),
             ScriptPhase::Dialogue => self.dispatch_dialogue(),
@@ -705,6 +712,29 @@ impl ScriptRuntime {
         .expect("equipment dispatch owns the phase context");
     }
 
+    fn dispatch_animation_events(&mut self) {
+        use crate::api::with_context;
+        let mut events = with_context(&self.lua, |ctx| {
+            Ok(std::mem::take(ctx.scene.animation_events_mut()))
+        })
+        .expect("animation dispatch owns the phase context");
+        for event in events.drain(..) {
+            dispatch(
+                &self.lua,
+                &self.budget,
+                &self.modules,
+                &mut self.instances,
+                event.entity,
+                Hook::AnimationEvent(&event),
+            );
+        }
+        with_context(&self.lua, |ctx| {
+            *ctx.scene.animation_events_mut() = events;
+            Ok(())
+        })
+        .expect("animation dispatch owns the phase context");
+    }
+
     fn dispatch_dialogue(&mut self) {
         use crate::api::with_context;
 
@@ -896,6 +926,8 @@ fn invoke(
                 event.id.as_deref(),
             ))
         }),
+        Hook::AnimationEvent(event) => budget
+            .run_hook(|| function.call::<()>((table.public.clone(), &*event.clip, event.marker()))),
         Hook::Arrive(event) => budget.run_hook(|| {
             function.call::<()>((
                 table.public.clone(),

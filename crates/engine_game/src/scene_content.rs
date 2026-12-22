@@ -9,13 +9,14 @@ use crate::dialogue_content::{
 };
 
 /// Documents with a suffix of their own, checked by the other validators.
-const OTHER_DOCUMENTS: [&str; 7] = [
+const OTHER_DOCUMENTS: [&str; 8] = [
     ".dialogue.ron",
     ".bp.ron",
     ".props.ron",
     ".terrain.ron",
     ".item.ron",
     ".schedule.ron",
+    ".markers.ron",
     ".recovered.ron",
 ];
 

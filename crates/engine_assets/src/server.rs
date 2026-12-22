@@ -1,13 +1,13 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crate::{
-    AssetError, AssetPath, AssetStorage, EnvironmentMapData, GltfModel, GltfPrimitive,
+    AssetError, AssetPath, AssetStorage, ClipMarker, EnvironmentMapData, GltfModel, GltfPrimitive,
     GltfSceneBlueprint, Handle, MaterialData, MeshData, SkinVertex, TextureData, builtins,
-    gltf_loader, hdr, path::Builtin,
+    gltf_loader, hdr, markers::ModelMarkers, path::Builtin,
 };
 use glam::{Vec3, Vec4};
 
@@ -89,6 +89,8 @@ pub struct AssetServer {
     environments: Cache<EnvironmentMapData>,
     gltf_scenes: Cache<GltfSceneBlueprint>,
     gltf_models: Cache<GltfModel>,
+    markers: HashMap<Handle<GltfModel>, ModelMarkers>,
+    marker_poll_after: Option<Instant>,
     gltf_documents: HashMap<String, GltfDocument>,
     mesh_skin_vertices: HashMap<Handle<MeshData>, Box<[SkinVertex]>>,
     missing_mesh: Handle<MeshData>,
@@ -145,6 +147,8 @@ impl AssetServer {
             environments,
             gltf_scenes: Cache::new(),
             gltf_models: Cache::new(),
+            markers: HashMap::new(),
+            marker_poll_after: None,
             gltf_documents: HashMap::new(),
             mesh_skin_vertices: HashMap::new(),
             missing_mesh,
@@ -300,6 +304,27 @@ impl AssetServer {
         self.gltf_models.by_handle.get(&handle)
     }
 
+    /// Named moments of a clip in time order, by its index in the model.
+    pub fn clip_markers(&self, model: Handle<GltfModel>, clip: usize) -> &[ClipMarker] {
+        self.markers
+            .get(&model)
+            .map_or(&[], |markers| markers.clip(clip))
+    }
+
+    /// Pick up edited marker files of the loaded models, a few times a second.
+    pub fn poll_marker_changes(&mut self) {
+        let now = Instant::now();
+        if self.marker_poll_after.is_some_and(|after| now < after) {
+            return;
+        }
+        self.marker_poll_after = Some(now + Duration::from_millis(250));
+        for (&handle, markers) in &mut self.markers {
+            if let Some(model) = self.gltf_models.storage.get(handle) {
+                markers.refresh(model);
+            }
+        }
+    }
+
     pub fn mesh_skin_vertices(&self, mesh: Handle<MeshData>) -> Option<&[SkinVertex]> {
         self.mesh_skin_vertices.get(&mesh).map(Box::as_ref)
     }
@@ -313,6 +338,13 @@ impl AssetServer {
         let mut inserted = GltfRegistration::default();
         match self.register_gltf(file, data, &mut inserted) {
             Ok(document) => {
+                if let Some(handle) = document.model
+                    && let Some(model) = self.gltf_models.storage.get(handle)
+                {
+                    let mut markers = ModelMarkers::new(&self.root.join(file));
+                    markers.refresh(model);
+                    self.markers.insert(handle, markers);
+                }
                 self.gltf_documents.insert(file.to_owned(), document);
                 tracing::info!(
                     path = file,
@@ -478,6 +510,8 @@ impl AssetServer {
         self.environments.clear_non_builtin();
         self.gltf_scenes.clear_non_builtin();
         self.gltf_models.clear_non_builtin();
+        self.markers.clear();
+        self.marker_poll_after = None;
         self.mesh_skin_vertices.clear();
         self.gltf_documents.clear();
     }

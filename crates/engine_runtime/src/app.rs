@@ -914,6 +914,10 @@ fn check_project(project: &Project) -> Result<()> {
     for problem in &terrain_problems {
         tracing::error!(%problem, "Terrain validation");
     }
+    let marker_problems = engine_game::validate_clip_markers(project);
+    for problem in &marker_problems {
+        tracing::error!(%problem, "Clip marker validation");
+    }
     let scene_problems = engine_game::validate_scenes_and_scripts(project);
     for problem in &scene_problems {
         tracing::error!(%problem, "Scene and script validation");
@@ -934,6 +938,10 @@ fn check_project(project: &Project) -> Result<()> {
     anyhow::ensure!(
         terrain_problems.is_empty(),
         "Project terrain validation failed"
+    );
+    anyhow::ensure!(
+        marker_problems.is_empty(),
+        "Project clip marker validation failed"
     );
     anyhow::ensure!(item_problems.is_empty(), "Project item validation failed");
     anyhow::ensure!(

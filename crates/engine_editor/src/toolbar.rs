@@ -698,6 +698,7 @@ fn validate_address(address: &AssetPath) -> Result<PathBuf> {
             && !lowercase.ends_with(".terrain.ron")
             && !lowercase.ends_with(".item.ron")
             && !lowercase.ends_with(".schedule.ron")
+            && !lowercase.ends_with(".markers.ron")
             && path
                 .extension()
                 .and_then(|part| part.to_str())
@@ -779,6 +780,7 @@ mod tests {
             "scripts/lamp.props.ron",
             "items/lamp.item.ron",
             "schedules/lamp.schedule.ron",
+            "models/lamp.markers.ron",
             "scenes/file.ron#part",
             "dir/file:stream.ron",
         ] {

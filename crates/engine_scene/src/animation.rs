@@ -1,4 +1,6 @@
-use engine_assets::{GltfModel, Handle};
+use std::sync::Arc;
+
+use engine_assets::{CLIP_END, ClipMarker, GltfModel, Handle};
 use engine_core::Aabb;
 use glam::Mat4;
 use serde::{Deserialize, Serialize};
@@ -98,6 +100,31 @@ pub struct AnimationPlayback {
     pub time: f32,
     pub speed: f32,
     pub looping: bool,
+}
+
+/// A marker, or the end of a clip that does not loop, passed in one update.
+#[derive(Clone, Debug)]
+pub struct AnimationEvent {
+    /// The entity with the Animator.
+    pub entity: Uuid,
+    pub clip: Arc<str>,
+    marker: Option<Arc<str>>,
+    pub(crate) order: usize,
+}
+
+impl AnimationEvent {
+    pub(crate) fn new(clip: &Arc<str>, marker: Option<&ClipMarker>) -> Self {
+        Self {
+            entity: Uuid::nil(),
+            clip: Arc::clone(clip),
+            marker: marker.map(|marker| Arc::clone(&marker.name)),
+            order: 0,
+        }
+    }
+
+    pub fn marker(&self) -> &str {
+        self.marker.as_deref().unwrap_or(CLIP_END)
+    }
 }
 
 /// A mesh-local palette in the glTF skin's joint order and its conservative

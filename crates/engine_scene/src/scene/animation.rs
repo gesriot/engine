@@ -1,15 +1,21 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
 
-use engine_assets::{AssetServer, GltfModel, JointTransform, SkinData};
+use engine_assets::{AssetServer, ClipMarker, GltfModel, Handle, JointTransform, SkinData};
 use engine_core::Aabb;
 use glam::{Mat4, Vec3};
 use hecs::Ref;
 
 use super::Scene;
 use crate::{
-    AnimationPlayback, Animator, BoneAttachment, Entity, Parent, RenderGlobalTransform,
-    RenderSkinPose, SceneError, Uuid,
+    AnimationEvent, AnimationPlayback, Animator, BoneAttachment, Entity, Parent,
+    RenderGlobalTransform, RenderSkinPose, SceneError, Uuid,
 };
+
+/// A long frame of a very short or fast clip passes only so many repeats.
+const MAX_LAPS: u64 = 32;
 
 #[derive(Default)]
 pub(super) struct SceneAnimationScratch {
@@ -17,6 +23,7 @@ pub(super) struct SceneAnimationScratch {
     attachments: Vec<PendingAttachment>,
     attachment_rows: HashMap<Entity, usize>,
     applied: Vec<(Entity, Mat4)>,
+    events: Vec<AnimationEvent>,
 }
 
 struct PendingAttachment {
@@ -38,7 +45,7 @@ struct Resolved {
     /// Both translation and rotation for attachment locations use this
     /// mesh-space conversion, but never the per-joint inverse-bind matrix.
     inverse_mesh_bind: Mat4,
-    clips: Vec<(String, f32)>,
+    clips: Vec<(Arc<str>, f32)>,
     bones: Vec<(String, usize)>,
 }
 
@@ -48,6 +55,8 @@ struct Player {
     attempted: bool,
     current: Option<AnimationPlayback>,
     clip: Option<usize>,
+    /// The end of the current clip was already announced.
+    ended: bool,
     fade: Option<Fade>,
     mode: Option<Mode>,
     preview: bool,
@@ -88,7 +97,7 @@ impl Player {
             clips: model
                 .clips()
                 .iter()
-                .map(|clip| (clip.name().to_owned(), clip.duration()))
+                .map(|clip| (clip.name().into(), clip.duration()))
                 .collect(),
             bones: skin
                 .joints()
@@ -104,6 +113,7 @@ impl Player {
         self.fade = None;
         self.dirty = true;
         self.clip = None;
+        self.ended = false;
         self.current = None;
         if mode == Mode::Play && !animator.autoplay {
             return;
@@ -114,7 +124,7 @@ impl Player {
             resolved
                 .clips
                 .iter()
-                .position(|(name, _)| *name == animator.clip)
+                .position(|(name, _)| **name == *animator.clip)
         };
         if let Some(clip) = clip {
             let (name, duration) = &resolved.clips[clip];
@@ -125,8 +135,8 @@ impl Player {
             };
             self.clip = Some(clip);
             self.current = Some(AnimationPlayback {
-                name: name.clone(),
-                time: advance(initial, 0.0, animator.speed, *duration, animator.looping),
+                name: name.to_string(),
+                time: advance(initial, 0.0, animator.speed, *duration, animator.looping).0,
                 speed: animator.speed,
                 looping: animator.looping,
             });
@@ -137,11 +147,12 @@ impl Player {
 
     fn sample(
         &mut self,
-        model: &GltfModel,
+        assets: &AssetServer,
+        (handle, model): (Handle<GltfModel>, &GltfModel),
         animator: &Animator,
-        mode: Mode,
-        dt: f32,
+        (mode, dt): (Mode, f32),
         pose: &mut RenderSkinPose,
+        events: &mut Vec<AnimationEvent>,
     ) {
         // Move the metadata out temporarily so reset_mode can mutate the
         // player without cloning clip names or touching its allocation.
@@ -154,13 +165,13 @@ impl Player {
         let dt = if mode == Mode::Edit { 0.0 } else { dt };
         if self.dirty || (dt > 0.0 && self.current.is_some()) {
             let time = if let (Some(clip), Some(current)) = (self.clip, &mut self.current) {
-                current.time = advance(
-                    current.time,
-                    dt,
-                    current.speed,
-                    resolved.clips[clip].1,
-                    current.looping,
-                );
+                let (name, duration) = &resolved.clips[clip];
+                let markers = assets.clip_markers(handle, clip);
+                play(current, &mut self.ended, dt, *duration, markers, |marker| {
+                    if mode == Mode::Play {
+                        events.push(AnimationEvent::new(name, marker));
+                    }
+                });
                 current.time
             } else {
                 0.0
@@ -179,7 +190,8 @@ impl Player {
                         from.speed,
                         resolved.clips[from.clip].1,
                         from.looping,
-                    );
+                    )
+                    .0;
                     model.sample_locals(
                         Some(&model.clips()[from.clip]),
                         from.time,
@@ -240,11 +252,11 @@ impl Player {
             .resolved
             .as_ref()
             .ok_or(SceneError::MissingAnimator(entity))?;
-        let Some(index) = resolved.clips.iter().position(|(clip, _)| clip == name) else {
+        let Some(index) = resolved.clips.iter().position(|(clip, _)| **clip == *name) else {
             let available = resolved
                 .clips
                 .iter()
-                .map(|(name, _)| name.as_str())
+                .map(|(name, _)| &**name)
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(SceneError::UnknownAnimationClip {
@@ -290,8 +302,9 @@ impl Player {
             None
         };
         self.clip = Some(index);
+        self.ended = false;
         self.current = Some(AnimationPlayback {
-            name: resolved.clips[index].0.clone(),
+            name: resolved.clips[index].0.to_string(),
             time: 0.0,
             speed,
             looping,
@@ -307,13 +320,75 @@ impl Player {
     }
 }
 
-fn advance(time: f32, delta: f32, speed: f32, duration: f32, looping: bool) -> f32 {
+/// The time after a step and how many times it crossed the loop border.
+fn advance(time: f32, delta: f32, speed: f32, duration: f32, looping: bool) -> (f32, u64) {
     let next = f64::from(time) + f64::from(delta) * f64::from(speed);
     let duration = f64::from(duration);
     if looping && duration > 0.0 {
-        next.rem_euclid(duration) as f32
+        let laps = (next / duration).floor();
+        let time = (next - laps * duration).clamp(0.0, duration);
+        (time as f32, laps.abs() as u64)
     } else {
-        next.clamp(0.0, duration) as f32
+        (next.clamp(0.0, duration) as f32, 0)
+    }
+}
+
+/// Moves playback by `dt` and reports what it passed: each marker once per
+/// pass at any frame rate, in the order of travel, then `None` for the end of
+/// a clip that does not loop. A step includes the moment it starts from and
+/// leaves the one it stops at to the next step.
+fn play(
+    playback: &mut AnimationPlayback,
+    ended: &mut bool,
+    dt: f32,
+    duration: f32,
+    markers: &[ClipMarker],
+    mut passed: impl FnMut(Option<&ClipMarker>),
+) {
+    let speed = playback.speed;
+    if dt <= 0.0 || speed == 0.0 {
+        return;
+    }
+    let looping = playback.looping;
+    let at_end = |time: f32| {
+        !looping
+            && if speed > 0.0 {
+                time >= duration
+            } else {
+                time <= 0.0
+            }
+    };
+    let start = playback.time;
+    if !at_end(start) {
+        *ended = false;
+    } else if *ended {
+        return;
+    }
+    let (time, laps) = advance(start, dt, speed, duration, looping);
+    playback.time = time;
+    let finished = at_end(time);
+    let laps = laps.min(MAX_LAPS);
+    for lap in 0..=laps {
+        let whole = lap < laps || finished;
+        if speed > 0.0 {
+            let from = if lap == 0 { start } else { 0.0 };
+            for marker in markers {
+                if marker.time >= from && (whole || marker.time < time) {
+                    passed(Some(marker));
+                }
+            }
+        } else {
+            let from = if lap == 0 { start } else { duration };
+            for marker in markers.iter().rev() {
+                if marker.time <= from && (whole || marker.time > time) {
+                    passed(Some(marker));
+                }
+            }
+        }
+    }
+    if finished {
+        *ended = true;
+        passed(None);
     }
 }
 
@@ -351,6 +426,7 @@ impl Scene {
             0.0
         };
         self.animation.followers.clear();
+        self.animation.events.clear();
         {
             let mut query = self.world.query::<(
                 Entity,
@@ -364,7 +440,9 @@ impl Scene {
                     self.animation.followers.push((entity, owner));
                     continue;
                 }
-                let Some(model) = animator.model.and_then(|handle| assets.gltf_model(handle))
+                let Some(model) = animator
+                    .model
+                    .and_then(|handle| Some((handle, assets.gltf_model(handle)?)))
                 else {
                     pose.palette.clear();
                     pose.local_bounds = None;
@@ -372,7 +450,7 @@ impl Scene {
                 };
                 if !player.attempted {
                     player.attempted = true;
-                    if player.resolve(model, animator).is_none() {
+                    if player.resolve(model.1, animator).is_none() {
                         tracing::warn!(
                             ?entity,
                             skin = animator.skin,
@@ -388,9 +466,23 @@ impl Scene {
                 } else {
                     Mode::Edit
                 };
-                player.sample(model, animator, mode, dt, pose);
+                let events = &mut self.animation.events;
+                let first = events.len();
+                player.sample(assets, model, animator, (mode, dt), pose, events);
+                if events.len() > first
+                    && let Some(uuid) = self.uuid(entity)
+                {
+                    for (order, event) in self.animation.events[first..].iter_mut().enumerate() {
+                        event.entity = uuid;
+                        event.order = order;
+                    }
+                }
             }
         }
+        // Rows follow the component storage; scripts get a stable order.
+        self.animation
+            .events
+            .sort_unstable_by_key(|event| (event.entity, event.order));
         for &(entity, owner) in &self.animation.followers {
             let [Ok(destination), Ok(source)] = self
                 .world
@@ -401,6 +493,16 @@ impl Scene {
             destination.palette.clone_from(&source.palette);
             destination.local_bounds = source.local_bounds;
         }
+    }
+
+    /// Markers and clip ends passed by the last animation update. The caller
+    /// may take the buffer to deliver them and give it back afterwards.
+    pub fn animation_events_mut(&mut self) -> &mut Vec<AnimationEvent> {
+        &mut self.animation.events
+    }
+
+    pub fn has_animation_events(&self) -> bool {
+        !self.animation.events.is_empty()
     }
 
     fn follows_parent(&self, animator: &Animator, parent: Option<Entity>) -> Option<Entity> {

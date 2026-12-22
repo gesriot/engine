@@ -919,6 +919,61 @@ fn saved_game_keeps_animator_settings_but_resets_transient_playback() -> Result<
 }
 
 #[test]
+fn animation_events_reach_the_script_after_the_pose_and_before_late_update() -> Result<()> {
+    let mut f = Fixture::new()?;
+    fs::create_dir_all(f.assets.root().join("models"))?;
+    fs::write(
+        f.assets.root().join("models/skinned_arm.markers.ron"),
+        r#"(version: 1, clips: {"bend": [(name: "hit", time: 0.4), (name: "sound", time: 0.4)]})"#,
+    )?;
+    let (mut scene, arm) = animated_arm(&mut f)?;
+    tagged(&mut scene, "Held")?;
+    // A frame moves the clip by 0.25 s: the second passes the markers, the
+    // fourth reaches the end.
+    let source = r#"
+        local log = ""
+        local frame = 0
+        return {
+            on_start = function(self)
+                Scene.find_by_name("Held"):attach_to(self.entity, "Elbow")
+                self.entity:play_animation("bend", 0, 2.5, false)
+            end,
+            on_update = function() frame += 1 end,
+            on_animation_event = function(self, clip, marker)
+                assert(clip == "bend")
+                log ..= frame .. marker .. " "
+                if marker == "end" then
+                    -- The held item already follows the elbow, a metre away.
+                    local x = Scene.find_by_name("Held"):get_render_position()
+                    assert(math.abs(x - frame) < 1e-4, x)
+                    self.entity:play_animation("idle", 0)
+                end
+            end,
+            on_late_update = function(self)
+                local expected = ({ "", "2hit 2sound ", "2hit 2sound ", "2hit 2sound 4end " })[math.min(frame, 4)]
+                assert(log == expected, log)
+                self.entity:set_position(frame, 0, 0)
+            end,
+        }"#;
+    fs::create_dir_all(f.assets.root().join("scripts"))?;
+    fs::write(f.assets.root().join("scripts/arm.luau"), source)?;
+    scene.set_script(arm, engine_scene::ScriptComponent::new("scripts/arm.luau"))?;
+    let uuid = scene.uuid(arm).context("arm UUID")?;
+    let mut sim = f.simulation(scene);
+    for _ in 0..8 {
+        sim.tick(Duration::from_millis(100), &f.assets)?;
+    }
+    assert!(!sim.is_script_faulted(uuid));
+    let position = sim
+        .scene()
+        .component::<Transform>(arm)
+        .context("arm pose")?
+        .position;
+    assert_eq!(position.x, 8.0, "every late update passed its checks");
+    Ok(())
+}
+
+#[test]
 fn animation_lua_checks_clip_names_and_observes_attached_pose_in_late_update() -> Result<()> {
     let mut f = Fixture::new()?;
     let (mut scene, arm) = animated_arm(&mut f)?;

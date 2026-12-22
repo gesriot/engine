@@ -8,6 +8,7 @@ mod data;
 mod error;
 mod gltf_loader;
 mod hdr;
+mod markers;
 mod path;
 mod server;
 mod storage;
@@ -24,6 +25,7 @@ pub use data::{
 };
 pub use error::AssetError;
 pub use gltf_loader::{GltfNode, GltfPrimitive, GltfSceneBlueprint};
+pub use markers::{CLIP_END, ClipMarker, MarkerError, MarkerFile, MarkerRecord};
 pub use path::AssetPath;
 pub use server::AssetServer;
 pub use storage::{AssetStorage, Handle};

@@ -366,6 +366,9 @@ impl Simulation {
         scene.update_animation_poses(assets.read(), advance, true);
         scene.apply_bone_attachments();
         self.timings.hierarchy += start.elapsed();
+        if self.scene().has_animation_events() {
+            self.run_phase(ScriptPhase::AnimationEvents, assets)?;
+        }
         if !self.presentation().paused && !self.presentation().quit {
             self.run_phase(ScriptPhase::LateUpdate(dt.as_secs_f32()), assets)?;
         }

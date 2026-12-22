@@ -272,6 +272,7 @@ impl Simulation {
         }
         if watch {
             assets.poll_terrain_changes();
+            assets.poll_marker_changes();
             self.presentation_mut().refresh_catalogs();
         }
         self.tick_with_assets_and_input(raw_dt, TickAssets::Project(assets), input)?;

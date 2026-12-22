@@ -20,7 +20,7 @@ mod scene_file;
 mod script_props;
 mod terrain;
 
-pub use animation::{AnimationPlayback, Animator, BoneAttachment, RenderSkinPose};
+pub use animation::{AnimationEvent, AnimationPlayback, Animator, BoneAttachment, RenderSkinPose};
 pub use audio::{AudioListener, AudioSource};
 pub use character_controller::{CharacterController, CharacterMotion};
 pub use components::{
