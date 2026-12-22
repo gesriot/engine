@@ -25,6 +25,8 @@ const SCHEDULE_POLL: Duration = Duration::from_millis(250);
 const TURN_RADIANS_PER_SECOND: f32 = 240.0_f32.to_radians();
 /// Somebody this far aside is passed on the other side, in meters.
 const ON_RIGHT: f32 = 0.1;
+/// So much less room on one side is a wall and not the coarseness of the map.
+const LESS_ROOM: f32 = 0.15;
 
 pub struct ResidentSystem {
     waypoints: Waypoints,
@@ -133,6 +135,8 @@ struct Progress {
     walking: bool,
     position: Vec2,
     no_progress: f32,
+    /// Who is being passed, and on which side.
+    passing: Option<(Entity, f32)>,
     waiting: bool,
     retrying: bool,
     warn_clip: bool,
@@ -149,6 +153,7 @@ impl Progress {
             walking: false,
             position: Vec2::ZERO,
             no_progress: 0.0,
+            passing: None,
             waiting: false,
             retrying: false,
             warn_clip: false,
@@ -165,6 +170,7 @@ impl Progress {
         self.guide.reset();
         self.position = position;
         self.no_progress = 0.0;
+        self.passing = None;
     }
 }
 
@@ -455,8 +461,16 @@ impl ResidentSystem {
                 .component::<Resident>(entity)
                 .map_or(0.0, |resident| resident.speed);
             let movement = direction.map_or(Vec2::ZERO, |forward| {
-                let free = |at: Vec2| navigation.is_free(scene, entity, at);
-                avoid(&self.peers, entity, position, radius, forward, free) * speed
+                let room = |at: Vec2| navigation.distance_to_room(scene, entity, at);
+                avoid(
+                    &self.peers,
+                    entity,
+                    position,
+                    radius,
+                    forward,
+                    &mut state.passing,
+                    room,
+                ) * speed
             });
             physics.set_character_move_velocity(entity, movement);
             let facing = if talking {
@@ -606,19 +620,21 @@ fn next_step(
     Step::Walk(heading.direction)
 }
 
+/// Turn a little to pass the others. `passing` remembers who is being passed and
+/// on which side: 1 for the right, -1 for the left.
 fn avoid(
     peers: &[Peer],
     entity: Entity,
     position: Vec2,
     radius: f32,
     forward: Vec2,
-    mut free: impl FnMut(Vec2) -> bool,
+    passing: &mut Option<(Entity, f32)>,
+    mut distance_to_room: impl FnMut(Vec2) -> f32,
 ) -> Vec2 {
-    // All walkers choose their own right, unless the other one is there: a
-    // head-on pair always chooses opposite sides. A wall changes the choice.
     // Use the strongest threat, not a sum that can oscillate.
     let right = Vec2::new(-forward.y, forward.x);
     let mut steer: f32 = 0.0;
+    let mut strongest = None;
     for peer in peers {
         if peer.entity == entity {
             continue;
@@ -628,18 +644,32 @@ fn avoid(
         let lateral = offset.dot(right);
         let separation = radius + peer.radius + 0.15;
         if (0.0..1.45).contains(&ahead) && lateral.abs() < separation {
+            let side = match *passing {
+                Some((known, side)) if known == peer.entity => side,
+                _ => {
+                    // All walkers choose their own right, unless the other one
+                    // is there: a head-on pair chooses opposite sides. A wall
+                    // beside the other one changes the choice.
+                    let side = if lateral > ON_RIGHT { -1.0 } else { 1.0 };
+                    let beside = right * (separation * side);
+                    if distance_to_room(peer.position + beside)
+                        > distance_to_room(peer.position - beside) + LESS_ROOM
+                    {
+                        -side
+                    } else {
+                        side
+                    }
+                }
+            };
             let proximity = (1.45 - ahead) / 1.45;
-            let mut side = if lateral > ON_RIGHT { -1.0 } else { 1.0 };
-            let beside = right * (separation * side);
-            if !free(peer.position + beside) && free(peer.position - beside) {
-                side = -side;
-            }
             let turn = (separation + lateral * side) * proximity * 3.0;
             if turn > steer.abs() {
                 steer = turn * side;
+                strongest = Some((peer.entity, side));
             }
         }
     }
+    *passing = strongest;
     (forward + right * steer).normalize_or_zero()
 }
 

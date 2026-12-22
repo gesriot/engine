@@ -14,8 +14,6 @@ use crate::api::{EntityHandle, ScriptContext, with_context};
 
 /// The physics keeps the capsule this far from the ground.
 const CONTACT_GAP: f32 = 0.01;
-/// A place this near to a point has room for a character there.
-const ROOM: f32 = 0.1;
 
 #[derive(Default)]
 pub struct Navigation {
@@ -71,17 +69,18 @@ impl Navigation {
         guide.lead(map, &mut self.search, feet, goal, self.seconds)
     }
 
-    /// Whether a character has room at its height, as far as the map tells.
-    pub(crate) fn is_free(&mut self, scene: &Scene, entity: Entity, at: Vec2) -> bool {
+    /// How far from a point the character finds room: zero where it fits, and
+    /// infinity where there is no place near.
+    pub(crate) fn distance_to_room(&mut self, scene: &Scene, entity: Entity, at: Vec2) -> f32 {
         let walker = scene
             .component::<CharacterController>(entity)
             .map(|controller| (Walker::from(&*controller), feet(&controller)));
         let Some(((walker, below), center)) = walker.zip(scene.world_position_now(entity)) else {
-            return false;
+            return f32::INFINITY;
         };
-        self.maps.get(walker).is_none_or(|map| {
+        self.maps.get(walker).map_or(0.0, |map| {
             map.place(Vec3::new(at.x, center.y - below, at.y))
-                .is_some_and(|place| place.position.xz().distance(at) < ROOM)
+                .map_or(f32::INFINITY, |place| place.position.xz().distance(at))
         })
     }
 

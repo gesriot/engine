@@ -384,8 +384,6 @@ fn village_player_in_the_gate_is_fought_and_a_silent_one_is_waited_for() -> Resu
 fn village_residents_reach_every_goal_of_the_day() -> Result<()> {
     let slots = tempfile::tempdir()?;
     let (mut run, store) = open(&slots)?;
-    run.tap(Key::F5)?;
-    let morning = store.load("quick")?;
     for (hour, name, goal) in [
         (6, "Rowan", "bridge"),
         (7, "Elin", "notice_board"),
@@ -396,7 +394,9 @@ fn village_residents_reach_every_goal_of_the_day() -> Result<()> {
         (20, "Rowan", "well"),
         (21, "Elin", "well_side"),
     ] {
-        let mut saved = morning.clone();
+        // Everyone goes on from the place of the last arrival.
+        run.tap(Key::F5)?;
+        let mut saved = store.load("quick")?;
         let clock = saved.clock.context("the clock of the slot")?;
         saved.clock = Some(ClockSnapshot {
             seconds: f64::from(hour) * 3600.0 - 30.0,
