@@ -194,6 +194,7 @@ impl UiHost {
                     &self.theme,
                     &mut self.images,
                     panel,
+                    opposite_width(model, panel),
                     accepts_input,
                     &mut events,
                     &mut grids,
@@ -220,11 +221,38 @@ impl UiHost {
     }
 }
 
+fn wanted_width(panel: &Panel) -> f32 {
+    panel.width.unwrap_or(250.0)
+}
+
+/// The width that the widest panel on the other side of the same row asks for.
+/// The two share the screen: in a small window or at a large scale both get
+/// narrower instead of one covering the other.
+fn opposite_width(model: &UiModel, panel: &Panel) -> Option<f32> {
+    let other = match panel.anchor {
+        Anchor::TopLeft => Anchor::TopRight,
+        Anchor::TopRight => Anchor::TopLeft,
+        Anchor::Left => Anchor::Right,
+        Anchor::Right => Anchor::Left,
+        Anchor::BottomLeft => Anchor::BottomRight,
+        Anchor::BottomRight => Anchor::BottomLeft,
+        Anchor::Top | Anchor::Center | Anchor::Bottom => return None,
+    };
+    model
+        .panels()
+        .iter()
+        .filter(|panel| panel.anchor == other)
+        .map(wanted_width)
+        .reduce(f32::max)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn show_panel<'a>(
     ctx: &Context,
     theme: &UiTheme,
     images: &mut Images,
     panel: &'a Panel,
+    opposite: Option<f32>,
     accepts_input: bool,
     events: &mut UiEvents,
     grids: &mut Vec<item_grid::Grid<'a>>,
@@ -245,10 +273,12 @@ fn show_panel<'a>(
         .padding
         .clamp(0.0, screen.width().min(screen.height()).max(0.0) / 8.0);
     let interactive = accepts_input && panel.widgets().iter().any(|widget| widget.id().is_some());
-    let width = panel
-        .width
-        .unwrap_or(250.0)
-        .min((screen.width() - 4.0 * border).max(1.0));
+    let wanted = wanted_width(panel);
+    let room = opposite.map_or(screen.width() - 4.0 * border, |opposite| {
+        // Two margins, the paddings of both panels and the gap between them.
+        (screen.width() - 7.0 * border) * wanted / (wanted + opposite)
+    });
+    let width = wanted.min(room.max(1.0));
     let height = (screen.height() - 4.0 * border).max(1.0);
     let id = Id::new((panel.owner, &panel.id));
     Area::new(id)
@@ -288,7 +318,7 @@ fn show_panel<'a>(
                     .show(ui, |ui| {
                         for widget in panel.widgets() {
                             if let Some((id, event)) =
-                                show_widget(ui, images, panel, widget, interactive, grids)
+                                show_widget(ui, images, panel, widget, interactive, height, grids)
                                 && interactive
                             {
                                 events.insert(id, event);
@@ -305,6 +335,7 @@ fn show_widget<'a>(
     panel: &Panel,
     widget: &'a Widget,
     interactive: bool,
+    max_height: f32,
     grids: &mut Vec<item_grid::Grid<'a>>,
 ) -> Option<(WidgetId, UiEvent)> {
     match widget {
@@ -342,11 +373,12 @@ fn show_widget<'a>(
             let mut value = value.clone();
             let widget_id = ui.id().with(id);
             let line_height = ui.text_style_height(&egui::TextStyle::Body);
-            let visible_height = (line_height * *rows as f32 + 8.0).min(ui.available_height());
+            // Not the height left below: at the end of a long panel that is zero.
+            let visible_height = (line_height * *rows as f32 + 8.0).min(max_height);
             let response = egui::ScrollArea::vertical()
                 .id_salt(("text-area-scroll", id))
                 .max_height(visible_height)
-                .min_scrolled_height(0.0)
+                .min_scrolled_height(visible_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.add(

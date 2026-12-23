@@ -456,6 +456,88 @@ fn text_area_keeps_keyboard_focus_for_enter_cyrillic_and_tab() -> anyhow::Result
     Ok(())
 }
 
+#[test]
+fn text_areas_at_the_end_of_a_long_panel_keep_their_height() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut panel = Panel::new(OWNER, "menu".into(), Anchor::Right, Some(320.0), false)?;
+    for index in 0..6 {
+        panel.add(Widget::Text("Game entry".into()))?;
+        panel.add(Widget::TextArea {
+            id: format!("entry-{index}"),
+            value: format!("Entry {index}"),
+            hint: String::new(),
+            rows: 4,
+        })?;
+    }
+    let mut model = UiModel::default();
+    model.add(panel)?;
+    let mut host = UiHost::new(temp.path());
+    let zoom = 1.95;
+    let frame = |host: &mut UiHost, events| present(host, raw(events, 1.0), &model, zoom, true);
+    for _ in 0..3 {
+        let _ = frame(&mut host, Vec::new());
+    }
+    let rect = panel_rect(&host)?;
+    let center = (rect.center().to_vec2() * zoom).to_pos2();
+    let mut shown = false;
+    let _ = frame(&mut host, vec![Event::PointerMoved(center)]);
+    for _ in 0..60 {
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        let rendered = frame(&mut host, vec![wheel]);
+        shown = rendered.output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text)
+                if text.galley.job.text == "Entry 5"
+                    && clipped.clip_rect.contains_rect(text.visual_bounding_rect()))
+        });
+    }
+    assert!(shown, "the last entry must be readable at the end");
+    Ok(())
+}
+
+#[test]
+fn panels_on_opposite_sides_do_not_overlap_at_a_large_scale() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut model = UiModel::default();
+    for (id, anchor, width) in [
+        ("talk", Anchor::Left, 365.0),
+        ("journal", Anchor::Right, 320.0),
+        ("counters", Anchor::TopLeft, 222.0),
+        ("foe", Anchor::TopRight, 360.0),
+    ] {
+        let mut panel = Panel::new(OWNER, id.into(), anchor, Some(width), false)?;
+        panel.add(Widget::Text("A line of the panel".into()))?;
+        model.add(panel)?;
+    }
+    let rect = |host: &UiHost, id: &str| -> anyhow::Result<Rect> {
+        egui::AreaState::load(host.context(), Id::new((OWNER, id)))
+            .map(|state| state.rect())
+            .ok_or_else(|| anyhow::anyhow!("panel {id} is not shown"))
+    };
+    for scale in [0.9, 1.0, 1.3, 1.95, 2.5] {
+        let mut host = UiHost::new(temp.path());
+        for _ in 0..3 {
+            let _ = present(&mut host, raw(Vec::new(), 1.0), &model, scale, true);
+        }
+        for (left, right) in [("talk", "journal"), ("counters", "foe")] {
+            let (left, right) = (rect(&host, left)?, rect(&host, right)?);
+            assert!(left.right() < right.left(), "{left:?} {right:?} at {scale}");
+        }
+    }
+    // With enough room both keep the width that the script asked for.
+    let mut host = UiHost::new(temp.path());
+    for _ in 0..3 {
+        let _ = present(&mut host, raw(Vec::new(), 1.0), &model, 0.5, true);
+    }
+    assert!(rect(&host, "talk")?.width() >= 365.0);
+    assert!(rect(&host, "journal")?.width() >= 320.0);
+    Ok(())
+}
+
 fn item_grid_key(owner: uuid::Uuid, panel: &str, widget: &str) -> WidgetId {
     WidgetId {
         owner,
