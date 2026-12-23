@@ -29,6 +29,9 @@ cargo run --locked -p xtask -- dist --out dist --zip
 На macOS для CLI запусти
 `EngineRuntime.app/Contents/MacOS/engine_runtime --check`.
 
+Готовую игру делает сам пакет: **File → Export Game…** в редакторе проверяет
+проект и собирает папку для игрока. Rust и клон для этого не нужны.
+
 Сохранённые в редакторе сцены и ассеты остаются в `projects/…`. Игровые
 слоты и настройки используют [системные каталоги проекта](#open-or-create-a-project),
 как и экспорт игры. `runtime.log` лежит в каталоге данных проекта,
@@ -94,6 +97,17 @@ cargo run --locked -p engine_runtime -- --project my-village
 Creation does not overwrite any files. An existing folder with unrelated files such as a `.git` folder and README is allowed. Use `--id forest-village` to set the project ID explicitly. Tests cover paths with spaces and Cyrillic to support players whose Windows profile or install folder contains those characters, such as `C:\Users\Иван\` or `C:\Игры\`.
 
 Luau modules resolve from the project asset root: `local items = require("data/items")` loads `assets/data/items.luau` when the asset root is `assets/`. All scripts in one VM share the cached result; edits to a module reload its dependents in Play. Mutable state held in a module will not be included in saves. Keep per-entity state in `self.state`; the shared persistence APIs are planned for V2-2. To try module reload, open `scenes/modules_demo.ron`, start Play and change `speed` in `assets/data/spin.luau`. Both cubes change speed without resetting their current angle.
+
+### Write a script
+
+**Create → Script** in Asset Browser makes a script in the open folder, and
+**New Script…** at a Script component also assigns it. Start from an empty
+script with all hooks, a third-person player or a third-person camera; the last
+two bring the files of `scripts/std` they need. Nothing is ever replaced.
+Double-click a script, a schedule or another text file to open it in the
+program your system uses for it. **Show in Folder** is in the context menu of
+every file and folder. The “…” button beside a path lists the assets that fit
+there and searches them.
 
 ### Game input
 
@@ -393,6 +407,12 @@ root. For example:
 ])
 ```
 
+The schedule can be made and edited at the resident: **New Schedule…** creates
+the file, and the rows below it hold the time, a waypoint of the open scene and
+the activity. A waypoint that this scene does not have is marked and kept,
+because scenes may share a schedule. **Ctrl/Cmd+S** saves schedules together
+with the scene.
+
 The previous day's final entry applies before the first entry today.
 `entity:go_to(point)` requests a manual route and returns a boolean;
 `entity:follow_schedule()` resumes the schedule.
@@ -478,6 +498,13 @@ cargo run --release --locked -p engine_runtime -- --project examples/village --s
 cargo run --locked -p xtask -- export --project examples/village --out dist
 ```
 
+The editor of a portable build does the same without Rust: **File → Export
+Game…** saves your work if you agree, runs the checks of `--check` and copies
+the project beside the runtime of the package. Problems appear in **Problems**;
+double-click one to go to the file or the object. An earlier export of the same
+project is replaced only after a question, and it keeps working if anything
+goes wrong. The game is for the system that the editor runs on.
+
 Export on the platform you want to ship, using its native Rust toolchain.
 Open `village.exe` on Windows or `village.app` on macOS 14.2+ in
 `dist/village-<target>/`. Keep the exported project alongside the executable
@@ -545,10 +572,13 @@ settings and reporting, see [BENCHMARKS.md](BENCHMARKS.md).
 
 ### Items and inventories
 
-In **Asset Browser**, create an item and edit its description, icon,
-world prefab, stack limit, tags and typed properties in the **Item** tab.
-An item ID is the filename in `assets/items/<id>.item.ron`. Its name and
-description are Fluent keys; icons and the world prefab are asset paths.
+In **Asset Browser**, create an item and edit its texts, icon, world prefab,
+stack limit, tags and typed properties in the **Item** tab. The name and the
+description are written there in every language of the project. New texts go to
+`locales/<language>/items.ftl`; a text that is already in another file is
+changed in its place, and nothing around it moves. An item ID is the filename
+in `assets/items/<id>.item.ron`. **Make from “…”** turns the selected object
+into the world prefab.
 **Generate Icon** renders a transparent 128×128 PNG independently of the
 current viewport. Use `engine_runtime --check` to verify assets, item
 links, translations and stack limits.

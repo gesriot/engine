@@ -206,6 +206,7 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         or engine_runtime.exe or EngineRuntime.app to run it. Choose Engine Demo\n\
         or Alderbrook. On Linux use engine_editor or engine_runtime.\n\
         The programs work without the source checkout, Rust, Cargo, or internet.\n\
+        File > Export Game... in the editor makes a folder with your game to give away.\n\
         The editor writes project files into projects/<id>/. Gameplay save slots\n\
         and player settings stay in the project's system data/settings folders.\n\
         The runtime writes runtime.log in the project's system data folder.\n\
@@ -225,6 +226,7 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         engine_runtime.exe или EngineRuntime.app для игры. Выберите Engine Demo\n\
         или Alderbrook. В Linux запускайте engine_editor или engine_runtime.\n\
         Клон исходников, Rust, Cargo и интернет не нужны.\n\
+        File > Export Game... в редакторе собирает папку с вашей игрой для игрока.\n\
         Редактор сохраняет файлы проекта в projects/<id>/. Игровые слоты и\n\
         настройки игрока остаются в системных каталогах проекта.\n\
         Рантайм пишет runtime.log в системный каталог данных проекта, редактор\n\
