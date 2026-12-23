@@ -163,7 +163,8 @@ fn union(first: Option<Aabb>, second: Option<Aabb>) -> Option<Aabb> {
     }
 }
 
-fn downward_hit(origin: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+/// Where a vertical line from `origin` down meets a triangle.
+pub(crate) fn downward_hit(origin: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
     // Intersect in XZ using barycentric coordinates. Vertical triangles
     // have no projected area and cannot support the object.
     let b = b - a;

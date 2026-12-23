@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod animation;
+mod character;
 mod day_cycle;
 mod equipment;
 mod item_components;
@@ -159,6 +160,7 @@ pub(crate) struct InspectorSession {
     day_cycle: Option<day_cycle::Draft>,
     inventory: Option<item_components::StacksDraft>,
     pickup: Option<item_components::StacksDraft>,
+    ground: character::Ground,
 }
 
 #[derive(Default)]
@@ -1130,6 +1132,9 @@ fn draw_character_controller(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -
         .context("registered CharacterController is present")?;
     let before = controller;
     let mut edit = Edit::default();
+    if character::sunken_capsule(ui, state, uuid, controller)? {
+        return Ok(edit);
+    }
     ui.checkbox(&mut controller.enabled, "Enabled");
     let mut slope = controller.max_slope_angle.to_degrees();
     for (label, value, speed) in [
@@ -1229,6 +1234,9 @@ fn draw_rigid_body(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<E
 }
 
 fn draw_collider(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
+    if character::ignored_collider(ui, state, uuid)? {
+        return Ok(Edit::default());
+    }
     let mut collider = (*state
         .scene()
         .component::<ColliderComponent>(state.resolve(uuid)?)

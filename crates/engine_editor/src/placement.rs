@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod geometry;
+pub(crate) use geometry::downward_hit;
 mod structural;
 #[cfg(test)]
 mod tests;
