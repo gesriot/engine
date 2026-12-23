@@ -67,31 +67,60 @@ fn each_field_lists_what_it_takes() -> Result<()> {
     Ok(())
 }
 
+type Texts = Vec<(String, Pos2)>;
+
+fn show(
+    ctx: &egui::Context,
+    browser: &AssetBrowser,
+    fits: Fits,
+    events: Vec<Event>,
+) -> (Option<String>, Texts) {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(500.0, 500.0))),
+        events,
+        ..Default::default()
+    };
+    let mut picked = None;
+    let mut output = ctx.run_ui(input, |ui| {
+        picked = asset_button(ui, browser, fits, "c/gate.luau");
+    });
+    output.textures_delta.clear();
+    let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) => Some((
+            text.galley.text().to_owned(),
+            text.visual_bounding_rect().center(),
+        )),
+        _ => None,
+    });
+    (picked, texts.collect())
+}
+
+fn mouse(pos: Pos2, pressed: bool) -> Vec<Event> {
+    let button = Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    vec![Event::PointerMoved(pos), button]
+}
+
+fn key(key: Key, pressed: bool) -> Vec<Event> {
+    vec![Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]
+}
+
 #[test]
 fn the_list_is_searched_and_picks_with_a_click_or_enter() -> Result<()> {
     let root = project()?;
     let browser = AssetBrowser::new(root.path().to_owned());
     let ctx = egui::Context::default();
-    let frame = |events| {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(500.0, 500.0))),
-            events,
-            ..Default::default()
-        };
-        let mut picked = None;
-        let mut output = ctx.run_ui(input, |ui| {
-            picked = asset_button(ui, &browser, Fits::Script, "c/gate.luau");
-        });
-        output.textures_delta.clear();
-        let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) => Some((
-                text.galley.text().to_owned(),
-                text.visual_bounding_rect().center(),
-            )),
-            _ => None,
-        });
-        (picked, texts.collect::<Vec<_>>())
-    };
+    let frame = |events| show(&ctx, &browser, Fits::Script, events);
     let find = |label: &str| {
         frame(vec![]);
         let (_, texts) = frame(vec![]);
@@ -101,14 +130,8 @@ fn the_list_is_searched_and_picks_with_a_click_or_enter() -> Result<()> {
             .map(|(_, pos)| pos)
     };
     let click = |pos| {
-        let button = |pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        frame(vec![Event::PointerMoved(pos), button(true)]);
-        frame(vec![button(false)]).0
+        frame(mouse(pos, true));
+        frame(mouse(pos, false)).0
     };
     assert!(find("door").is_none());
     click(find("…").context("the button")?);
@@ -121,17 +144,35 @@ fn the_list_is_searched_and_picks_with_a_click_or_enter() -> Result<()> {
     find("door");
     frame(vec![Event::Text("GATE".into())]);
     assert!(find("door").is_none() && find("c/gate.luau").is_some());
-    let enter = |pressed| Event::Key {
-        key: Key::Enter,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    assert_eq!(frame(vec![enter(true)]).0.as_deref(), Some("c/gate.luau"));
-    frame(vec![enter(false)]);
+    let picked = frame(key(Key::Enter, true)).0;
+    assert_eq!(picked.as_deref(), Some("c/gate.luau"));
+    frame(key(Key::Enter, false));
     // The next search starts from the beginning.
     click(find("…").context("the button")?);
     assert!(find("door").is_some());
+    Ok(())
+}
+
+#[test]
+fn the_list_is_as_long_as_before_after_a_wrong_word() -> Result<()> {
+    let root = project()?;
+    let browser = AssetBrowser::new(root.path().to_owned());
+    let ctx = egui::Context::default();
+    let frame = |events| show(&ctx, &browser, Fits::Any, events).1;
+    let texts = || {
+        frame(vec![]);
+        frame(vec![])
+    };
+    let (_, button) = texts().pop().context("the button")?;
+    frame(mouse(button, true));
+    frame(mouse(button, false));
+    let all = texts().len();
+    frame(vec![Event::Text("zz".into())]);
+    assert!(texts().iter().any(|(text, _)| text == "Nothing found."));
+    for _ in 0..2 {
+        frame(key(Key::Backspace, true));
+        frame(key(Key::Backspace, false));
+    }
+    assert_eq!(texts().len(), all);
     Ok(())
 }

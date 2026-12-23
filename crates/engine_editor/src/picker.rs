@@ -108,6 +108,8 @@ pub(crate) fn asset_button(
         let height = ui.spacing().interact_size.y;
         ScrollArea::vertical()
             .max_height(260.0)
+            // The menu remembers how low it was with nothing found.
+            .min_scrolled_height(260.0)
             .auto_shrink([false, true])
             .show_rows(ui, height, choices.len(), |ui, rows| {
                 for choice in &choices[rows] {
