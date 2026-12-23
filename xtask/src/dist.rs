@@ -8,22 +8,22 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use engine_package::{
+    Destination, EDITOR, Program, RUNTIME, TARGET, build_info, check_copy, copy_project, is_link,
+    metadata, utc_date, write_engine_license,
+};
 use engine_project::Project;
 use tempfile::NamedTempFile;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
     DistOptions,
-    export::{
-        Destination, TARGET, app_info, build_release, checkout, copy_project, engine_commit,
-        is_link, metadata, utc_date,
-    },
+    export::{build_release, checkout, engine_commit, suggest_force},
 };
 
 const MARKER: &str = ".engine-dist";
 const PROJECTS: [&str; 2] = ["engine-demo", "village"];
-const BINARIES: [&str; 2] = ["engine_editor", "engine_runtime"];
-const APPS: [&str; 2] = ["EngineEditor", "EngineRuntime"];
+const PROGRAMS: [(&str, &str); 2] = [EDITOR, RUNTIME];
 
 pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
     let checkout = checkout()?;
@@ -33,19 +33,21 @@ pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
     ];
     let commit = engine_commit(&checkout)?;
     let destination = destination(&options, &projects, &commit)?;
-    let archive = options.zip.then(|| destination.path.with_extension("zip"));
+    let archive = options
+        .zip
+        .then(|| destination.path().with_extension("zip"));
     if let Some(archive) = &archive {
         check_archive(
             archive,
             destination_name(&destination)?,
-            &destination.marker,
+            destination.marker(),
             options.force,
         )?;
     }
     let binaries = build_release(
         &checkout,
         &["--package", "engine_editor", "--package", "engine_runtime"],
-        BINARIES,
+        PROGRAMS.map(|(name, _)| name),
     )?;
     let untracked = untracked_files(&checkout)?;
     package(
@@ -55,9 +57,9 @@ pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
         &binaries,
         archive.as_deref(),
         options.force,
-        &build_info(&commit, &utc_date(SystemTime::now())?),
+        &build_info(&commit, "Distribution date", &utc_date(SystemTime::now())),
     )?;
-    Ok((destination.path, archive))
+    Ok((destination.path().to_owned(), archive))
 }
 
 fn destination(
@@ -80,18 +82,15 @@ fn destination(
         marker,
         options.force,
     )
+    .map_err(suggest_force)
 }
 
 fn destination_name(destination: &Destination) -> Result<&str> {
     destination
-        .path
+        .path()
         .file_name()
         .and_then(OsStr::to_str)
         .context("distribution path has no UTF-8 package name")
-}
-
-fn build_info(commit: &str, date: &str) -> String {
-    format!("Engine commit: {commit}\nTarget: {TARGET}\nDistribution date (UTC): {date}\n")
 }
 
 /// Local files in the checkout must not travel with the bundled projects.
@@ -125,26 +124,14 @@ fn package(
     force: bool,
     build_info: &str,
 ) -> Result<()> {
-    let staged = tempfile::Builder::new()
-        .prefix(".engine-dist-")
-        .tempdir_in(&destination.out)?;
+    let staged = destination.stage(".engine-dist-")?;
     let root = staged.path().join("package");
-    fs::create_dir(&root)?;
-    for ((binary, app_name), source) in BINARIES.into_iter().zip(APPS).zip(binaries) {
-        let (relative, plist) = app_layout(TARGET, binary, app_name);
-        if let Some((relative, document)) = plist {
-            let plist = root.join(relative);
-            fs::create_dir_all(plist.parent().context("app metadata directory")?)?;
-            fs::write(plist, document)?;
-        }
-        let target = root.join(relative);
-        fs::create_dir_all(target.parent().context("launcher directory")?)?;
-        fs::copy(source, &target)
-            .with_context(|| format!("copying {} to {}", source.display(), target.display()))?;
+    for (program, source) in PROGRAMS.into_iter().zip(binaries) {
+        Program::of_engine(TARGET, program).create(&root, source, program.1)?;
     }
     for (project, id) in projects.iter().zip(PROJECTS) {
         let packaged = root.join("projects").join(id);
-        copy_project(project, &packaged)?;
+        copy_project(project, &packaged, &mut || true)?;
         for relative in untracked
             .iter()
             .filter_map(|path| path.strip_prefix(project.root()).ok())
@@ -155,18 +142,15 @@ fn package(
                 fs::remove_file(&copy).with_context(|| format!("removing {}", copy.display()))?;
             }
         }
-        Project::open(&packaged).with_context(|| format!("validating packaged project {id}"))?;
+        check_copy(&packaged).with_context(|| format!("validating packaged project {id}"))?;
     }
     fs::write(root.join("BUILD.txt"), build_info)?;
-    fs::write(
-        root.join("ENGINE-LICENSE.txt"),
-        include_str!("../../LICENSE"),
-    )?;
+    write_engine_license(&root)?;
     fs::write(
         root.join("THIRD_PARTY_NOTICES.md"),
         include_str!("../../THIRD_PARTY_NOTICES.md"),
     )?;
-    fs::write(root.join(MARKER), &destination.marker)?;
+    fs::write(root.join(MARKER), destination.marker())?;
 
     // A fixed-width, stored README keeps both sizes exact, including the
     // README's own bytes in the folder and archive counts.
@@ -176,8 +160,8 @@ fn package(
     fs::write(&readme_path, readme(folder_bytes, archive_path.map(|_| 0)))?;
     let name = destination_name(destination)?;
     let archive = if let Some(archive_path) = archive_path {
-        check_archive(archive_path, name, &destination.marker, force)?;
-        let mut archive = NamedTempFile::new_in(&destination.out)?;
+        check_archive(archive_path, name, destination.marker(), force)?;
+        let mut archive = NamedTempFile::new_in(destination.out())?;
         write_archive(archive.as_file_mut(), name, &root)?;
         let archive_bytes = archive.as_file().metadata()?.len();
         fs::write(&readme_path, readme(folder_bytes, Some(archive_bytes)))?;
@@ -192,28 +176,9 @@ fn package(
     };
     destination.publish(staged)?;
     if let Some((archive, archive_path)) = archive {
-        publish_archive(archive, archive_path, name, &destination.marker, force)?;
+        publish_archive(archive, archive_path, name, destination.marker(), force)?;
     }
     Ok(())
-}
-
-fn app_layout(target: &str, binary: &str, app_name: &str) -> (PathBuf, Option<(PathBuf, String)>) {
-    if target.contains("-apple-darwin") {
-        let contents = PathBuf::from(format!("{app_name}.app/Contents"));
-        let plist = app_info(
-            binary,
-            &format!("engine.dist.{}", binary.trim_start_matches("engine_")),
-            app_name,
-        );
-        (
-            contents.join("MacOS").join(binary),
-            Some((contents.join("Info.plist"), plist)),
-        )
-    } else if target.contains("-windows-") {
-        (format!("{binary}.exe").into(), None)
-    } else {
-        (binary.into(), None)
-    }
 }
 
 fn folder_bytes(root: &Path) -> Result<u64> {

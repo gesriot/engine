@@ -2,7 +2,8 @@ use std::{fs, path::Path};
 
 use anyhow::Result;
 use engine_project::{
-    Project, ProjectResolution, RecentProject, packaged_projects, resolve_project,
+    EXPORT_MARKER, Project, ProjectResolution, RecentProject, exported_project, packaged_projects,
+    resolve_project,
 };
 
 #[test]
@@ -135,5 +136,33 @@ fn only_target_inside_a_checkout_precedes_recent_projects() -> Result<()> {
         resolve_project(None, &root.join("external/engine_runtime"), &[]),
         ProjectResolution::Choose,
     );
+    Ok(())
+}
+
+#[test]
+fn only_an_exported_layout_makes_the_runtime_a_game() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("игры one");
+    let runtime = root.join("engine_runtime.exe");
+    let bundled = root.join("EngineRuntime.app/Contents/MacOS/engine_runtime");
+    // A plain project, a package and a checkout beside the runtime.
+    manifest(&root)?;
+    manifest(&root.join("project"))?;
+    manifest(&root.join("projects/village"))?;
+    fs::create_dir_all(root.join("EngineRuntime.app/Contents/MacOS"))?;
+    fs::write(root.join(".engine-dist"), "")?;
+    assert_eq!(exported_project(&runtime), None);
+    assert_eq!(exported_project(&bundled), None);
+
+    fs::write(root.join(EXPORT_MARKER), "")?;
+    assert_eq!(exported_project(&runtime), Some(root.join("project")));
+    // On macOS the project travels inside the bundle, with or without the marker.
+    assert_eq!(exported_project(&bundled), None);
+    let resources = root.join("EngineRuntime.app/Contents/Resources/project");
+    manifest(&resources)?;
+    assert_eq!(exported_project(&bundled), Some(resources.clone()));
+    fs::remove_file(root.join(EXPORT_MARKER))?;
+    assert_eq!(exported_project(&bundled), Some(resources));
+    assert_eq!(exported_project(&runtime), None);
     Ok(())
 }

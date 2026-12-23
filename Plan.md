@@ -85,7 +85,7 @@ engine/
 ├── project.ron                 # Манифест демо движка (V2-1)
 ├── assets/                     # Демо-сцены, модели, HDR, скрипты, шейдеры
 ├── examples/village/           # Самостоятельный проект с assets/ и locales/ (V2-10)
-├── xtask/                      # Утилита экспорта готовой папки проекта (V2-10)
+├── xtask/                      # Экспорт и дистрибутив из исходников: сборка, Git, ZIP (V2-10)
 └── crates/
    ├── engine_core/             # Time, InputState, Uuid, Aabb, Frustum, базовые типы
    ├── engine_assets/           # CPU-ассеты, AssetPath, glTF/HDR; клипы звука и glTF skins/animations в V2
@@ -97,6 +97,7 @@ engine/
    ├── engine_game/             # Headless Simulation — общий кадр, очереди команд и граница загрузки
    ├── engine_project/          # project.ron, пути проекта, системные каталоги и настройки (V2-1)
    ├── engine_launch/           # Оконный выбор проекта, нативные диалоги и логи
+   ├── engine_package/          # Состав, раскладка и атомарная замена экспорта и дистрибутива (V3-6)
    ├── engine_gameplay/         # Факты, диалоги, журнал, часы/расписания (V2-2 и далее)
    ├── engine_localization/     # Каталоги Fluent, тема и проверка глифов (V2-5)
    ├── engine_ui/               # Типы игрового UI и события без egui (V2-5)
@@ -127,9 +128,10 @@ engine/
 | `engine_localization` | — | `engine_assets`, `engine_ui` |
 | `engine_audio` | — | `engine_core`, `engine_assets` |
 | `engine_launch` | — | `engine_project`, `engine_render` (переносимый запуск) |
+| `engine_package` | — | `engine_project`, `engine_localization` (V3-6) |
 | `engine_runtime` | `engine_core`, `engine_assets`, `engine_scene`, `engine_physics`, `engine_scripting`, `engine_game`, `engine_render` | `engine_project`, `engine_ui_egui`, `engine_localization`, `engine_audio`; `engine_launch` для переносимого запуска |
-| `engine_editor` | Все библиотеки V1, не `engine_runtime` | Библиотеки V2 и `engine_launch`; не `engine_runtime` и не `xtask` |
-| `xtask` | — | `engine_project` |
+| `engine_editor` | Все библиотеки V1, не `engine_runtime` | Библиотеки V2, `engine_launch` и `engine_package`; не `engine_runtime` и не `xtask` |
+| `xtask` | — | `engine_project`, `engine_package` |
 
 Данные для скриптов, UI и аудио пересекают границы как типизированные значения или очереди команд; ни Lua, ни игровой UI не получают GPU-хэндлы, окна или ссылку на `engine_game`.
 

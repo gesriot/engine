@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 dunce.workspace = true
-engine_localization.workspace = true
+engine_package.workspace = true
 engine_project.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

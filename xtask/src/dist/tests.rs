@@ -43,7 +43,7 @@ impl Fixture {
                 fs::write(file, "must not be packaged")?;
             }
         }
-        let binaries = BINARIES.map(|binary| temp.path().join(binary));
+        let binaries = PROGRAMS.map(|(binary, _)| temp.path().join(binary));
         for binary in &binaries {
             fs::write(binary, b"fixture program")?;
             #[cfg(unix)]
@@ -75,7 +75,7 @@ impl Fixture {
 
     fn package(&self, force: bool, zip: bool) -> Result<(PathBuf, Option<PathBuf>)> {
         let destination = self.destination(force)?;
-        let archive = zip.then(|| destination.path.with_extension("zip"));
+        let archive = zip.then(|| destination.path().with_extension("zip"));
         let untracked = self
             .projects
             .each_ref()
@@ -87,9 +87,9 @@ impl Fixture {
             &self.binaries,
             archive.as_deref(),
             force,
-            &build_info(COMMIT, "2026-12-14"),
+            &build_info(COMMIT, "Distribution date", "2026-12-14"),
         )?;
-        Ok((destination.path, archive))
+        Ok((destination.path().to_owned(), archive))
     }
 }
 
@@ -136,9 +136,10 @@ fn packs_two_self_contained_projects_sizes_and_licenses() -> Result<()> {
             );
         }
     }
-    for (binary, app) in BINARIES.into_iter().zip(APPS) {
-        let (exe, _) = app_layout(TARGET, binary, app);
-        assert_eq!(fs::read(path.join(&exe))?, b"fixture program");
+    for program in PROGRAMS {
+        let program = Program::of_engine(TARGET, program);
+        let exe = program.executable();
+        assert_eq!(fs::read(path.join(exe))?, b"fixture program");
         let mut archived = zip.by_name(&format!(
             "{folder_name}/{}",
             exe.to_string_lossy().replace('\\', "/")
@@ -171,7 +172,7 @@ fn packs_two_self_contained_projects_sizes_and_licenses() -> Result<()> {
 #[test]
 fn force_refuses_unmarked_folders_and_archives_preserving_neighbors() -> Result<()> {
     let fixture = Fixture::new()?;
-    let path = fixture.destination(false)?.path;
+    let path = fixture.destination(false)?.path().to_owned();
     fs::create_dir(&path)?;
     fs::write(path.join("keep"), "unrelated folder")?;
     assert!(fixture.package(false, true).is_err());
@@ -200,30 +201,6 @@ fn force_refuses_unmarked_folders_and_archives_preserving_neighbors() -> Result<
 }
 
 #[test]
-fn macos_bundle_has_portable_names_and_minimum() -> Result<()> {
-    for (binary, app) in BINARIES.into_iter().zip(APPS) {
-        let (executable, plist) = app_layout("aarch64-apple-darwin", binary, app);
-        assert_eq!(
-            executable,
-            PathBuf::from(format!("{app}.app/Contents/MacOS/{binary}"))
-        );
-        let (path, doc) = plist.context("macOS package metadata")?;
-        assert_eq!(
-            path,
-            PathBuf::from(format!("{app}.app/Contents/Info.plist"))
-        );
-        assert!(doc.contains("<key>LSMinimumSystemVersion</key>\n  <string>14.2</string>"));
-        assert!(doc.contains(&format!(
-            "<key>CFBundleExecutable</key>\n  <string>{binary}</string>"
-        )));
-        assert!(doc.contains(&format!(
-            "<key>CFBundleDisplayName</key>\n  <string>{app}</string>"
-        )));
-    }
-    Ok(())
-}
-
-#[test]
 #[ignore = "builds release editor and runtime for a full relocation smoke test"]
 fn portable_runtime_checks_both_projects_from_a_foreign_working_directory() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -234,8 +211,8 @@ fn portable_runtime_checks_both_projects_from_a_foreign_working_directory() -> R
     })?;
     let foreign = temp.path().join("cwd");
     fs::create_dir(&foreign)?;
-    let runtime = app_layout(TARGET, BINARIES[1], APPS[1]).0;
-    let output = Command::new(path.join(runtime))
+    let runtime = Program::of_engine(TARGET, RUNTIME);
+    let output = Command::new(path.join(runtime.executable()))
         .arg("--check")
         .current_dir(&foreign)
         .output()?;

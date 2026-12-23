@@ -15,6 +15,9 @@ use crate::{
 const RECENT_PROJECTS: &str = "recent-projects.ron";
 const RECENT_LIMIT: usize = 12;
 
+/// Lies beside an exported game, written after everything else.
+pub const EXPORT_MARKER: &str = ".engine-export";
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecentProject {
     pub root: PathBuf,
@@ -63,6 +66,22 @@ pub fn resolve_project(
     ProjectResolution::Choose
 }
 
+/// The project of an exported game, if `executable` is one. The folders beside a
+/// packaged, a compiled or a copied runtime lack the marker of an export.
+/// The project itself may be broken; opening it says so.
+pub fn exported_project(executable: &Path) -> Option<PathBuf> {
+    let directory = executable.parent()?;
+    if distribution_dir(executable)? != directory {
+        // A player may keep only the bundle, without the folder around it.
+        let project = directory.parent()?.join("Resources/project");
+        return project.is_dir().then_some(project);
+    }
+    directory
+        .join(EXPORT_MARKER)
+        .is_file()
+        .then(|| directory.join("project"))
+}
+
 /// Projects in the distribution's `projects/` directory, in a stable order for the chooser.
 pub fn packaged_projects(executable: &Path) -> Vec<PathBuf> {
     let mut result = distribution_dir(executable)
@@ -80,7 +99,8 @@ fn has_manifest(path: &Path) -> bool {
     path.join(MANIFEST).is_file()
 }
 
-fn distribution_dir(executable: &Path) -> Option<&Path> {
+/// The folder that holds a program, or its bundle on macOS.
+pub fn distribution_dir(executable: &Path) -> Option<&Path> {
     let executable_dir = executable.parent()?;
     // <distribution>/EngineRuntime.app/Contents/MacOS/engine_runtime
     // Check the path shape, not the host OS, so the logic can be tested on any host.
