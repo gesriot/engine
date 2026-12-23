@@ -19,6 +19,8 @@ pub struct GamePresentation {
     pub has_ui: bool,
     pub paused: bool,
     pub quit: bool,
+    /// The player has just left the window. True for one tick.
+    pub focus_lost: bool,
     pub(crate) rebind: Option<String>,
     pub(crate) settings: Option<engine_project::PlayerSettings>,
     pub localization: Option<engine_localization::Localization>,
@@ -117,6 +119,12 @@ pub(crate) fn install_game_presentation(lua: &Lua, game: &Table) -> mlua::Result
         "is_paused",
         lua.create_function(|lua, ()| {
             crate::api::read_context(lua, |ctx| Ok(ctx.presentation.paused))
+        })?,
+    )?;
+    game.raw_set(
+        "focus_lost",
+        lua.create_function(|lua, ()| {
+            crate::api::read_context(lua, |ctx| Ok(ctx.presentation.focus_lost))
         })?,
     )?;
     game.raw_set(

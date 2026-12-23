@@ -2,6 +2,7 @@ village-dlg-greet = Впервые в Ольховом ручье? Добро п
 village-dlg-greet-again = Уже вернулись? Я вас помню.
 village-dlg-hub = О чём хотели спросить?
 village-dlg-ask-bell = Что случилось с колоколом мельницы?
+village-dlg-bring-weight = Я нашёл ваш противовес.
 village-dlg-ask-trust = Почему вы не хотите говорить о мельнице?
 village-dlg-ask-weather = Как тут живётся?
 village-dlg-ask-rumor = Чем вы заняты?

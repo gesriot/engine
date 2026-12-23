@@ -2,6 +2,7 @@ village-dlg-greet = New to Alderbrook? Welcome. The mill is straight ahead.
 village-dlg-greet-again = Back already? I remember you.
 village-dlg-hub = What did you want to ask?
 village-dlg-ask-bell = What happened to the mill bell?
+village-dlg-bring-weight = I found your counterweight.
 village-dlg-ask-trust = Why won't you talk about the mill?
 village-dlg-ask-weather = What is it like here?
 village-dlg-ask-rumor = What are you working on?

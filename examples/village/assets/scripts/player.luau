@@ -1,6 +1,8 @@
 local movement = require("scripts/movement")
 local combat = require("scripts/combat")
+local back_to_ground = require("scripts/std/back_to_ground")
 
+local lowest = -20 -- meters; the bed of the brook is above -1
 local skill = 50 -- of 100; it changes the damage, not the chance to hit
 local guarding_pace = 0.45 -- of the walking speed
 
@@ -32,6 +34,7 @@ end
 
 return {
     on_update = function(self, dt)
+        back_to_ground(self, dt, lowest)
         if health() <= 0 then
             self.entity:set_move_velocity(0, 0)
             return

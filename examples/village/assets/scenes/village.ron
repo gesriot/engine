@@ -1234,6 +1234,15 @@
             uuid: "00000000-0000-0000-0000-000000008121",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/palette.glb#mesh1.0",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat3",
                     "mesh": "models/palette.glb#mesh1.0",
@@ -1292,6 +1301,19 @@
             uuid: "00000000-0000-0000-0000-000000008123",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat4",
                     "mesh": "builtin://cube",
@@ -1466,6 +1488,19 @@
             uuid: "00000000-0000-0000-0000-000000008129",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat4",
                     "mesh": "builtin://cube",
@@ -1669,6 +1704,19 @@
             uuid: "00000000-0000-0000-0000-000000008130",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat1",
                     "mesh": "builtin://cube",
@@ -1970,6 +2018,15 @@
             uuid: "00000000-0000-0000-0000-000000008139",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/palette.glb#mesh1.0",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat3",
                     "mesh": "models/palette.glb#mesh1.0",
@@ -2028,6 +2085,19 @@
             uuid: "00000000-0000-0000-0000-00000000813b",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat5",
                     "mesh": "builtin://cube",
@@ -2202,6 +2272,19 @@
             uuid: "00000000-0000-0000-0000-000000008141",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat5",
                     "mesh": "builtin://cube",
@@ -2405,6 +2488,19 @@
             uuid: "00000000-0000-0000-0000-000000008148",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat1",
                     "mesh": "builtin://cube",
@@ -2505,6 +2601,15 @@
             uuid: "00000000-0000-0000-0000-00000000814b",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/palette.glb#mesh1.0",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat3",
                     "mesh": "models/palette.glb#mesh1.0",
@@ -2563,6 +2668,19 @@
             uuid: "00000000-0000-0000-0000-00000000814d",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat4",
                     "mesh": "builtin://cube",
@@ -2737,6 +2855,19 @@
             uuid: "00000000-0000-0000-0000-000000008153",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat4",
                     "mesh": "builtin://cube",
@@ -2940,6 +3071,19 @@
             uuid: "00000000-0000-0000-0000-00000000815a",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat1",
                     "mesh": "builtin://cube",
@@ -3040,6 +3184,15 @@
             uuid: "00000000-0000-0000-0000-00000000815d",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "kind": "TriMesh",
+                        "mesh": "models/palette.glb#mesh1.0",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat3",
                     "mesh": "models/palette.glb#mesh1.0",
@@ -3098,6 +3251,19 @@
             uuid: "00000000-0000-0000-0000-00000000815f",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat4",
                     "mesh": "builtin://cube",
@@ -3272,6 +3438,19 @@
             uuid: "00000000-0000-0000-0000-000000008165",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat4",
                     "mesh": "builtin://cube",
@@ -3475,6 +3654,19 @@
             uuid: "00000000-0000-0000-0000-00000000816c",
             parent: None,
             components: {
+                "ColliderComponent": {
+                    "friction": 0.5,
+                    "is_sensor": false,
+                    "restitution": 0.0,
+                    "shape": {
+                        "half_extents": [
+                            0.5,
+                            0.5,
+                            0.5,
+                        ],
+                        "kind": "Cuboid",
+                    },
+                },
                 "MeshComponent": {
                     "material": "models/palette.glb#mat1",
                     "mesh": "builtin://cube",

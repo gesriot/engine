@@ -1,5 +1,6 @@
 //! Exercise the published project with the same interaction and UI events as a host.
 use std::{
+    f32::consts::TAU,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -7,14 +8,14 @@ use std::{
 
 use anyhow::{Context, Result};
 use engine_assets::AssetServer;
-use engine_core::{InputState, Key};
+use engine_core::{ButtonBinding, InputState, Key};
 use engine_gameplay::{Fact, JournalContent, JournalStatus, SlotStore};
-use engine_project::Project;
+use engine_project::{PlayerSettings, Project};
 use engine_scene::{
     BoneAttachment, ComponentRegistry, DeserializeContext, Entity, Inventory, Scene, SceneFile,
-    Transform,
+    Tag, Transform,
 };
-use engine_ui::{EquipmentOrigin, ItemTransfer, UiEvent};
+use engine_ui::{EquipmentOrigin, ItemTransfer, UiEvent, Widget};
 use glam::{EulerRot, Vec2, Vec3};
 
 use crate::Simulation;
@@ -56,6 +57,143 @@ fn village_project_is_independent_and_matches_generator() -> Result<()> {
             "regenerate {path} with write_village",
         );
     }
+    Ok(())
+}
+
+#[test]
+fn village_player_who_walks_off_the_map_comes_back_and_so_does_an_older_slot() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let project = Project::open(root())?;
+    let store = SlotStore::new(temp.path().into(), project.id().into());
+    let mut run = Run::open(&project, store)?;
+    // The camera looks along -Z: W leads over the northern edge.
+    let ground = run
+        .assets
+        .terrain(&"terrains/alderbrook.terrain.ron".parse()?)
+        .and_then(|terrain| terrain.height_at(0.0, -118.0))
+        .context("ground near the edge")?;
+    run.place_player(Vec3::new(0.0, ground + 0.95, -118.0))?;
+    run.input.press(Key::W);
+    let mut lowest = f32::MAX;
+    for _ in 0..60 * 12 {
+        run.tick()?;
+        lowest = lowest.min(run.position("Player")?.y);
+    }
+    run.input.release(Key::W);
+    assert!(lowest < ground - 5.0, "the player must have left the map");
+    for _ in 0..60 * 4 {
+        run.tick()?;
+    }
+    let back = run.position("Player")?.y;
+    assert!(back > ground - 5.0, "still falling at {back}");
+    run.tap(Key::F5)?;
+
+    // A slot that an earlier version saved during the fall.
+    run.place_player(Vec3::new(0.9, -34_878.0, 146.0))?;
+    run.tap(Key::F5)?;
+    run.tap(Key::F9)?;
+    for _ in 0..60 {
+        run.tick()?;
+    }
+    let back = run.position("Player")?.y;
+    assert!(back > -5.0, "still falling at {back}");
+    Ok(())
+}
+
+#[test]
+fn village_roofs_do_not_come_between_the_camera_and_the_player() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let project = Project::open(root())?;
+    let store = SlotStore::new(slots.path().into(), project.id().into());
+    let mut run = Run::open(&project, store)?;
+    let roofs: Vec<Transform> = run
+        .scene()
+        .roots()
+        .iter()
+        .filter(|&&entity| {
+            run.scene()
+                .component::<Tag>(entity)
+                .is_some_and(|tag| tag.0 == "Pitched roof")
+        })
+        .filter_map(|&entity| run.scene().component::<Transform>(entity).map(|pose| *pose))
+        .collect();
+    assert_eq!(roofs.len(), 8);
+    // On the well, and on the ground beside the walls and under the eaves.
+    for place in [
+        Vec3::new(-4.18, 1.52, -0.42),
+        Vec3::new(-4.0, 0.91, 3.4),
+        Vec3::new(-6.2, 0.91, 1.3),
+        Vec3::new(-2.9, 0.91, -3.4),
+        Vec3::new(2.85, 0.91, -5.0),
+        Vec3::new(4.9, 0.91, -3.4),
+    ] {
+        run.place_player(place)?;
+        for _ in 0..24 {
+            // An even turn; the camera needs no time to come closer.
+            run.input
+                .add_mouse_delta(Vec2::new(TAU / 24.0 / (0.002 * 0.125), 0.0));
+            run.tick()?;
+            let camera = run.position("Chase camera")?;
+            let player = run.position("Player")?;
+            for roof in &roofs {
+                let local = |point: Vec3| roof.rotation.inverse() * (point - roof.position);
+                let (from, to) = (local(player), local(camera));
+                let half: Vec3 = 0.5 * roof.scale;
+                let mut inside = (0.0_f32, 1.0_f32);
+                for axis in 0..3 {
+                    let step = to[axis] - from[axis];
+                    let ends = [
+                        (-half[axis] - from[axis]) / step,
+                        (half[axis] - from[axis]) / step,
+                    ];
+                    inside.0 = inside.0.max(ends[0].min(ends[1]));
+                    inside.1 = inside.1.min(ends[0].max(ends[1]));
+                }
+                assert!(
+                    inside.0 > inside.1,
+                    "a roof hides the player at {place} from {camera}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let project = Project::open(root())?;
+    let store = SlotStore::new(slots.path().join("slots"), project.id().into());
+    let mut run = Run::open(&project, store)?;
+    let settings = PlayerSettings::load_at(&project, slots.path().join("settings.ron"));
+    run.sim.presentation_mut().set_player_settings(settings);
+    let warned = |run: &Run| {
+        run.sim.presentation().model.panels().iter().any(|panel| {
+            panel.widgets().iter().any(
+                |widget| matches!(widget, Widget::Text(text) if text.contains("Several actions share")),
+            )
+        })
+    };
+
+    run.sim.presentation_mut().focus_lost = true;
+    run.tick()?;
+    assert!(run.sim.presentation().paused && !warned(&run));
+    run.click("pause", "bind_jump")?;
+    assert!(run.sim.capture_player_binding(ButtonBinding::Key(Key::E)));
+    run.tick()?;
+    assert!(warned(&run), "E is the key of two actions");
+    run.click("pause", "reset")?;
+    assert!(!warned(&run));
+    run.click("pause", "continue")?;
+    assert!(!run.sim.presentation().paused);
+
+    // The conversation waits behind the menu.
+    run.use_target("Elin", 1.05)?;
+    run.sim.presentation_mut().focus_lost = true;
+    run.tick()?;
+    assert!(run.sim.presentation().paused);
+    run.click("pause", "continue")?;
+    assert!(run.sim.dialogue().is_some() && !run.sim.presentation().paused);
     Ok(())
 }
 
@@ -133,6 +271,23 @@ impl Run {
             .find_by_name(name)
             .and_then(|uuid| self.scene().entity_by_uuid(uuid))
             .with_context(|| format!("No village entity {name}"))
+    }
+
+    fn position(&self, name: &str) -> Result<Vec3> {
+        self.scene()
+            .world_position_now(self.entity(name)?)
+            .with_context(|| format!("position of {name}"))
+    }
+
+    fn place_player(&mut self, position: Vec3) -> Result<()> {
+        let player = self.entity("Player")?;
+        let pose = *self
+            .scene()
+            .component::<Transform>(player)
+            .context("player transform")?;
+        let scene = self.sim.scene_mut();
+        scene.set_transform(player, Transform { position, ..pose })?;
+        Ok(scene.mark_physics_teleport(player)?)
     }
 
     fn use_target(&mut self, name: &str, from_z: f32) -> Result<()> {
@@ -423,7 +578,8 @@ fn village_quest_restores_reputation_journal_dialogue_and_interior() -> Result<(
     run.use_target("Elin", 1.05)?;
     run.check_node("greet_hat");
     run.click("dialogue:greet_hat", "next")?;
-    run.click("dialogue:hub", "choice-bell")?;
+    assert!(!run.widget("dialogue:hub", "choice-bell"));
+    run.click("dialogue:hub", "choice-bring")?;
     run.click("dialogue:offer_return", "choice-return")?;
     run.check_node("restored");
     assert_eq!(

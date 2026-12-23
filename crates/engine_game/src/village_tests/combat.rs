@@ -39,24 +39,8 @@ impl Run {
         Ok(field(&state, "foe").and_then(|foe| number(field(foe, "health"))))
     }
 
-    fn position(&self, name: &str) -> Result<Vec3> {
-        self.scene()
-            .world_position_now(self.entity(name)?)
-            .with_context(|| format!("position of {name}"))
-    }
-
     fn stand(&mut self, x: f32, z: f32) -> Result<()> {
-        let player = self.entity("Player")?;
-        let pose = *self
-            .scene()
-            .component::<Transform>(player)
-            .context("player transform")?;
-        let position = Vec3::new(x, 0.91, z);
-        self.sim
-            .scene_mut()
-            .set_transform(player, Transform { position, ..pose })?;
-        self.sim.scene_mut().mark_physics_teleport(player)?;
-        Ok(())
+        self.place_player(Vec3::new(x, 0.91, z))
     }
 
     fn look_at(&mut self, name: &str) -> Result<()> {

@@ -704,13 +704,23 @@ impl<'a> Builder<'a> {
         const HALF_SINE: f32 = 0.285_952_2;
         const HALF_COSINE: f32 = 0.958_243_9;
         let gable_height = (width * 0.5 + 0.07) * TANGENT;
-        self.shape(
+        // The camera must not enter the attic or look through the roof.
+        let gables = self.shape(
             "Plaster gables",
             &format!("{KIT}#mesh1.0"),
             Vec3::new(x, 2.46, z),
             Vec3::new(width, gable_height, 3.25),
             Plaster,
             false,
+        )?;
+        self.solid(
+            gables,
+            ColliderShape::TriMesh {
+                mesh: self
+                    .assets
+                    .mesh_handle(&format!("{KIT}#mesh1.0").parse()?)?,
+                source_mesh_path: None,
+            },
         )?;
         self.trim(
             "Stone footing",
@@ -720,7 +730,7 @@ impl<'a> Builder<'a> {
         )?;
         for side in [-1.0, 1.0] {
             let peak = 2.45 + (width * 0.25 + 0.15) * TANGENT;
-            let tile = self.trim(
+            let tile = self.block(
                 "Pitched roof",
                 [x + side * (width * 0.25), peak, z],
                 [(width * 0.5 + 0.40) / COSINE, 0.16, 3.65],
@@ -768,7 +778,7 @@ impl<'a> Builder<'a> {
             [width + 0.09, 0.145, 0.16],
             Oak,
         )?;
-        self.trim(
+        self.block(
             "Stone chimney",
             [x - width * 0.25, 3.03, z - 0.69],
             [0.52, 1.65, 0.52],

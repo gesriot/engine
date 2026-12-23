@@ -166,10 +166,14 @@ fn shipped_level_runs_120_headless_ticks_and_player_stands_on_imported_floor() -
 #[test]
 fn player_action_axes_keep_diagonal_speed_and_follow_camera_heading() -> Result<()> {
     let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("scripts"))?;
+    fs::create_dir_all(root.path().join("scripts/std"))?;
     fs::write(
         root.path().join("scripts/player.luau"),
         include_str!("../../../assets/scripts/player.luau"),
+    )?;
+    fs::write(
+        root.path().join("scripts/std/back_to_ground.luau"),
+        include_str!("../../../assets/scripts/std/back_to_ground.luau"),
     )?;
     let assets = AssetServer::with_root(root.path())?;
     let run = |diagonal| -> Result<Vec3> {

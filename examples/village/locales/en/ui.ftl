@@ -104,3 +104,5 @@ village-item-club = Oak club
 village-item-club-description = A knotty length of oak with an iron band. It stops blows well.
 village-item-short-sword = Short sword
 village-item-short-sword-description = A quick, worn blade with a brass guard.
+village-shared-key = Several actions share { $key }.
+village-stack-hint = Shift+click moves a whole stack.

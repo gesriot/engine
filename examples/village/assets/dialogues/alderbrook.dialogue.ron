@@ -25,7 +25,9 @@
             text: Some("village-dlg-hub"), args: {"speaker_name": "speaker.name"},
             next: Choices([
                 (id: "bell", text: "village-dlg-ask-bell", target: "bell_progress",
-                    condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") >= 0 and not fact(\"bell.restored\")")),
+                    condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") >= 0 and not fact(\"bell.restored\") and item(\"counterweight\") < 1")),
+                (id: "bring", text: "village-dlg-bring-weight", target: "offer_return",
+                    condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") >= 0 and item(\"counterweight\") >= 1")),
                 (id: "refusal", text: "village-dlg-ask-trust", target: "refusal",
                     condition: Some("speaker.role == \"steward\" and fact(\"village.reputation\") < 0")),
                 (id: "weather", text: "village-dlg-ask-weather", target: "weather"),

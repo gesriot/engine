@@ -104,3 +104,5 @@ village-item-club = Дубовая дубинка
 village-item-club-description = Узловатая дубовая палка с железным кольцом. Хорошо держит удар.
 village-item-short-sword = Короткий меч
 village-item-short-sword-description = Быстрый потёртый клинок с латунной гардой.
+village-shared-key = Несколько действий на одной кнопке: { $key }.
+village-stack-hint = Shift + щелчок переносит всю стопку.

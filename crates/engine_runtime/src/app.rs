@@ -729,13 +729,16 @@ impl ApplicationHandler for RuntimeApp {
                 }
             }
             WindowEvent::Focused(focused) => {
+                let left = window.focused && !focused;
                 window.focused = focused;
                 window.focus_click = focused;
                 if focused {
                     window.sync_cursor(&self.world);
                 } else {
                     if let Some(game) = self.world.game_mut() {
-                        game.presentation_mut().cancel_rebind();
+                        let presentation = game.presentation_mut();
+                        presentation.cancel_rebind();
+                        presentation.focus_lost |= left;
                     }
                     window.release_input();
                 }

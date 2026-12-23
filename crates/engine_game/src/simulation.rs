@@ -440,12 +440,14 @@ impl Simulation {
     fn tick_ui(&mut self, assets: &mut TickAssets<'_>) -> Result<(), SimulationError> {
         let has_ui = self.scripts.as_ref().is_some_and(ScriptRuntime::has_ui);
         self.context_mut().presentation.has_ui = has_ui;
-        if has_ui {
+        let result = if has_ui {
             self.run_phase(ScriptPhase::Ui, assets)
         } else {
             self.context_mut().presentation.clear_ui();
             Ok(())
-        }
+        };
+        self.context_mut().presentation.focus_lost = false;
+        result
     }
 
     pub fn presentation(&self) -> &engine_scripting::GamePresentation {

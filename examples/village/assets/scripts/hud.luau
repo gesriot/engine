@@ -23,13 +23,26 @@ local mouse_buttons = {
     MouseBack = "village-mouse-back",
     MouseForward = "village-mouse-forward",
 }
-local function key(action)
-    local binding = Settings.binding(action)
-    if binding == nil then
-        return Loc.t("village-unbound")
-    end
+local function binding_name(binding)
     local mouse = mouse_buttons[binding]
     return if mouse then Loc.t(mouse) else binding
+end
+local function key(action)
+    local binding = Settings.binding(action)
+    return if binding == nil then Loc.t("village-unbound") else binding_name(binding)
+end
+
+local actions = { "jump", "interact", "attack", "block", "menu", "journal", "inventory", "advance_hour" }
+local function warn_shared_keys(panel)
+    local uses = {}
+    for _, action in ipairs(actions) do
+        for _, binding in ipairs(Settings.bindings(action)) do
+            uses[binding] = (uses[binding] or 0) + 1
+            if uses[binding] == 2 then
+                panel:text(Loc.t("village-shared-key", { key = binding_name(binding) }))
+            end
+        end
+    end
 end
 
 local function hud(ui)
@@ -180,6 +193,7 @@ local function menu(ui)
         if button(panel, "bind_block", Loc.t("village-rebind-block", { key = key("block") })) then
             Settings.rebind("block")
         end
+        warn_shared_keys(panel)
     end
     if button(panel, "reset", Loc.t("village-reset")) then
         Settings.reset()
@@ -371,6 +385,7 @@ local function inventory_menu(ui)
         chest_panel:text(Loc.t(
             if chest_entity == Scene.find_by_name("Supply chest") then "village-chest-inventory" else "village-body-inventory"
         ))
+        chest_panel:text(Loc.t("village-stack-hint"))
         returned = chest_panel:item_grid("chest", chest, options)
     end
 
@@ -428,6 +443,9 @@ return {
             Game.save("quick", Loc.t("village-quick-label"))
         elseif Input.is_key_just_pressed("F9") then
             Game.load("quick")
+        end
+        if Game.focus_lost() and alive then
+            set_paused(true)
         end
         local current = Dialogue.current()
         if Game.is_paused() then
