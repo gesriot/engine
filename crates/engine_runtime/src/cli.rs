@@ -97,7 +97,10 @@ impl Options {
                     continue;
                 }
                 if arg == "--fullscreen" {
-                    ensure!(!benchmark_window.fullscreen, "--fullscreen may be specified only once");
+                    ensure!(
+                        !benchmark_window.fullscreen,
+                        "--fullscreen may be specified only once"
+                    );
                     benchmark_window.fullscreen = true;
                     continue;
                 }
@@ -123,8 +126,15 @@ impl Options {
             }
             ensure!(!arg.is_empty(), "the project or scene path cannot be empty");
             let path = PathBuf::from(arg);
-            if path.is_dir() || path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("project.ron")) {
-                ensure!(project.is_none(), "--project or a positional project may be specified only once");
+            if path.is_dir()
+                || path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("project.ron"))
+            {
+                ensure!(
+                    project.is_none(),
+                    "--project or a positional project may be specified only once"
+                );
                 project = Some(path);
             } else {
                 ensure!(scene.is_none(), "expected at most one .ron scene path");
@@ -355,8 +365,12 @@ mod tests {
         let parsed = Options::parse([directory.path().as_os_str().to_owned(), "--check".into()])?
             .context("positional folder")?;
         assert_eq!(parsed.project.as_deref(), Some(directory.path()));
-        let file = options(&["relocated/project.ron", "--check"])?.context("positional manifest")?;
-        assert_eq!(file.project.as_deref(), Some(Path::new("relocated/project.ron")));
+        let file =
+            options(&["relocated/project.ron", "--check"])?.context("positional manifest")?;
+        assert_eq!(
+            file.project.as_deref(),
+            Some(Path::new("relocated/project.ron"))
+        );
         let fullscreen = options(&["--stats", "--fullscreen"])?.context("fullscreen workload")?;
         assert!(fullscreen.benchmark_window.fullscreen);
         assert!(options(&["--fullscreen"]).is_err());

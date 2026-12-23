@@ -1229,6 +1229,7 @@ dependencies = [
  "engine_game",
  "engine_launch",
  "engine_localization",
+ "engine_package",
  "engine_project",
  "engine_render",
  "engine_scene",

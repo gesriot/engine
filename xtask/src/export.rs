@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use engine_package::{Destination, PackageError, TARGET, export_game, utc_date};
+use engine_package::{Destination, PackageError, RUNTIME, TARGET, export_game, utc_date};
 use engine_project::Project;
 
 use crate::ExportOptions;
@@ -19,16 +19,8 @@ pub(crate) fn export(options: ExportOptions) -> Result<PathBuf> {
         Destination::for_game(&project, &options.out, options.force).map_err(suggest_force)?;
     let checkout = checkout()?;
     let commit = engine_commit(&checkout)?;
-    let [runtime] = build_release(
-        &checkout,
-        &[
-            "--package",
-            "engine_runtime",
-            "--features",
-            "export-launcher",
-        ],
-        ["engine_runtime_export"],
-    )?;
+    let (runtime, _) = RUNTIME;
+    let [runtime] = build_release(&checkout, &["--package", runtime], [runtime])?;
     export_game(
         &project,
         &destination,
