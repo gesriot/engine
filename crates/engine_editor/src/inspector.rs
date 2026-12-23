@@ -9,7 +9,11 @@ use engine_scene::{
 };
 use glam::{EulerRot, Quat, Vec3};
 
-use crate::state::EditorState;
+use crate::{
+    asset_browser::AssetBrowser,
+    picker::{Fits, asset_button},
+    state::EditorState,
+};
 
 mod animation;
 mod day_cycle;
@@ -897,19 +901,13 @@ fn draw_mesh(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
         .mesh
         .as_mut()
         .expect("mesh path fields were initialized");
-    let browser = state.asset_browser.selected().map(ToString::to_string);
     let mut edit = Edit::default();
     let mesh_changed = asset_path_field(
         ui,
         "Mesh",
         &mut fields.mesh,
-        browser.as_deref(),
-        &[
-            "builtin://cube",
-            "builtin://sphere",
-            "builtin://plane",
-            "builtin://missing_mesh",
-        ],
+        &state.asset_browser,
+        Fits::Mesh,
         &mut edit,
     );
     if let Some(source) = &fields.shown.source_mesh_path {
@@ -919,8 +917,8 @@ fn draw_mesh(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit> {
         ui,
         "Material",
         &mut fields.material,
-        browser.as_deref(),
-        &["builtin://default_material", "builtin://missing_material"],
+        &state.asset_browser,
+        Fits::Material,
         &mut edit,
     );
     if let Some(source) = &fields.shown.source_material_path {
@@ -1001,13 +999,12 @@ fn draw_environment(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<
     }
 
     let mut edit = Edit::default();
-    let chosen = state.asset_browser.selected().map(ToString::to_string);
     let path_changed = asset_path_field(
         ui,
         "Environment map",
         &mut fields.path,
-        chosen.as_deref(),
-        &["builtin://procedural_sky"],
+        &state.asset_browser,
+        Fits::Sky,
         &mut edit,
     ) && fields.path != saved;
     let mut intensity = current.intensity;
@@ -1053,15 +1050,21 @@ fn draw_audio_source(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result
         *cached = Some((uuid, source.clip.clone(), source.clip.clone()));
     }
     let (_, committed, path) = cached.as_mut().expect("the current audio path is cached");
-    let response = ui.text_edit_singleline(path);
-    edit.text(&response);
+    let committed_path = asset_path_field(
+        ui,
+        "Sound",
+        path,
+        &state.asset_browser,
+        Fits::Sound,
+        &mut edit,
+    );
     let valid_path = path.is_empty()
         || path
             .parse::<engine_assets::AssetPath>()
             .is_ok_and(|asset| asset.is_audio_file());
     if !valid_path {
         ui.colored_label(ui.visuals().error_fg_color, "Use a WAV or Ogg asset path.");
-    } else if response.lost_focus() && *committed != *path {
+    } else if committed_path && *committed != *path {
         source.clip.clone_from(path);
         committed.clone_from(path);
     }
@@ -1303,13 +1306,12 @@ fn draw_collider(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edi
             if field.0 != uuid || field.1 != saved {
                 *field = (uuid, saved.clone(), saved.clone());
             }
-            let browse = state.asset_browser.selected().map(ToString::to_string);
             if asset_path_field(
                 ui,
                 "Collider mesh",
                 &mut field.2,
-                browse.as_deref(),
-                &["builtin://plane", "builtin://sphere", "builtin://cube"],
+                &state.asset_browser,
+                Fits::Mesh,
                 &mut edit,
             ) && field.2 != saved
             {
@@ -1372,21 +1374,12 @@ fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit>
         *field = (uuid, saved.clone(), saved.clone());
     }
     let mut edit = Edit::default();
-    let choice = state
-        .asset_browser
-        .selected()
-        .map(ToString::to_string)
-        .filter(|path| {
-            std::path::Path::new(path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("luau"))
-        });
     let committed = asset_path_field(
         ui,
         "Script",
         &mut field.2,
-        choice.as_deref(),
-        &[],
+        &state.asset_browser,
+        Fits::Script,
         &mut edit,
     );
     let changed = committed && field.2 != saved;
@@ -1416,8 +1409,8 @@ fn asset_path_field(
     ui: &mut Ui,
     label: &str,
     path: &mut String,
-    browser: Option<&str>,
-    builtins: &[&str],
+    browser: &AssetBrowser,
+    fits: Fits,
     edit: &mut Edit,
 ) -> bool {
     let mut committed = false;
@@ -1436,32 +1429,11 @@ fn asset_path_field(
             }
             committed |= response.lost_focus() || enter;
             response.on_hover_text(path.as_str());
-            ui.menu_button("…", |ui| {
-                let mut choices = Vec::new();
-                match browser {
-                    Some(browser) => choices.push((format!("Use {browser}"), browser)),
-                    None => {
-                        ui.weak("Select an asset in Asset Browser to use it here.");
-                    }
-                }
-                choices.extend(
-                    builtins
-                        .iter()
-                        .map(|&builtin| (builtin.to_owned(), builtin)),
-                );
-                for (index, (text, value)) in choices.iter().enumerate() {
-                    if index != 0 && browser.is_some() && index == 1 {
-                        ui.separator();
-                    }
-                    if ui.selectable_label(path == value, text.as_str()).clicked() {
-                        *path = (*value).to_owned();
-                        committed = true;
-                        ui.close();
-                    }
-                }
-            })
-            .response
-            .on_hover_text("Choose an asset");
+            if let Some(picked) = asset_button(ui, browser, fits, path) {
+                *path = picked;
+                edit.finished = true;
+                committed = true;
+            }
         });
     });
     committed

@@ -531,6 +531,39 @@ struct GltfRegistration {
     scenes: Vec<Handle<GltfSceneBlueprint>>,
 }
 
+/// The addresses of the meshes and materials in a glTF file, each with the
+/// name it has there.
+#[derive(Debug, Default)]
+pub struct GltfParts {
+    pub meshes: Vec<(String, Option<String>)>,
+    pub materials: Vec<(String, Option<String>)>,
+}
+
+/// List the parts of a glTF file without decoding its buffers and images.
+pub fn gltf_parts(root: &Path, path: &AssetPath) -> Result<GltfParts, AssetError> {
+    let (file, _) = gltf_file(path)?;
+    let document = gltf_loader::read_document(root, file)?;
+    let mut parts = GltfParts::default();
+    for mesh in document.meshes() {
+        for primitive in mesh.primitives() {
+            parts.meshes.push((
+                format!("{file}#mesh{}.{}", mesh.index(), primitive.index()),
+                mesh.name().map(str::to_owned),
+            ));
+        }
+    }
+    for material in document.materials() {
+        // The default material of the file has no index.
+        if let Some(index) = material.index() {
+            parts.materials.push((
+                format!("{file}#mat{index}"),
+                material.name().map(str::to_owned),
+            ));
+        }
+    }
+    Ok(parts)
+}
+
 fn gltf_file(path: &AssetPath) -> Result<(&str, Option<&str>), AssetError> {
     path.relative()
         .filter(|(file, _)| {
@@ -546,6 +579,24 @@ fn gltf_file(path: &AssetPath) -> Result<(&str, Option<&str>), AssetError> {
 mod tests {
     use super::*;
     use crate::AlphaMode;
+
+    #[test]
+    fn the_listed_parts_of_a_model_are_the_ones_that_load() -> Result<(), AssetError> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let file: AssetPath = "models/test_assembly.glb".parse()?;
+        let parts = gltf_parts(&root, &file)?;
+        assert!(!parts.meshes.is_empty() && !parts.materials.is_empty());
+        let mut server = AssetServer::with_root(&root)?;
+        for (path, _) in &parts.meshes {
+            server.load_mesh(&path.parse()?)?;
+        }
+        for (path, _) in &parts.materials {
+            server.load_material(&path.parse()?)?;
+        }
+        assert!(gltf_parts(&root, &"models/none.glb".parse()?).is_err());
+        assert!(gltf_parts(&root, &"scenes/main.ron".parse()?).is_err());
+        Ok(())
+    }
 
     #[test]
     fn builtin_handles_are_identical_across_servers() -> Result<(), AssetError> {

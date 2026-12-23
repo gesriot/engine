@@ -10,7 +10,12 @@ use engine_assets::AssetPath;
 use engine_scene::{Scene, ScriptComponent, ScriptPropValue, Tag, Uuid};
 use engine_scripting::{ScriptPropSchema, read_script_props};
 
-use crate::{asset_browser::AssetDrag, hierarchy::HierarchyDrag, state::EditorState};
+use crate::{
+    asset_browser::{AssetBrowser, AssetDrag},
+    hierarchy::HierarchyDrag,
+    picker::{Fits, asset_button},
+    state::EditorState,
+};
 
 use super::Edit;
 
@@ -100,13 +105,14 @@ impl SchemaCache {
             self.warned
                 .push((uuid, key.clone(), value.clone(), default.cloned()));
         }
-        draw_properties(ui, state.scene(), script, &self.schema, edit)
+        let sources = (state.scene(), &state.asset_browser);
+        draw_properties(ui, sources, script, &self.schema, edit)
     }
 }
 
 fn draw_properties(
     ui: &mut Ui,
-    scene: &Scene,
+    sources: (&Scene, &AssetBrowser),
     script: &mut ScriptComponent,
     schema: &ScriptPropSchema,
     edit: &mut Edit,
@@ -129,7 +135,7 @@ fn draw_properties(
                         format!("Saved override {stale:?} retained; using default."),
                     );
                 }
-                let update = draw_value(ui, scene, value, edit);
+                let update = draw_value(ui, sources, value, edit);
                 edit.finished |= reset;
                 if reset || update.as_ref().is_some_and(|value| value == default) {
                     ui.ctx()
@@ -185,9 +191,10 @@ fn field_title(ui: &mut Ui, name: &str, overridden: bool) -> bool {
     .inner
 }
 
+/// `sources` has what an entity and an asset are chosen from.
 pub(super) fn draw_value(
     ui: &mut Ui,
-    scene: &Scene,
+    (scene, browser): (&Scene, &AssetBrowser),
     current: &ScriptPropValue,
     edit: &mut Edit,
 ) -> Option<ScriptPropValue> {
@@ -213,7 +220,7 @@ pub(super) fn draw_value(
             edit.finished |= changed.is_some();
             changed
         }
-        ScriptPropValue::Asset(value) => draw_asset(ui, value, edit),
+        ScriptPropValue::Asset(value) => draw_asset(ui, browser, value, edit),
     }
 }
 
@@ -282,7 +289,12 @@ struct AssetDraft {
     text: String,
 }
 
-fn draw_asset(ui: &mut Ui, value: &str, edit: &mut Edit) -> Option<ScriptPropValue> {
+fn draw_asset(
+    ui: &mut Ui,
+    browser: &AssetBrowser,
+    value: &str,
+    edit: &mut Edit,
+) -> Option<ScriptPropValue> {
     let id = ui.id().with("asset draft");
     let mut draft = ui
         .ctx()
@@ -292,9 +304,15 @@ fn draw_asset(ui: &mut Ui, value: &str, edit: &mut Edit) -> Option<ScriptPropVal
             stored: value.to_owned(),
             text: value.to_owned(),
         });
-    let response = ui
-        .text_edit_singleline(&mut draft.text)
-        .on_hover_text("Enter an AssetPath, or drag a file from Asset Browser.");
+    let (response, picked) = ui
+        .horizontal(|ui| {
+            let picked = asset_button(ui, browser, Fits::Any, value);
+            let field = ui
+                .text_edit_singleline(&mut draft.text)
+                .on_hover_text("Enter an AssetPath, or drag a file from Asset Browser.");
+            (field, picked)
+        })
+        .inner;
     edit.text(&response);
     let enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     if enter {
@@ -319,9 +337,10 @@ fn draw_asset(ui: &mut Ui, value: &str, edit: &mut Edit) -> Option<ScriptPropVal
             dropped = Some(path.clone());
         }
     }
-    let dropped_here = dropped.is_some();
-    if let Some(path) = dropped {
-        draft.text = path.to_string();
+    let chosen = dropped.map(|path| path.to_string()).or(picked);
+    let chosen_here = chosen.is_some();
+    if let Some(path) = chosen {
+        draft.text = path;
         // A drop is a discrete edit even when the text field already had
         // focus. Do not merge it with the next drop or text edit.
         response.surrender_focus();
@@ -333,7 +352,7 @@ fn draw_asset(ui: &mut Ui, value: &str, edit: &mut Edit) -> Option<ScriptPropVal
         ui.colored_label(ui.visuals().warn_fg_color, error.to_string());
     }
     ui.ctx().data_mut(|data| data.insert_temp(id, draft));
-    if response.lost_focus() || enter || dropped_here {
+    if response.lost_focus() || enter || chosen_here {
         return path
             .ok()
             .map(|path| path.to_string())

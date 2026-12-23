@@ -126,6 +126,12 @@ impl PendingMaterial {
     }
 }
 
+/// Only the description in the file, for a list of what it has.
+pub(crate) fn read_document(root: &Path, relative: &str) -> Result<gltf::Document, AssetError> {
+    let (_, bytes) = io::DocumentFiles::open(root, relative)?;
+    Ok(gltf::Gltf::from_slice_without_validation(&bytes)?.document)
+}
+
 pub(crate) fn prepare(root: &Path, relative: &str) -> Result<PreparedDocument, AssetError> {
     const SUPPORTED: &[&str] = &["KHR_materials_unlit", "KHR_materials_emissive_strength"];
     let (files, bytes) = io::DocumentFiles::open(root, relative)?;

@@ -1,4 +1,5 @@
 use std::{
+    cell::OnceCell,
     collections::HashSet,
     fs::{self, DirEntry},
     io,
@@ -6,13 +7,16 @@ use std::{
 };
 
 use egui::{Align2, Color32, Rect, Sense, Ui, vec2};
-use engine_assets::{AnimationClip, AssetError, AssetPath, AssetServer, GltfModel, Handle};
+use engine_assets::{
+    AnimationClip, AssetError, AssetPath, AssetServer, GltfModel, GltfParts, Handle, gltf_parts,
+};
 
 use crate::{
     blueprint, dialogue,
     hierarchy::{HierarchyDrag, Row, tree_row},
     inspector,
     new_file::FileKind,
+    picker::{Choice, Fits},
     prefab_editor,
 };
 
@@ -190,6 +194,8 @@ pub(crate) struct AssetBrowser {
     /// Every folder and file below the root, for the tree and the search.
     folders: Vec<PathBuf>,
     files: Vec<ListedEntry>,
+    /// What is inside the models, once a list has asked for it.
+    parts: OnceCell<Vec<GltfParts>>,
     expanded: HashSet<PathBuf>,
     filter: String,
     selected_folder: Option<PathBuf>,
@@ -205,6 +211,7 @@ impl AssetBrowser {
             listing: Ok(DirectoryListing::default()),
             folders: Vec::new(),
             files: Vec::new(),
+            parts: OnceCell::new(),
             expanded: HashSet::from([PathBuf::new()]),
             filter: String::new(),
             selected_folder: None,
@@ -230,8 +237,72 @@ impl AssetBrowser {
         AssetKind::of(&self.root, address).open(&self.root, address)
     }
 
-    pub(crate) fn selected(&self) -> Option<&AssetPath> {
-        self.selected.as_ref()
+    /// Everything that a field takes, in the order of the names.
+    pub(crate) fn fitting(&self, fits: Fits) -> Vec<Choice> {
+        let mut choices: Vec<_> = fits
+            .builtins()
+            .iter()
+            .map(|path| Choice {
+                path: (*path).to_owned(),
+                name: None,
+                icon: AssetKind::Model.icon(),
+            })
+            .collect();
+        if matches!(fits, Fits::Mesh | Fits::Material) {
+            for parts in self.model_parts() {
+                let parts = match fits {
+                    Fits::Mesh => &parts.meshes,
+                    _ => &parts.materials,
+                };
+                choices.extend(parts.iter().map(|(path, name)| Choice {
+                    path: path.clone(),
+                    name: name.clone(),
+                    icon: AssetKind::Model.icon(),
+                }));
+            }
+            return choices;
+        }
+        choices.extend(self.files.iter().filter_map(|entry| {
+            let EntryKind::File(path, kind) = &entry.kind else {
+                return None;
+            };
+            let path = path.to_string();
+            let sky = path.to_ascii_lowercase().ends_with(".hdr");
+            let accepted = match fits {
+                Fits::Sky => *kind == AssetKind::Image && sky,
+                Fits::Picture => *kind == AssetKind::Image && !sky,
+                Fits::Sound => *kind == AssetKind::Audio,
+                Fits::Script => *kind == AssetKind::Script,
+                Fits::Schedule => *kind == AssetKind::Schedule,
+                Fits::Prefab => *kind == AssetKind::Prefab,
+                Fits::Any => true,
+                Fits::Mesh | Fits::Material => false,
+            };
+            accepted.then(|| Choice {
+                path,
+                name: None,
+                icon: kind.icon(),
+            })
+        }));
+        choices
+    }
+
+    fn model_parts(&self) -> &[GltfParts] {
+        self.parts.get_or_init(|| {
+            let models = self.files.iter().filter_map(|entry| match &entry.kind {
+                EntryKind::File(path, AssetKind::Model) => Some(path),
+                _ => None,
+            });
+            models
+                .filter_map(|path| match gltf_parts(&self.root, path) {
+                    Ok(parts) => Some(parts),
+                    Err(error) => {
+                        tracing::warn!(%path, %error, "Could not list the parts of a model");
+                        None
+                    }
+                })
+                .collect()
+        })
     }
 
     /// List a file that was just made and select it.
@@ -588,6 +659,7 @@ impl AssetBrowser {
 
     pub(crate) fn refresh(&mut self) {
         self.clear_model_selection_cache();
+        self.parts = OnceCell::new();
         self.folders = vec![PathBuf::new()];
         self.files.clear();
         let mut pending = Vec::new();

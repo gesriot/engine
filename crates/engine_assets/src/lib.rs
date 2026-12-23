@@ -27,7 +27,7 @@ pub use error::AssetError;
 pub use gltf_loader::{GltfNode, GltfPrimitive, GltfSceneBlueprint};
 pub use markers::{CLIP_END, ClipMarker, MarkerError, MarkerFile, MarkerRecord};
 pub use path::AssetPath;
-pub use server::AssetServer;
+pub use server::{AssetServer, GltfParts, gltf_parts};
 pub use storage::{AssetStorage, Handle};
 pub use terrain::{
     TERRAIN_CHUNK_QUADS, TERRAIN_MAX_SIZE, TerrainBytes, TerrainChunk, TerrainData, TerrainError,

@@ -16,9 +16,10 @@ use glam::{Quat, Vec3};
 use image::ImageEncoder;
 
 use crate::{
-    asset_browser::AssetDrag,
+    asset_browser::{AssetBrowser, AssetDrag},
     document_files::{contained_file, write_set},
     fluent::Catalog,
+    picker::{Fits, asset_button},
     state::{EditorMode, EditorState},
 };
 
@@ -626,6 +627,7 @@ impl ItemsInspector {
 fn draw_item_fields(ui: &mut Ui, state: &EditorState, document: &mut ItemDocument) -> bool {
     let project = state.item_project();
     let equipment_slots = project.equipment_slots;
+    let browser = &state.asset_browser;
     let before = document.draft.clone();
     let mut edit = Edit::default();
     if document.address.is_none() {
@@ -633,7 +635,13 @@ fn draw_item_fields(ui: &mut Ui, state: &EditorState, document: &mut ItemDocumen
     }
     draw_texts(ui, &mut document.draft.texts, &mut edit);
     let definition = &mut document.draft.definition;
-    asset_text(ui, "World prefab", &mut definition.world, &mut edit);
+    asset_text(
+        ui,
+        browser,
+        ("World prefab", Fits::Prefab),
+        &mut definition.world,
+        &mut edit,
+    );
     let selected = state
         .selected
         .and_then(|uuid| state.scene().entity_by_uuid(uuid))
@@ -652,7 +660,13 @@ fn draw_item_fields(ui: &mut Ui, state: &EditorState, document: &mut ItemDocumen
         .on_hover_text("Make a prefab from the object that is selected in the scene.")
         .on_disabled_hover_text("Select an object in Hierarchy or Viewport first.")
         .clicked();
-    asset_text(ui, "Icon texture", &mut definition.icon, &mut edit);
+    asset_text(
+        ui,
+        browser,
+        ("Icon texture", Fits::Picture),
+        &mut definition.icon,
+        &mut edit,
+    );
     ui.collapsing("Localization Keys", |ui| {
         ui.weak("Made from the item ID when empty.");
         text(ui, "Name (Fluent key)", &mut definition.name, &mut edit);
@@ -707,6 +721,7 @@ fn draw_item_fields(ui: &mut Ui, state: &EditorState, document: &mut ItemDocumen
         if let Some(equip) = &mut definition.equip {
             draw_equip(
                 ui,
+                browser,
                 equip,
                 equipment_slots,
                 &mut document.equipment_angles,
@@ -725,7 +740,7 @@ fn draw_item_fields(ui: &mut Ui, state: &EditorState, document: &mut ItemDocumen
                     }
                 });
                 if let Some(new) = {
-                    let sources = state.scene();
+                    let sources = (state.scene(), browser);
                     script_props::draw_value(ui, sources, value, &mut edit)
                 } {
                     *value = new;
@@ -798,6 +813,7 @@ fn draw_texts(ui: &mut Ui, texts: &mut BTreeMap<String, Texts>, edit: &mut Edit)
 
 fn draw_equip(
     ui: &mut Ui,
+    browser: &AssetBrowser,
     equip: &mut ItemEquip,
     slots: &[String],
     rotation: &mut EulerCache,
@@ -819,7 +835,13 @@ fn draw_equip(
             "The slot is not defined in project.ron.",
         );
     }
-    asset_text(ui, "Equipped model prefab", &mut equip.model, edit);
+    asset_text(
+        ui,
+        browser,
+        ("Equipped model prefab", Fits::Prefab),
+        &mut equip.model,
+        edit,
+    );
     text(ui, "Bone name", &mut equip.bone, edit);
     let offset = &mut equip.offset;
     let original = *offset;
@@ -844,9 +866,27 @@ fn text(ui: &mut Ui, label: &str, value: &mut String, edit: &mut Edit) -> egui::
     response
 }
 
-fn asset_text(ui: &mut Ui, label: &str, value: &mut String, edit: &mut Edit) {
-    if let Some(drag) = text(ui, label, value, edit).dnd_release_payload::<AssetDrag>() {
-        *value = drag.0.to_string();
+fn asset_text(
+    ui: &mut Ui,
+    browser: &AssetBrowser,
+    (label, fits): (&str, Fits),
+    value: &mut String,
+    edit: &mut Edit,
+) {
+    ui.label(label);
+    let (response, picked) = ui
+        .push_id(label, |ui| {
+            ui.horizontal(|ui| {
+                let picked = asset_button(ui, browser, fits, value);
+                (ui.text_edit_singleline(value), picked)
+            })
+            .inner
+        })
+        .inner;
+    edit.text(&response);
+    let dropped = response.dnd_release_payload::<AssetDrag>();
+    if let Some(path) = picked.or_else(|| dropped.map(|drag| drag.0.to_string())) {
+        *value = path;
         edit.finished = true;
     }
 }

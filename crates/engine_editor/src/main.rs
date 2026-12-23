@@ -26,6 +26,7 @@ mod launch;
 mod layout;
 mod navigation_view;
 mod new_file;
+mod picker;
 mod placement;
 mod prefab_editor;
 mod state;
