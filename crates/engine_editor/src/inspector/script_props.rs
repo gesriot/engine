@@ -26,6 +26,7 @@ pub(super) struct SchemaCache {
     // Report a stale override once until the value, declaration or selection
     // changes, rather than filling Console every time the Inspector paints.
     warned: Vec<(Uuid, String, ScriptPropValue, Option<ScriptPropValue>)>,
+    shown: bool,
 }
 
 impl SchemaCache {
@@ -64,6 +65,10 @@ impl SchemaCache {
         script: &mut ScriptComponent,
         edit: &mut Edit,
     ) -> bool {
+        if !std::mem::replace(&mut self.shown, true) {
+            // This cache is new for each scene, but egui remembers the text.
+            ui.data_mut(|data| data.remove_by_type::<AssetDraft>());
+        }
         self.refresh(state.assets.root(), &script.path, Instant::now());
         self.warned.retain(|(entity, key, stored, default)| {
             *entity == uuid
@@ -607,6 +612,32 @@ mod tests {
         );
         fixture.state.undo_or_redo(false)?;
         assert_eq!(fixture.value("look")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_forgets_a_rejected_path_with_the_scene() -> Result<()> {
+        let mut fixture =
+            InspectorFixture::new(r#"{ "look": Asset("builtin://cube") }"#, Vec::new())?;
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        fixture.click("builtin://cube")?;
+        let typed = vec![
+            key(egui::Key::A, Modifiers::COMMAND),
+            Event::Text("../outside.ron".into()),
+            key(egui::Key::Enter, Modifiers::NONE),
+        ];
+        fixture.run(typed, "")?;
+        assert!(fixture.run(Vec::new(), "../outside.ron")?.is_some());
+        let file = fixture.state.scene_document()?;
+        fixture.state.load_scene("scenes/main.ron".parse()?, file)?;
+        assert!(fixture.run(Vec::new(), "../outside.ron")?.is_none());
+        assert!(fixture.run(Vec::new(), "builtin://cube")?.is_some());
         Ok(())
     }
 
