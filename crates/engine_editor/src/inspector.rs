@@ -11,7 +11,7 @@ use glam::{EulerRot, Quat, Vec3};
 
 use crate::{
     asset_browser::AssetBrowser,
-    picker::{Fits, asset_button},
+    picker::{Fits, asset_field},
     state::EditorState,
 };
 
@@ -1425,9 +1425,7 @@ fn asset_path_field(
     ui.push_id(label, |ui| {
         ui.horizontal(|ui| {
             field_label(ui, label);
-            let button = 26.0;
-            let width = ui.available_width() - button - ui.spacing().item_spacing.x;
-            let response = ui.add(egui::TextEdit::singleline(path).desired_width(width - 8.0));
+            let (response, picked) = asset_field(ui, browser, fits, path);
             edit.text(&response);
             let enter =
                 response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -1437,7 +1435,7 @@ fn asset_path_field(
             }
             committed |= response.lost_focus() || enter;
             response.on_hover_text(path.as_str());
-            if let Some(picked) = asset_button(ui, browser, fits, path) {
+            if let Some(picked) = picked {
                 *path = picked;
                 edit.finished = true;
                 committed = true;

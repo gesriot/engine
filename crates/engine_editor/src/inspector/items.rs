@@ -19,7 +19,7 @@ use crate::{
     asset_browser::{AssetBrowser, AssetDrag},
     document_files::{contained_file, write_set},
     fluent::Catalog,
-    picker::{Fits, asset_button},
+    picker::{Fits, asset_field},
     state::{EditorMode, EditorState},
 };
 
@@ -876,11 +876,8 @@ fn asset_text(
     ui.label(label);
     let (response, picked) = ui
         .push_id(label, |ui| {
-            ui.horizontal(|ui| {
-                let picked = asset_button(ui, browser, fits, value);
-                (ui.text_edit_singleline(value), picked)
-            })
-            .inner
+            ui.horizontal(|ui| asset_field(ui, browser, fits, value))
+                .inner
         })
         .inner;
     edit.text(&response);

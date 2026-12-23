@@ -345,6 +345,9 @@ impl Toolbar {
                     let field = ui.add(egui::TextEdit::singleline(&mut input).desired_width(280.0));
                     let enter = (field.has_focus() || field.lost_focus())
                         && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if ui.memory(|memory| memory.focused().is_none()) {
+                        field.request_focus();
+                    }
                     if let Some(error) = &error {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }
@@ -386,7 +389,7 @@ impl Toolbar {
             } => {
                 let response = Modal::new(Id::new("create-terrain")).show(ctx, |ui| {
                     ui.heading("New Terrain");
-                    terrain.show(ui);
+                    terrain.show(ui, &state.asset_browser);
                     if let Some(error) = &error {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }
@@ -421,6 +424,9 @@ impl Toolbar {
                     let field = ui.add(egui::TextEdit::singleline(&mut input).desired_width(280.0));
                     let enter = (field.has_focus() || field.lost_focus())
                         && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if ui.memory(|memory| memory.focused().is_none()) {
+                        field.request_focus();
+                    }
                     if let Some(error) = &error {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }

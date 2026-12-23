@@ -185,7 +185,12 @@ impl NewFile {
                 for template in Template::ALL {
                     ui.radio_value(&mut self.template, template, template.label());
                 }
-                ui.weak(self.template.about());
+                // The buttons stay in place under a longer description.
+                let size = egui::vec2(ui.available_width(), 3.0 * ui.spacing().interact_size.y);
+                ui.allocate_ui(size, |ui| {
+                    ui.set_min_height(size.y);
+                    ui.weak(self.template.about());
+                });
             }
             if field.changed() {
                 self.error = None;

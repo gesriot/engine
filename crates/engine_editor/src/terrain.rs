@@ -11,8 +11,10 @@ use engine_scene::{Entity, Tag, Terrain, Uuid};
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::{
+    asset_browser::AssetBrowser,
     camera::EditorCamera,
     document_files::contained_file,
+    picker::{Fits, asset_button},
     state::{EditorMode, EditorState},
     undo::{EditorCommand, SubtreeSnapshot},
 };
@@ -100,7 +102,7 @@ impl Default for NewTerrain {
 }
 
 impl NewTerrain {
-    pub(crate) fn show(&mut self, ui: &mut Ui) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, browser: &AssetBrowser) {
         ui.horizontal(|ui| {
             ui.label("Asset name");
             ui.text_edit_singleline(&mut self.stem);
@@ -128,6 +130,9 @@ impl NewTerrain {
             ui.push_id(index, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(path).desired_width(230.));
+                    if let Some(picked) = asset_button(ui, browser, Fits::Material, path) {
+                        *path = picked;
+                    }
                     ui.add(DragValue::new(tiling).range(0.01..=1024.).speed(0.05));
                     if removable && ui.small_button("−").clicked() {
                         remove = Some(index);

@@ -2,7 +2,7 @@
 //! field, with a search.
 
 use egui::{
-    Button, Key, PopupCloseBehavior, RichText, ScrollArea, TextEdit, Ui,
+    Button, Key, PopupCloseBehavior, Response, RichText, ScrollArea, TextEdit, Ui,
     containers::menu::{MenuButton, MenuConfig},
 };
 
@@ -51,6 +51,21 @@ impl Choice {
         let found = |text: &str| text.to_lowercase().contains(search);
         found(&self.path) || self.name.as_deref().is_some_and(found)
     }
+}
+
+/// The field with the button at its right edge. Returns the field and the path
+/// that was picked.
+pub(crate) fn asset_field(
+    ui: &mut Ui,
+    browser: &AssetBrowser,
+    fits: Fits,
+    path: &mut String,
+) -> (Response, Option<String>) {
+    let button = 26.0;
+    let width = ui.available_width() - button - ui.spacing().item_spacing.x;
+    let field = ui.add(TextEdit::singleline(path).desired_width(width - 8.0));
+    let picked = asset_button(ui, browser, fits, path);
+    (field, picked)
 }
 
 /// Returns the path that was picked.

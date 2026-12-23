@@ -13,7 +13,7 @@ use engine_scripting::{ScriptPropSchema, read_script_props};
 use crate::{
     asset_browser::{AssetBrowser, AssetDrag},
     hierarchy::HierarchyDrag,
-    picker::{Fits, asset_button},
+    picker::{Fits, asset_field},
     state::EditorState,
 };
 
@@ -306,11 +306,9 @@ fn draw_asset(
         });
     let (response, picked) = ui
         .horizontal(|ui| {
-            let picked = asset_button(ui, browser, Fits::Any, value);
-            let field = ui
-                .text_edit_singleline(&mut draft.text)
-                .on_hover_text("Enter an AssetPath, or drag a file from Asset Browser.");
-            (field, picked)
+            let (field, picked) = asset_field(ui, browser, Fits::Any, &mut draft.text);
+            let hint = "Enter an AssetPath, or drag a file from Asset Browser.";
+            (field.on_hover_text(hint), picked)
         })
         .inner;
     edit.text(&response);

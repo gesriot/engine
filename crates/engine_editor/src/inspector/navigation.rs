@@ -6,7 +6,7 @@ use engine_scene::{Resident, Uuid, Waypoint};
 use crate::{
     asset_browser::AssetDrag,
     new_file::FileKind,
-    picker::{Fits, asset_button},
+    picker::{Fits, asset_field},
     state::{EditorMode, EditorState},
 };
 
@@ -61,9 +61,7 @@ pub(super) fn draw_resident(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
             let (response, picked) = ui
                 .horizontal(|ui| {
                     ui.label("Schedule");
-                    let picked =
-                        asset_button(ui, &state.asset_browser, Fits::Schedule, &resident.schedule);
-                    (ui.text_edit_singleline(draft), picked)
+                    asset_field(ui, &state.asset_browser, Fits::Schedule, draft)
                 })
                 .inner;
             let dropped = response.dnd_release_payload::<AssetDrag>();
