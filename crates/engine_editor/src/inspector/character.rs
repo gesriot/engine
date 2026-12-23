@@ -69,6 +69,8 @@ pub(super) fn sunken_capsule(
     let surface = ground.below(pose.position + Vec3::Y * half);
     state.inspector_session.ground = ground;
     let Some(surface) = surface.filter(|y| y - (pose.position.y - half) > TOLERANCE) else {
+        // The height below stays in the author's hand when the hint appears.
+        ui.skip_ahead_auto_ids(2);
         return Ok(false);
     };
     let depth = surface - (pose.position.y - half);
@@ -228,6 +230,16 @@ mod tests {
 
         state.remove_component(uuid, "CharacterController")?;
         assert!(hint(&mut state, uuid, ignored_collider)?.0.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_height_is_typed_to_its_end_when_the_hint_appears() -> Result<()> {
+        let (mut state, uuid) = scene(2.0, 2.9)?;
+        crate::typing::type_over("1.800", "3.5", |ui| crate::inspector::show(ui, &mut state))?;
+        let entity = state.resolve(uuid)?;
+        let controller = state.scene().component::<CharacterController>(entity);
+        assert_eq!(controller.context("the character")?.height, 3.5);
         Ok(())
     }
 }

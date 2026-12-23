@@ -369,7 +369,11 @@ impl ItemDocument {
             PrefabAsset::load(&model, root)
                 .with_context(|| format!("loading equipped model {model}"))?;
         }
-        let bytes = definition.to_ron()?.into_bytes();
+        let bytes = match &self.saved {
+            // Only the texts are new: the file keeps the look its author gave it.
+            Some((saved, bytes)) if saved.definition == *definition => bytes.clone(),
+            _ => definition.to_ron()?.into_bytes(),
+        };
         ItemDefinition::parse(std::str::from_utf8(&bytes)?)?;
         let mut outputs = self.text_changes(&next.definition, project)?;
         if let Some(project) = project.project
@@ -584,19 +588,8 @@ impl ItemsInspector {
                 }
             });
             // Beside the buttons: the end of the fields may be out of view.
-            if let Some(status) = &self.status {
-                match status {
-                    Ok(status) => ui.label(status),
-                    Err(error) => ui.colored_label(ui.visuals().error_fg_color, error),
-                };
-            }
+            ui.horizontal_wrapped(|ui| self.draw_status(ui, project));
             if let Some(document) = &mut self.document {
-                if let Some(address) = &document.address {
-                    ui.weak(address.to_string());
-                }
-                if document.dirty() {
-                    ui.weak("Unsaved changes");
-                }
                 ui.add_enabled_ui(editing, |ui| {
                     if ui
                         .add_enabled(
@@ -611,15 +604,36 @@ impl ItemsInspector {
                             Err(error) => self.status = Some(Err(format!("{error:#}"))),
                         }
                     }
-                    let missing = document.draft.missing(project);
-                    if !missing.is_empty() && document.dirty() {
-                        ui.colored_label(ui.visuals().warn_fg_color, missing.join("\n"));
-                    }
                     self.prefab_request |= draw_item_fields(ui, state, document);
                 });
             }
         });
         save && self.save(project)
+    }
+
+    /// The first edit changes what is here. It must stay one row, or the field
+    /// below loses its place and the text that is being typed into it.
+    fn draw_status(&self, ui: &mut Ui, project: ItemProject<'_>) {
+        if let Some(address) = self.document.as_ref().and_then(|doc| doc.address.as_ref()) {
+            ui.weak(address.to_string());
+        }
+        let dirty = self.document.as_ref().filter(|document| document.dirty());
+        let missing = dirty.map_or_else(Vec::new, |document| document.draft.missing(project));
+        match &self.status {
+            Some(Err(error)) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            _ if !missing.is_empty() => {
+                ui.colored_label(ui.visuals().warn_fg_color, missing.join(" "));
+            }
+            _ if dirty.is_some() => {
+                ui.weak("Unsaved changes");
+            }
+            Some(Ok(status)) => {
+                ui.label(status);
+            }
+            None => {}
+        }
     }
 }
 
@@ -1235,6 +1249,35 @@ mod tests {
                 .count,
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_is_typed_to_its_end_and_leaves_the_item_file_alone() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let project = Project::create(directory.path().join("игра"), "Gate", Some("gate"))?;
+        project_fixture(project.assets_root())?;
+        let item = project.assets_root().join("items/coin.item.ron");
+        let by_hand = r#"(name: "coin", description: "coin-about", icon: "items/coin.png",
+            world: "prefabs/coin.prefab.ron", stack: 1, tags: ["money"])"#;
+        fs::write(&item, by_hand)?;
+        let texts = project.root().join("locales/ru/main.ftl");
+        let before = fs::read_to_string(&texts)? + "coin = Грош\ncoin-about = Старая.\n";
+        fs::write(&texts, &before)?;
+
+        let log = engine_core::logging::LogBuffer::new(8);
+        let mut state = EditorState::open_project(project, log)?;
+        state.open_item(Some("items/coin.item.ron".parse()?));
+        crate::typing::type_over("Грош", "Монета", |ui| {
+            crate::inspector::show_item(ui, &mut state);
+        })?;
+        let mut items = std::mem::take(&mut state.items);
+        assert!(items.save(state.item_project()));
+        assert_eq!(
+            fs::read_to_string(&texts)?,
+            before.replace("Грош", "Монета")
+        );
+        assert_eq!(fs::read_to_string(&item)?, by_hand);
         Ok(())
     }
 }

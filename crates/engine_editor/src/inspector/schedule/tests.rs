@@ -209,3 +209,15 @@ fn the_rows_offer_the_points_of_the_scene_and_keep_others() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn an_activity_is_typed_to_its_end_in_an_unedited_schedule() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let root = fixture.temp.path().to_owned();
+    let mut schedules = std::mem::take(&mut fixture.schedules);
+    crate::typing::type_over("rest", "sleep", |ui| {
+        schedules.show(ui, &root, &Scene::new(), PATH, 0);
+    })?;
+    assert_eq!(schedules.open[PATH].draft[0].activity, "sleep");
+    Ok(())
+}

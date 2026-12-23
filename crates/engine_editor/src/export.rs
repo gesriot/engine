@@ -324,7 +324,7 @@ fn failed(error: &anyhow::Error) -> Step {
 fn finish(outcome: Outcome) -> (Option<Step>, Option<Vec<ProjectProblem>>) {
     match outcome {
         Outcome::Ready { program } => {
-            tracing::info!(program = %program.display(), "Exported the game");
+            tracing::info!(program = %dunce::simplified(&program).display(), "Exported the game");
             let ready = Step::Ready {
                 program,
                 error: None,

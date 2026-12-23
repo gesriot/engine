@@ -33,6 +33,8 @@ mod state;
 mod stats;
 mod terrain;
 mod toolbar;
+#[cfg(test)]
+mod typing;
 mod undo;
 mod waypoints;
 

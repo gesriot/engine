@@ -1861,8 +1861,12 @@ mod tests {
             &engine_scene::ComponentRegistry::new(),
         )?
         .write_atomic(&root.join("prefabs/coin.prefab.ron"))?;
+        fs::copy(
+            root.join("prefabs/coin.prefab.ron"),
+            root.join("prefabs/gold.prefab.ron"),
+        )?;
         let item_file = root.join("items/coin.item.ron");
-        let item = engine_gameplay::ItemDefinition {
+        let original_item = engine_gameplay::ItemDefinition {
             name: "item-coin-name".into(),
             description: "item-coin-description".into(),
             icon: "items/coin.png".into(),
@@ -1873,8 +1877,6 @@ mod tests {
             equip: None,
         }
         .to_ron()?;
-        // Saving writes the file in the usual form, without this comment.
-        let original_item = format!("// By hand\n{item}");
         fs::create_dir_all(root.join("items"))?;
         fs::write(&item_file, &original_item)?;
 
@@ -1884,6 +1886,9 @@ mod tests {
         let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
         state.create_entity(None, Some(crate::state::Primitive::Cube))?;
         state.open_item(Some("items/coin.item.ron".parse()?));
+        state
+            .items
+            .set_world_prefab("prefabs/gold.prefab.ron".into());
 
         let ctx = egui::Context::default();
         let mac = Modifiers::MAC_CMD | Modifiers::COMMAND;
@@ -1940,7 +1945,10 @@ mod tests {
 
         step(&mut dock, &mut state, Tab::Dialogue, mac, false)?;
         step(&mut dock, &mut state, Tab::Item, windows, true)?;
-        assert_eq!(fs::read_to_string(&item_file)?, item);
+        assert_eq!(
+            fs::read_to_string(&item_file)?,
+            original_item.replace("prefabs/coin", "prefabs/gold")
+        );
         assert_eq!(fs::read(&startup)?, original_scene);
 
         step(&mut dock, &mut state, Tab::Item, windows, false)?;

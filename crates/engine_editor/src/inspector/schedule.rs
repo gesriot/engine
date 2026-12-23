@@ -223,31 +223,32 @@ fn waypoints(scene: &Scene) -> BTreeSet<String> {
 fn buttons(ui: &mut Ui, document: &mut Document, root: &Path, path: &str) -> bool {
     let dirty = document.dirty();
     let mut discard = false;
-    if dirty || !document.undo.is_empty() || !document.redo.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(dirty, Button::new("Save")).clicked()
-                && let Err(error) = document.save(root, path)
-            {
-                let error = format!("Could not save {path}: {error:#}");
-                tracing::error!("{error}");
-                document.error = Some(error);
-            }
-            let undo = !document.undo.is_empty();
-            if ui.add_enabled(undo, Button::new("Undo")).clicked() {
-                document.history(false);
-            }
-            let redo = !document.redo.is_empty();
-            if ui.add_enabled(redo, Button::new("Redo")).clicked() {
-                document.history(true);
-            }
-            discard = ui.add_enabled(dirty, Button::new("Discard")).clicked();
-            if dirty {
-                ui.weak("Unsaved changes");
-            }
-        });
-    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(dirty, Button::new("Save")).clicked()
+            && let Err(error) = document.save(root, path)
+        {
+            let error = format!("Could not save {path}: {error:#}");
+            tracing::error!("{error}");
+            document.error = Some(error);
+        }
+        let undo = !document.undo.is_empty();
+        if ui.add_enabled(undo, Button::new("Undo")).clicked() {
+            document.history(false);
+        }
+        let redo = !document.redo.is_empty();
+        if ui.add_enabled(redo, Button::new("Redo")).clicked() {
+            document.history(true);
+        }
+        discard = ui.add_enabled(dirty, Button::new("Discard")).clicked();
+        if dirty {
+            ui.weak("Unsaved changes");
+        }
+    });
     if let Some(error) = &document.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
+    } else {
+        // The entries below keep the text that is being typed into them.
+        ui.skip_ahead_auto_ids(1);
     }
     discard
 }
