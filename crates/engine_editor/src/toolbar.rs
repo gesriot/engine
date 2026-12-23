@@ -11,6 +11,7 @@ use engine_render::ViewportSettings;
 use engine_scene::{PrefabAsset, SceneFile, Uuid};
 
 use crate::{
+    export::ExportDialog,
     prefab_editor,
     state::{EditorMode, EditorState, Primitive},
 };
@@ -27,15 +28,18 @@ pub(crate) struct ViewOptions<'a> {
 #[derive(Default)]
 pub(crate) struct Toolbar {
     dialog: Option<Dialog>,
+    pub(crate) export: ExportDialog,
     recent_projects: Vec<RecentProject>,
     leaving: Option<LeaveStep>,
     opened_scene: bool,
 }
 
-/// Leaving the project, by closing the window or by opening another one.
+/// What needs an answer about unsaved work first: closing the window, opening
+/// another project, or a game made from the files on the disk.
 pub(crate) enum Leave {
     Quit,
     Open(ProjectRequest),
+    Export,
 }
 
 /// What the dock should do next about leaving.
@@ -97,7 +101,7 @@ enum Dialog {
 
 impl Toolbar {
     pub(crate) fn modal_open(&self) -> bool {
-        self.dialog.is_some()
+        self.dialog.is_some() || self.export.is_open()
     }
 
     pub(crate) fn set_recent_projects(&mut self, projects: Vec<RecentProject>) {
@@ -115,6 +119,10 @@ impl Toolbar {
             replacement: Replacement::Leave(leave),
             error,
         });
+    }
+
+    pub(crate) fn quit(&mut self) {
+        self.leaving = Some(LeaveStep::Ask(Leave::Quit));
     }
 
     /// Leave as soon as the open Save As dialog has written the new scene.
@@ -205,6 +213,14 @@ impl Toolbar {
         if menu_item(ui, true, "New Project…", None) {
             self.leaving = Some(LeaveStep::Ask(Leave::Open(ProjectRequest::NewProject)));
         }
+        self.recent_projects_menu(ui, state);
+        ui.separator();
+        if menu_item(ui, edit && state.project().is_some(), "Export Game…", None) {
+            self.leaving = Some(LeaveStep::Ask(Leave::Export));
+        }
+    }
+
+    fn recent_projects_menu(&mut self, ui: &mut Ui, state: &EditorState) {
         ui.menu_button("Recent Projects", |ui| {
             if self.recent_projects.is_empty() {
                 ui.weak("No recent projects");
@@ -256,6 +272,9 @@ impl Toolbar {
                 let response = Modal::new(Id::new("scene-discard")).show(ctx, |ui| {
                     ui.heading("Save changes?");
                     ui.label(format!("You have unsaved changes in {name}."));
+                    if matches!(replacement, Replacement::Leave(Leave::Export)) {
+                        ui.weak("The game is made from the saved files.");
+                    }
                     if let Some(error) = &error {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }

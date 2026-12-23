@@ -18,6 +18,16 @@ pub enum WaypointProblem {
     InvalidPosition(Uuid),
 }
 
+impl WaypointProblem {
+    /// The waypoint to change.
+    pub fn waypoint(&self) -> Uuid {
+        match *self {
+            Self::EmptyName(uuid) | Self::InvalidPosition(uuid) => uuid,
+            Self::DuplicateName { second, .. } => second,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 struct Point {
     uuid: Uuid,

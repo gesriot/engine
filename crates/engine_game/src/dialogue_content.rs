@@ -22,8 +22,17 @@ const EXTENSION: &str = ".dialogue.ron";
 pub struct ProjectProblem {
     pub file: PathBuf,
     pub node: Option<String>,
+    /// The object of a scene that the message is about.
+    pub entity: Option<Uuid>,
     pub line: Option<usize>,
     pub message: String,
+}
+
+impl ProjectProblem {
+    pub(crate) fn about(mut self, entity: Uuid) -> Self {
+        self.entity = Some(entity);
+        self
+    }
 }
 
 impl fmt::Display for ProjectProblem {
@@ -43,6 +52,7 @@ pub(crate) fn issue(file: &Path, message: impl Into<String>) -> ProjectProblem {
     ProjectProblem {
         file: file.into(),
         node: None,
+        entity: None,
         line: None,
         message: message.into(),
     }
@@ -279,23 +289,19 @@ pub fn validate_dialogue_project(project: &Project) -> Vec<ProjectProblem> {
                 else {
                     // A broken RON already has a precise file diagnostic;
                     // still flag the authored scene reference as unusable.
-                    problems.push(issue(
-                        file,
-                        format!("entity {uuid}: unavailable dialogue {path:?}"),
-                    ));
+                    let message = format!("entity {uuid}: unavailable dialogue {path:?}");
+                    problems.push(issue(file, message).about(uuid));
                     continue;
                 };
                 if !speaker_pairs.insert((file, graph_file, script.path.clone(), uuid)) {
                     continue;
                 }
                 if let Some(error) = schema_error {
-                    problems.push(issue(
-                        file,
-                        format!(
-                            "entity {uuid} in {}: invalid speaker props: {error}",
-                            file.display()
-                        ),
-                    ));
+                    let message = format!(
+                        "entity {uuid} in {}: invalid speaker props: {error}",
+                        file.display()
+                    );
+                    problems.push(issue(file, message).about(uuid));
                     continue;
                 }
                 let types = scalar_types(schema);
@@ -329,6 +335,7 @@ fn graph_problem(file: &Path, error: GraphProblem) -> ProjectProblem {
     ProjectProblem {
         file: file.into(),
         node: error.node,
+        entity: None,
         line: None,
         message: format!("{}: {}", error.field, error.message),
     }

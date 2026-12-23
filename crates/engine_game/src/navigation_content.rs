@@ -86,7 +86,7 @@ pub fn validate_navigation_project(project: &Project) -> Vec<ProjectProblem> {
             waypoints
                 .problems()
                 .iter()
-                .map(|error| issue(file, error.to_string())),
+                .map(|error| issue(file, error.to_string()).about(error.waypoint())),
         );
 
         let mut walks = Vec::new();
@@ -101,10 +101,8 @@ pub fn validate_navigation_project(project: &Project) -> Vec<ProjectProblem> {
                     .or_insert_with_key(|path| match Schedule::read(root, path) {
                         Ok(schedule) => Some(schedule),
                         Err(error) => {
-                            problems.push(issue(
-                                file,
-                                format!("resident {uuid}: schedule {path:?}: {error}"),
-                            ));
+                            let message = format!("resident {uuid}: schedule {path:?}: {error}");
+                            problems.push(issue(file, message).about(uuid));
                             None
                         }
                     });
@@ -116,19 +114,17 @@ pub fn validate_navigation_project(project: &Project) -> Vec<ProjectProblem> {
                 if waypoints.position(&entry.point).is_some() {
                     goals.push(entry.point.clone());
                 } else {
-                    problems.push(issue(
-                        file,
-                        format!(
-                            "resident {uuid}: schedule {:?} names unknown waypoint {:?}",
-                            resident.schedule, entry.point
-                        ),
-                    ));
+                    let message = format!(
+                        "resident {uuid}: schedule {:?} names unknown waypoint {:?}",
+                        resident.schedule, entry.point
+                    );
+                    problems.push(issue(file, message).about(uuid));
                 }
             }
             let walker = scene
                 .component::<CharacterController>(entity)
                 .map_or_else(Walker::default, |controller| Walker::from(&*controller));
-            walks.push((resident_name(&scene, entity, uuid), walker, goals));
+            walks.push((uuid, resident_name(&scene, entity, uuid), walker, goals));
         });
         check_ways(file, &scene, assets, &waypoints, &walks, &mut problems);
     }
@@ -152,7 +148,7 @@ fn check_ways(
     scene: &Scene,
     assets: &AssetServer,
     waypoints: &Waypoints,
-    walks: &[(String, Walker, Vec<String>)],
+    walks: &[(Uuid, String, Walker, Vec<String>)],
     problems: &mut Vec<ProjectProblem>,
 ) {
     if waypoints.iter().next().is_none() {
@@ -160,7 +156,7 @@ fn check_ways(
     }
     let geometry = Arc::new(StaticColliders::collect(scene, assets).geometry(assets));
     let mut maps: Vec<(Walker, Option<NavMap>)> = Vec::new();
-    let mut walkers: Vec<_> = walks.iter().map(|(_, walker, _)| *walker).collect();
+    let mut walkers: Vec<_> = walks.iter().map(|(_, _, walker, _)| *walker).collect();
     if walkers.is_empty() {
         walkers.push(Walker::default());
     }
@@ -190,7 +186,7 @@ fn check_ways(
         }
         maps.push((walker, map));
     }
-    for (resident, walker, goals) in walks {
+    for (uuid, resident, walker, goals) in walks {
         let Some(map) = maps
             .iter()
             .find_map(|(known, map)| (known == walker).then_some(map.as_ref()).flatten())
@@ -203,10 +199,9 @@ fn check_ways(
             if let (Some(a), Some(b)) = (place(from), place(to))
                 && !map.connected(a, b)
             {
-                problems.push(issue(
-                    file,
-                    format!("resident {resident}: no way from waypoint {from:?} to {to:?}"),
-                ));
+                let message =
+                    format!("resident {resident}: no way from waypoint {from:?} to {to:?}");
+                problems.push(issue(file, message).about(*uuid));
             }
         }
     }

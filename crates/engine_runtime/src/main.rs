@@ -919,58 +919,16 @@ fn report_project(project: &Project) {
 }
 
 fn check_project(project: &Project) -> Result<()> {
-    let report = engine_localization::validate_project_ui(
-        project.root(),
-        project.languages(),
-        project.default_language(),
-    );
-    game_ui::log_report(&report);
-    let dialogue_problems = engine_game::validate_dialogue_project(project);
-    for problem in &dialogue_problems {
-        tracing::error!(%problem, "Dialogue validation");
+    let mut failed = None;
+    for (part, check) in engine_game::PROJECT_CHECKS {
+        for problem in check(project) {
+            tracing::error!(%problem, "Project {part} validation");
+            failed.get_or_insert(part);
+        }
     }
-    let navigation_problems = engine_game::validate_navigation_project(project);
-    for problem in &navigation_problems {
-        tracing::error!(%problem, "Navigation validation");
+    if let Some(part) = failed {
+        anyhow::bail!("Project {part} validation failed");
     }
-    let terrain_problems = engine_game::validate_terrain_project(project);
-    for problem in &terrain_problems {
-        tracing::error!(%problem, "Terrain validation");
-    }
-    let marker_problems = engine_game::validate_clip_markers(project);
-    for problem in &marker_problems {
-        tracing::error!(%problem, "Clip marker validation");
-    }
-    let scene_problems = engine_game::validate_scenes_and_scripts(project);
-    for problem in &scene_problems {
-        tracing::error!(%problem, "Scene and script validation");
-    }
-    let item_problems = engine_game::validate_item_project(project);
-    for problem in &item_problems {
-        tracing::error!(%problem, "Item validation");
-    }
-    anyhow::ensure!(report.is_ok(), "Project UI validation failed");
-    anyhow::ensure!(
-        dialogue_problems.is_empty(),
-        "Project dialogue validation failed"
-    );
-    anyhow::ensure!(
-        navigation_problems.is_empty(),
-        "Project navigation validation failed"
-    );
-    anyhow::ensure!(
-        terrain_problems.is_empty(),
-        "Project terrain validation failed"
-    );
-    anyhow::ensure!(
-        marker_problems.is_empty(),
-        "Project clip marker validation failed"
-    );
-    anyhow::ensure!(item_problems.is_empty(), "Project item validation failed");
-    anyhow::ensure!(
-        scene_problems.is_empty(),
-        "Project scene or script validation failed"
-    );
     Ok(())
 }
 

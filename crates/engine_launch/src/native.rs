@@ -7,7 +7,12 @@ use crate::LaunchError;
 
 /// Select a directory using the desktop's file chooser. Closing it cancels.
 pub fn pick_project_folder(parent: Option<&Window>) -> Option<PathBuf> {
-    pick_folder(parent, "Open Project Folder", false)
+    pick_folder(parent, "Open Project Folder", false, None)
+}
+
+/// Select where the folder of an exported game goes, starting from `last`.
+pub fn pick_export_folder(parent: Option<&Window>, last: Option<&Path>) -> Option<PathBuf> {
+    pick_folder(parent, "Choose Where to Put the Game", true, last)
 }
 
 /// Select the root for a new project. The folder's name is used as its
@@ -25,14 +30,22 @@ pub(crate) fn folder_name(path: &Path) -> Option<&str> {
 }
 
 pub(crate) fn pick_new_project_folder(parent: Option<&Window>) -> Option<PathBuf> {
-    pick_folder(parent, "Choose a Folder for the New Project", true)
+    pick_folder(parent, "Choose a Folder for the New Project", true, None)
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn pick_folder(parent: Option<&Window>, title: &str, create: bool) -> Option<PathBuf> {
+fn pick_folder(
+    parent: Option<&Window>,
+    title: &str,
+    create: bool,
+    start: Option<&Path>,
+) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
         .set_title(title)
         .set_can_create_directories(create);
+    if let Some(start) = start {
+        dialog = dialog.set_directory(dunce::simplified(start));
+    }
     if let Some(parent) = parent {
         dialog = dialog.set_parent(parent);
     }
@@ -63,18 +76,31 @@ pub fn show_error(parent: Option<&Window>, title: &str, description: &str) {
 use std::process::{Command, Output};
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn pick_folder(_parent: Option<&Window>, title: &str, _create: bool) -> Option<PathBuf> {
+fn pick_folder(
+    _parent: Option<&Window>,
+    title: &str,
+    _create: bool,
+    start: Option<&Path>,
+) -> Option<PathBuf> {
     #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
 
+    let start = start.and_then(Path::to_str).unwrap_or(".");
     let mut output = command_output(
         "zenity",
-        &["--file-selection", "--directory", "--title", title],
+        &[
+            "--file-selection",
+            "--directory",
+            "--title",
+            title,
+            "--filename",
+            &format!("{start}/"),
+        ],
     )
     .or_else(|| {
         command_output(
             "kdialog",
-            &["--title", title, "--getexistingdirectory", "."],
+            &["--title", title, "--getexistingdirectory", start],
         )
     })?;
     if !output.status.success() {

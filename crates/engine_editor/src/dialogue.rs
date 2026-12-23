@@ -246,11 +246,15 @@ impl DialogueEditor {
     }
 
     pub(crate) fn open(&mut self, project: &Project, address: AssetPath) {
+        self.open_at(project, address, None);
+    }
+
+    pub(crate) fn open_at(&mut self, project: &Project, address: AssetPath, node: Option<String>) {
         self.request(
             project,
             OpenRequest {
                 address,
-                node: None,
+                node,
                 is_new: false,
             },
         );
@@ -586,7 +590,7 @@ fn display_file(project: &Project, file: &Path) -> String {
         .to_string()
 }
 
-fn format_issue(project: &Project, issue: &ProjectProblem) -> String {
+pub(crate) fn format_issue(project: &Project, issue: &ProjectProblem) -> String {
     let line = issue
         .line
         .map_or_else(String::new, |line| format!(":{line}"));

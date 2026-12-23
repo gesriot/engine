@@ -173,40 +173,50 @@ impl Checker<'_> {
 
     fn check_scene(&mut self, file: &Path, scene: &SceneFile) {
         for record in &scene.entities {
-            let who = format!("entity {}", record.uuid);
-            check_record(self.items, file, &who, record, &mut self.problems);
-            self.equipment
-                .check_record(file, &who, record, &mut self.problems);
-            let Some(value) = record.components.get("PrefabInstance") else {
-                continue;
-            };
-            // The Scene loader checks unrelated invalid prefab markers.
-            let Ok(instance) = value.clone().into_rust::<PrefabInstance>() else {
-                continue;
-            };
-            // Keep already-loaded prefab data borrowed while writing the
-            // instance-specific diagnostics to a separate list.
-            let items = self.items;
-            if let Err(error) = self.prefab(&instance.path) {
-                if instance.overrides.values().any(|overrides| {
-                    COMPONENTS
-                        .iter()
-                        .chain(&EQUIPMENT_COMPONENTS)
-                        .any(|key| overrides.contains_key(*key))
-                }) {
-                    self.problems.push(issue(
-                        file,
-                        format!("{who}: cannot validate item overrides: {error}"),
-                    ));
+            let known = self.problems.len();
+            self.check_entity(file, record);
+            for problem in &mut self.problems[known..] {
+                if problem.file == file {
+                    problem.entity = Some(record.uuid);
                 }
-                continue;
             }
-            let template = self.prefabs[&instance.path]
-                .as_ref()
-                .expect("checked successfully loaded prefab is cached");
-            let problems = check_overrides(items, &mut self.equipment, file, &instance, template);
-            self.problems.extend(problems);
         }
+    }
+
+    fn check_entity(&mut self, file: &Path, record: &SerializedEntity) {
+        let who = format!("entity {}", record.uuid);
+        check_record(self.items, file, &who, record, &mut self.problems);
+        self.equipment
+            .check_record(file, &who, record, &mut self.problems);
+        let Some(value) = record.components.get("PrefabInstance") else {
+            return;
+        };
+        // The Scene loader checks unrelated invalid prefab markers.
+        let Ok(instance) = value.clone().into_rust::<PrefabInstance>() else {
+            return;
+        };
+        // Keep already-loaded prefab data borrowed while writing the
+        // instance-specific diagnostics to a separate list.
+        let items = self.items;
+        if let Err(error) = self.prefab(&instance.path) {
+            if instance.overrides.values().any(|overrides| {
+                COMPONENTS
+                    .iter()
+                    .chain(&EQUIPMENT_COMPONENTS)
+                    .any(|key| overrides.contains_key(*key))
+            }) {
+                self.problems.push(issue(
+                    file,
+                    format!("{who}: cannot validate item overrides: {error}"),
+                ));
+            }
+            return;
+        }
+        let template = self.prefabs[&instance.path]
+            .as_ref()
+            .expect("checked successfully loaded prefab is cached");
+        let problems = check_overrides(items, &mut self.equipment, file, &instance, template);
+        self.problems.extend(problems);
     }
 }
 

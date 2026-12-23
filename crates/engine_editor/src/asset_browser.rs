@@ -27,6 +27,8 @@ pub(crate) enum AssetAction {
     NewDialogue,
     OpenItem(AssetPath),
     NewItem,
+    /// Hand a text file over to the program the system has for it.
+    OpenFile(PathBuf),
 }
 
 /// A non-glTF Asset Browser row. glTF still uses the Hierarchy import
@@ -140,13 +142,15 @@ impl AssetKind {
     }
 
     /// What a double-click does. A model or a sound has no editor.
-    fn open(self, path: &AssetPath) -> Option<AssetAction> {
+    fn open(self, root: &Path, path: &AssetPath) -> Option<AssetAction> {
         match self {
             Self::Scene | Self::Prefab => Some(AssetAction::OpenScene(path.clone())),
             Self::Dialogue => Some(AssetAction::OpenDialogue(path.clone())),
             Self::Blueprint => Some(AssetAction::OpenBlueprint(path.clone())),
             Self::Item => Some(AssetAction::OpenItem(path.clone())),
-            Self::Model | Self::Script | Self::Audio | Self::Image | Self::Data => None,
+            // The browser lists no other data than .ron, which is text.
+            Self::Script | Self::Data => Some(AssetAction::OpenFile(root.join(path.to_string()))),
+            Self::Model | Self::Audio | Self::Image => None,
         }
     }
 }
@@ -199,6 +203,17 @@ impl AssetBrowser {
 
     pub(crate) fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The asset that a file on the disk is, if it is one.
+    pub(crate) fn address_of(&self, file: &Path) -> Option<AssetPath> {
+        let relative = file.strip_prefix(&self.root).ok()?;
+        to_asset_path(relative).filter(|_| file.is_file())
+    }
+
+    /// How to open an asset without looking it up in the list.
+    pub(crate) fn opening(&self, address: &AssetPath) -> Option<AssetAction> {
+        AssetKind::of(&self.root, address).open(&self.root, address)
     }
 
     pub(crate) fn selected(&self) -> Option<&AssetPath> {
@@ -437,10 +452,10 @@ impl AssetBrowser {
                             self.selected_model = None;
                         }
                         if response.double_clicked() {
-                            action = kind.open(path);
+                            action = kind.open(&self.root, path);
                         }
                         response.context_menu(|ui| {
-                            if let Some(open) = kind.open(path)
+                            if let Some(open) = kind.open(&self.root, path)
                                 && ui.button("Open").clicked()
                             {
                                 action = Some(open);
@@ -797,7 +812,11 @@ mod tests {
             double_click(&mut browser, "town")?,
             Some(AssetAction::OpenScene(path)) if path.to_string() == "scenes/town.ron"
         ));
-        assert!(double_click(&mut browser, "notes.ron")?.is_none());
+        // Text that has no editor here goes to the program of the system.
+        assert!(matches!(
+            double_click(&mut browser, "notes.ron")?,
+            Some(AssetAction::OpenFile(path)) if path == root.path().join("scenes/notes.ron")
+        ));
         Ok(())
     }
 

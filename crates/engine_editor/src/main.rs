@@ -9,6 +9,7 @@ mod console;
 mod dialogue;
 mod dock;
 mod document_files;
+mod export;
 #[path = "../../shared/game_camera.rs"]
 mod game_camera;
 #[path = "../../shared/game_input.rs"]
@@ -271,7 +272,7 @@ impl EditorWindow {
     fn may_leave(&mut self, state: &mut EditorState, leave: Leave) -> bool {
         self.reset_gameplay_focus();
         self.cancel_navigation();
-        if self.dock.request_leave(state, leave).is_some() {
+        if !self.dock.export_holds_window() && self.dock.request_leave(state, leave).is_some() {
             return true;
         }
         // The question is drawn in this window, which can be closed from the
@@ -1005,6 +1006,22 @@ impl EditorApp {
         }
     }
 
+    fn export_game(&mut self) {
+        let (Some(window), Some(project)) = (self.window.as_mut(), self.state.project()) else {
+            return;
+        };
+        match env::current_exe() {
+            Ok(editor) => window
+                .dock
+                .export_game(project, &editor, &self.config_dir, |last| {
+                    engine_launch::pick_export_folder(Some(window.window.as_ref()), last)
+                }),
+            Err(error) => window.report_project_error(
+                &anyhow::Error::from(error).context("locating the editor executable"),
+            ),
+        }
+    }
+
     /// Close the editor after unsaved work has been settled.
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         self.settled = true;
@@ -1332,6 +1349,7 @@ impl ApplicationHandler for EditorApp {
                     match window.dock.continue_leaving(&mut self.state) {
                         Some(Leave::Quit) => self.quit(event_loop),
                         Some(Leave::Open(request)) => self.project_action(event_loop, request),
+                        Some(Leave::Export) => self.export_game(),
                         None => {}
                     }
                 }

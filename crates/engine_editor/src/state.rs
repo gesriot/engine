@@ -84,6 +84,8 @@ pub(crate) struct EditorState {
     pub(crate) console: Console,
     pub(crate) logs: LogBuffer,
     pub(crate) selected: Option<Uuid>,
+    /// The object to select once its scene is open.
+    select_next: Option<(AssetPath, Uuid)>,
     pub(crate) terrain_tools: crate::terrain::TerrainTools,
     pub(crate) placement: crate::placement::PlacementTools,
     undo: UndoStack,
@@ -135,6 +137,7 @@ impl EditorState {
             console: Console::default(),
             logs,
             selected: None,
+            select_next: None,
             terrain_tools: crate::terrain::TerrainTools::default(),
             placement: crate::placement::PlacementTools::default(),
             undo: UndoStack::default(),
@@ -399,7 +402,25 @@ impl EditorState {
         )?;
         self.assets = incoming;
         self.install_scene(scene, Some(address));
+        self.select_wanted();
         Ok(())
+    }
+
+    /// Select an object of a scene, now or when that scene is opened next.
+    pub(crate) fn select_in_scene(&mut self, address: AssetPath, uuid: Uuid) {
+        self.select_next = Some((address, uuid));
+        self.select_wanted();
+    }
+
+    fn select_wanted(&mut self) {
+        if let Some((_, uuid)) = self
+            .select_next
+            .take_if(|(address, _)| self.scene_path.as_ref() == Some(address))
+            && self.scene().entity_by_uuid(uuid).is_some()
+            && let Err(error) = self.select(uuid)
+        {
+            tracing::error!(error = %format_args!("{error:#}"), "Could not select the object");
+        }
     }
 
     /// The window is active again: files may have changed in another program.

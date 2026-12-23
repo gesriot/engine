@@ -1,10 +1,14 @@
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use egui::{
     Event, Id, MouseWheelUnit, PointerButton, Pos2, Rect, Sense, TextureId, Ui, WidgetText,
 };
 use egui_dock::{DockArea, DockState, TabViewer};
-use engine_game::SimulationTimings;
+use engine_game::{ProjectProblem, SimulationTimings};
+use engine_project::Project;
 use engine_render::{OverlayVertex, RenderStats, RenderTimings, ViewportSettings};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -13,7 +17,8 @@ use crate::{
     asset_browser::{AssetAction, AssetDrag},
     blueprint::{BlueprintEditor, OpenRequest},
     camera::EditorCamera,
-    dialogue::DialogueEditor,
+    dialogue::{self, DialogueEditor},
+    export::ExportEvent,
     game_state,
     gizmo::{HandleViewport, ViewportGizmo, target_aspect},
     hierarchy::{Hierarchy, HierarchyAction},
@@ -86,6 +91,8 @@ pub struct EditorDock {
     blueprint: BlueprintEditor,
     dialogue: DialogueEditor,
     prefab_drop: Option<(engine_assets::AssetPath, Vec2)>,
+    /// What stopped the last export.
+    export_problems: Vec<ProjectProblem>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -335,6 +342,7 @@ impl EditorDock {
             blueprint: BlueprintEditor::default(),
             dialogue: DialogueEditor::default(),
             prefab_drop: None,
+            export_problems: Vec::new(),
         }
     }
 
@@ -394,6 +402,21 @@ impl EditorDock {
 
     pub(crate) fn set_recent_projects(&mut self, projects: Vec<engine_project::RecentProject>) {
         self.toolbar.set_recent_projects(projects);
+    }
+
+    pub(crate) fn export_game(
+        &mut self,
+        project: &Project,
+        editor: &Path,
+        config_dir: &Path,
+        pick: impl FnOnce(Option<&Path>) -> Option<PathBuf>,
+    ) {
+        self.toolbar.export.start(project, editor, config_dir, pick);
+    }
+
+    /// An unfinished export asks before the window closes.
+    pub(crate) fn export_holds_window(&mut self) -> bool {
+        self.toolbar.export.holds_window()
     }
 
     /// Returns the request when nothing is unsaved. Otherwise a dialog asks
@@ -543,6 +566,7 @@ impl EditorDock {
             focus_item: false,
             prefab_drop: &mut self.prefab_drop,
             focus_blueprint: false,
+            export_problems: &mut self.export_problems,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -563,7 +587,17 @@ impl EditorDock {
             && viewer
                 .hierarchy
                 .apply(viewer.editor, std::mem::take(&mut viewer.hierarchy_actions));
+        let mut focus_problems = false;
+        match self.toolbar.export.show(ui.ctx()) {
+            Some(ExportEvent::Checked(problems)) => {
+                focus_problems = !problems.is_empty();
+                *viewer.export_problems = problems;
+            }
+            Some(ExportEvent::Quit) => self.toolbar.quit(),
+            None => {}
+        }
         for (requested, tab) in [
+            (focus_problems, Tab::Problems),
             (viewer.focus_blueprint, Tab::Blueprint),
             (viewer.focus_dialogue, Tab::Dialogue),
             (viewer.focus_item, Tab::Item),
@@ -704,6 +738,7 @@ struct Viewer<'a> {
     focus_item: bool,
     prefab_drop: &'a mut Option<(engine_assets::AssetPath, Vec2)>,
     focus_blueprint: bool,
+    export_problems: &'a mut Vec<ProjectProblem>,
     viewport_texture: TextureId,
     input: ViewportInput,
 }
@@ -715,6 +750,70 @@ impl Viewer<'_> {
         }
         self.editor.items.open(self.editor.assets.root(), address);
         self.focus_item = true;
+    }
+
+    fn asset_action(&mut self, action: AssetAction) {
+        let blueprint = match action {
+            AssetAction::Import(path) => {
+                if let Err(error) = self.editor.import_gltf(&path, None) {
+                    tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
+                }
+                return;
+            }
+            AssetAction::OpenScene(path) => {
+                if self.editor.mode() == EditorMode::Edit {
+                    self.editor
+                        .queue_document(crate::toolbar::Action::Load(path));
+                } else {
+                    tracing::warn!(%path, "Stop Play before opening a scene");
+                }
+                return;
+            }
+            AssetAction::OpenDialogue(address) => {
+                if let Some(project) = self.editor.project() {
+                    self.dialogue.open(project, address);
+                    self.focus_dialogue = true;
+                }
+                return;
+            }
+            AssetAction::NewDialogue => {
+                self.dialogue.new_dialogue();
+                self.focus_dialogue = true;
+                return;
+            }
+            AssetAction::OpenItem(address) => return self.open_item(Some(address)),
+            AssetAction::NewItem => return self.open_item(None),
+            AssetAction::OpenFile(path) => return open_in_system(&path),
+            AssetAction::OpenBlueprint(path) => OpenRequest::Existing(path),
+            AssetAction::NewBlueprint => OpenRequest::New,
+        };
+        self.blueprint
+            .request(self.editor.asset_browser.root(), blueprint);
+        self.focus_blueprint = true;
+    }
+
+    /// Bring up the object, the document or the file that a problem is in.
+    fn open_problem(&mut self, problem: &ProjectProblem) {
+        let Some(address) = self.editor.asset_browser.address_of(&problem.file) else {
+            return open_in_system(&problem.file);
+        };
+        if let Some(entity) = problem.entity {
+            self.editor.select_in_scene(address.clone(), entity);
+            if self.editor.scene_path() == Some(&address) {
+                return;
+            }
+        }
+        if dialogue::is_dialogue(&address)
+            && let Some(project) = self.editor.project()
+        {
+            self.dialogue
+                .open_at(project, address, problem.node.clone());
+            self.focus_dialogue = true;
+        } else if let Some(action) = self.editor.asset_browser.opening(&address) {
+            self.asset_action(action);
+        } else {
+            open_in_system(&problem.file);
+        }
     }
 
     fn game_view(&self) -> bool {
@@ -803,6 +902,43 @@ impl Viewer<'_> {
     }
 }
 
+fn open_in_system(path: &Path) {
+    if let Err(error) = engine_launch::open_file(path) {
+        tracing::error!(path = %path.display(), %error, "Could not open the file");
+    }
+}
+
+/// What kept the last export from being made. Returns the one to open.
+fn export_problems(
+    ui: &mut Ui,
+    project: &Project,
+    problems: &mut Vec<ProjectProblem>,
+) -> Option<ProjectProblem> {
+    if problems.is_empty() {
+        return None;
+    }
+    let mut open = None;
+    let clear = ui
+        .horizontal(|ui| {
+            ui.heading("The game was not exported");
+            ui.button("Clear").clicked()
+        })
+        .inner;
+    for problem in problems.iter() {
+        let row = ui
+            .selectable_label(false, dialogue::format_issue(project, problem))
+            .on_hover_text("Double-click to open");
+        if row.double_clicked() {
+            open = Some(problem.clone());
+        }
+    }
+    ui.separator();
+    if clear {
+        problems.clear();
+    }
+    open
+}
+
 impl TabViewer for Viewer<'_> {
     type Tab = Tab;
 
@@ -863,54 +999,12 @@ impl TabViewer for Viewer<'_> {
             Tab::GameState => return game_state::show(ui, self.editor.simulation()),
             Tab::Assets => {
                 let editable = self.editor.mode() == EditorMode::Edit;
-                let request = match self.editor.asset_browser.show(
-                    ui,
-                    &mut self.editor.assets,
-                    editable,
-                ) {
-                    Some(AssetAction::Import(path)) => {
-                        if let Err(error) = self.editor.import_gltf(&path, None) {
-                            tracing::error!(%path, error = %format_args!("{error:#}"), "glTF import failed");
-                        }
-                        None
-                    }
-                    Some(AssetAction::OpenBlueprint(path)) => Some(OpenRequest::Existing(path)),
-                    Some(AssetAction::OpenScene(path)) => {
-                        if editable {
-                            self.editor
-                                .queue_document(crate::toolbar::Action::Load(path));
-                        } else {
-                            tracing::warn!(%path, "Stop Play before opening a scene");
-                        }
-                        None
-                    }
-                    Some(AssetAction::NewBlueprint) => Some(OpenRequest::New),
-                    Some(AssetAction::OpenDialogue(address)) => {
-                        if let Some(project) = self.editor.project() {
-                            self.dialogue.open(project, address);
-                            self.focus_dialogue = true;
-                        }
-                        None
-                    }
-                    Some(AssetAction::OpenItem(address)) => {
-                        self.open_item(Some(address));
-                        None
-                    }
-                    Some(AssetAction::NewItem) => {
-                        self.open_item(None);
-                        None
-                    }
-                    Some(AssetAction::NewDialogue) => {
-                        self.dialogue.new_dialogue();
-                        self.focus_dialogue = true;
-                        None
-                    }
-                    None => None,
-                };
-                if let Some(request) = request {
-                    self.blueprint
-                        .request(self.editor.asset_browser.root(), request);
-                    self.focus_blueprint = true;
+                let action = self
+                    .editor
+                    .asset_browser
+                    .show(ui, &mut self.editor.assets, editable);
+                if let Some(action) = action {
+                    self.asset_action(action);
                 }
                 return;
             }
@@ -930,6 +1024,13 @@ impl TabViewer for Viewer<'_> {
                 return;
             }
             Tab::Problems => {
+                let opened = self
+                    .editor
+                    .project()
+                    .and_then(|project| export_problems(ui, project, self.export_problems));
+                if let Some(problem) = opened {
+                    self.open_problem(&problem);
+                }
                 if let Some(project) = self.editor.project() {
                     self.focus_dialogue |= self.dialogue.show_problems(ui, project);
                 }
@@ -2159,6 +2260,8 @@ mod tests {
         }
 
         fn shows(&mut self, label: &str) -> bool {
+            // A window that has just opened is only measured in its first frame.
+            self.step(vec![]);
             self.step(vec![]).1.iter().any(|(text, _)| text == label)
         }
     }
@@ -2253,6 +2356,76 @@ mod tests {
         screen.step(vec![undo()]);
         assert_eq!(screen.state.scene().entity_count(), 0);
         assert!(screen.state.items.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn export_asks_about_unsaved_work_and_a_problem_leads_to_its_object() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path().join("игра one"), "Gate", Some("gate"))?;
+        // A second scene with a resident who has no schedule.
+        let mut state =
+            EditorState::open_project(project, engine_core::logging::LogBuffer::new(64))?;
+        state.create_entity(None, None)?;
+        let resident = state.selected.context("a new entity")?;
+        state.add_component(resident, "Resident")?;
+        let root = state.assets.root().to_owned();
+        state.save_scene("scenes/town.ron".parse()?, &root.join("scenes/town.ron"))?;
+        let main = engine_scene::SceneFile::read(&root.join("scenes/main.ron"))?;
+        state.load_scene("scenes/main.ron".parse()?, main)?;
+        state.create_entity(None, None)?;
+        let mut screen = Screen::new(state);
+
+        screen.click_text("File")?;
+        screen.click_text("Export Game…")?;
+        assert!(screen.dock.continue_leaving(&mut screen.state).is_none());
+        assert!(screen.shows("Save changes?"));
+        screen.click_text("Cancel")?;
+        assert!(screen.dock.continue_leaving(&mut screen.state).is_none());
+        assert!(screen.state.is_dirty() && !screen.shows("Save changes?"));
+
+        screen.click_text("File")?;
+        screen.click_text("Export Game…")?;
+        assert!(screen.dock.continue_leaving(&mut screen.state).is_none());
+        screen.click_text("Save")?;
+        let leave = screen.dock.continue_leaving(&mut screen.state);
+        assert!(matches!(leave, Some(Leave::Export)));
+        assert!(!screen.state.is_dirty());
+
+        let editor = temp.path().join("engine_editor.exe");
+        std::fs::write(temp.path().join("engine_runtime.exe"), "runtime")?;
+        let project = screen.state.project().context("open project")?;
+        let out = temp.path().join("games");
+        screen
+            .dock
+            .export_game(project, &editor, temp.path(), |_| Some(out.clone()));
+        let started = std::time::Instant::now();
+        while !screen.shows("Close") {
+            assert!(started.elapsed() < Duration::from_secs(60));
+        }
+        assert!(screen.shows("The game was not exported"));
+        screen.click_text("Close")?;
+        assert!(!out.exists());
+
+        // The Problems tab is in front; the row opens the scene and the object.
+        let (_, texts) = screen.step(vec![]);
+        let (_, row) = texts
+            .iter()
+            .find(|(text, _)| text.contains("town.ron") && text.contains("resident"))
+            .with_context(|| format!("the problem is listed: {texts:?}"))?;
+        let pos = Pos2::new(row.x.min(1000.0), row.y);
+        // Not a triple click together with Close.
+        for _ in 0..40 {
+            screen.step(vec![]);
+        }
+        screen.click(pos);
+        screen.click(pos);
+        screen.step(vec![]);
+        let opened = screen.state.scene_path().map(ToString::to_string);
+        assert_eq!(opened.as_deref(), Some("scenes/town.ron"));
+        assert_eq!(screen.state.selected, Some(resident));
         Ok(())
     }
 
