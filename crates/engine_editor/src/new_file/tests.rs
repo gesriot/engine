@@ -110,7 +110,9 @@ fn a_name_becomes_a_file_in_the_open_folder_or_in_the_usual_one() -> Result<()> 
 #[test]
 fn a_new_script_is_one_undo_step_and_never_replaces_a_file() -> Result<()> {
     let (mut fixture, player) = Fixture::new()?;
+    let edits = fixture.state.scene_edits();
     fixture.make(FileKind::Script, "player", Template::Player, player)?;
+    assert_eq!(fixture.state.scene_edits(), edits + 1);
     assert_eq!(fixture.script(player)?.path, "scripts/player.luau");
     assert_eq!(
         fixture.read("scripts/player.luau")?,

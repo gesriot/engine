@@ -80,6 +80,7 @@ pub(crate) struct EditorState {
     pub(crate) inspector: InspectorRegistry,
     pub(crate) inspector_session: InspectorSession,
     pub(crate) items: crate::inspector::items::ItemsInspector,
+    pub(crate) schedules: crate::inspector::schedule::Schedules,
     pub(crate) asset_browser: AssetBrowser,
     pub(crate) console: Console,
     pub(crate) logs: LogBuffer,
@@ -89,6 +90,8 @@ pub(crate) struct EditorState {
     pub(crate) terrain_tools: crate::terrain::TerrainTools,
     pub(crate) placement: crate::placement::PlacementTools,
     undo: UndoStack,
+    /// Counts the edits, undos and redos of the scene.
+    scene_edits: u64,
     editing: Option<(Uuid, &'static str)>,
     coalescer: EditCoalescer,
     prefab_document_action: Option<toolbar::Action>,
@@ -133,6 +136,7 @@ impl EditorState {
             inspector: InspectorRegistry::default(),
             inspector_session: InspectorSession::default(),
             items: crate::inspector::items::ItemsInspector::default(),
+            schedules: crate::inspector::schedule::Schedules::default(),
             asset_browser,
             console: Console::default(),
             logs,
@@ -141,6 +145,7 @@ impl EditorState {
             terrain_tools: crate::terrain::TerrainTools::default(),
             placement: crate::placement::PlacementTools::default(),
             undo: UndoStack::default(),
+            scene_edits: 0,
             editing: None,
             coalescer: EditCoalescer::default(),
             prefab_document_action: None,
@@ -171,6 +176,10 @@ impl EditorState {
         if self.items.save(self.assets.root(), equipment_slots) {
             self.asset_browser.refresh();
         }
+    }
+
+    pub(crate) fn save_schedules(&mut self) {
+        self.schedules.save(self.assets.root());
     }
 
     /// Ask for the name of a file that this object gets.
@@ -469,6 +478,7 @@ impl EditorState {
         self.asset_browser.clear_model_selection_cache();
         self.editor_scene = scene;
         self.scene_path = path;
+        self.scene_edits += 1;
         self.selected = None;
         self.terrain_tools = crate::terrain::TerrainTools::default();
         self.day_cycle_preview = None;
@@ -578,8 +588,13 @@ impl EditorState {
     pub(crate) fn push(&mut self, command: EditorCommand) {
         if self.runtime.is_none() {
             self.undo.push(command);
+            self.scene_edits += 1;
             self.dirty = true;
         }
+    }
+
+    pub(crate) fn scene_edits(&self) -> u64 {
+        self.scene_edits
     }
 
     /// Whether there is something to undo and to redo.
@@ -587,7 +602,8 @@ impl EditorState {
         if self.runtime.is_some() {
             return (false, false);
         }
-        (self.undo.can_undo(), self.undo.can_redo())
+        let (undo, redo) = self.schedules.history_available(self.scene_edits);
+        (undo || self.undo.can_undo(), redo || self.undo.can_redo())
     }
 
     pub(crate) fn undo_or_redo(&mut self, redo: bool) -> Result<()> {
@@ -597,6 +613,9 @@ impl EditorState {
         self.finish_terrain_stroke();
         self.finish_edit()
             .inspect_err(|error| tracing::error!(%error, "Could not finish inspector edit"))?;
+        if self.schedules.history(redo, self.scene_edits) {
+            return Ok(());
+        }
         let terrain_path = self.undo.terrain_path(redo).cloned();
         let changed = if redo {
             self.undo
@@ -609,6 +628,7 @@ impl EditorState {
             // An undo after Save can itself create unsaved edits, and an undo
             // back to the saved scene leaves none.
             self.dirty = !self.undo.is_saved();
+            self.scene_edits += 1;
             if let Some(path) = terrain_path {
                 self.terrain_tools.changed(path);
             }

@@ -18,6 +18,7 @@ mod item_components;
 pub(crate) mod items;
 mod navigation;
 mod post_process;
+pub(crate) mod schedule;
 mod script_props;
 
 #[derive(Clone, Copy)]

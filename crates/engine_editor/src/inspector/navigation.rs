@@ -90,6 +90,17 @@ pub(super) fn draw_resident(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
             if ui.button("New Schedule…").clicked() {
                 state.queue_new_file(FileKind::Schedule, uuid);
             }
+            if valid_schedule(&resident.schedule) {
+                let mut schedules = std::mem::take(&mut state.schedules);
+                schedules.show(
+                    ui,
+                    state.assets.root(),
+                    state.scene(),
+                    &resident.schedule,
+                    state.scene_edits(),
+                );
+                state.schedules = schedules;
+            }
             ui.horizontal(|ui| {
                 ui.label("Walk speed");
                 changed |= edit.drag(

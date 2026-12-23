@@ -488,7 +488,11 @@ impl Toolbar {
                 self.dialog = Some(Dialog::NewFile(file));
                 Ok(())
             }
-            Action::Save => self.save_scene(state),
+            Action::Save => {
+                // They are edited in the Inspector, like the scene.
+                state.save_schedules();
+                self.save_scene(state)
+            }
             Action::SaveAs => {
                 self.open_save_as(state, None);
                 Ok(())

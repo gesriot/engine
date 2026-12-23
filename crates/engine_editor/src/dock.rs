@@ -465,7 +465,8 @@ impl EditorDock {
         Ok(editor.is_dirty()
             || self.blueprint.is_dirty()
             || self.dialogue.is_dirty()
-            || editor.items.is_dirty())
+            || editor.items.is_dirty()
+            || editor.schedules.is_dirty())
     }
 
     /// Save every open document. Returns false when one of them still needs
@@ -485,6 +486,7 @@ impl EditorDock {
         if editor.items.is_dirty() {
             editor.save_item_asset();
         }
+        editor.save_schedules();
         if editor.is_dirty() {
             self.toolbar.save_scene(editor)?;
         }
@@ -2408,6 +2410,28 @@ mod tests {
         }
         assert!(root.join("scripts/guard.luau").is_file());
         assert!(root.join("schedules/day.schedule.ron").is_file());
+
+        // The entries are in the Inspector; Save writes them with the scene.
+        assert!(screen.shows("08:00"));
+        screen.click_text("Add Entry")?;
+        assert!(screen.state.schedules.is_dirty());
+        let undo = || Event::Key {
+            key: egui::Key::Z,
+            physical_key: Some(egui::Key::Z),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+        };
+        screen.step(vec![undo()]);
+        assert!(!screen.state.schedules.is_dirty());
+        assert!(screen.state.is_dirty(), "the assignment is still there");
+        screen.click_text("Add Entry")?;
+        assert!(screen.dock.prepare_project_change(&mut screen.state)?);
+        screen.click_text("File")?;
+        screen.click_text("Save Scene")?;
+        assert!(!screen.dock.prepare_project_change(&mut screen.state)?);
+        let schedule = engine_gameplay::Schedule::read(&root, "schedules/day.schedule.ron")?;
+        assert_eq!(schedule.entries().len(), 2);
         Ok(())
     }
 
