@@ -1215,8 +1215,9 @@ impl ApplicationHandler for EditorApp {
             WindowEvent::Focused(focused) => {
                 window.focused = focused;
                 if focused {
-                    // Pick up files changed in another program.
-                    self.state.asset_browser.refresh();
+                    if let Err(error) = self.state.files_may_have_changed() {
+                        tracing::error!(%error, "Could not reload returned models");
+                    }
                 } else {
                     window.keys.release_all();
                     window.shift_down = false;

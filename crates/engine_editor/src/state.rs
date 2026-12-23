@@ -402,6 +402,40 @@ impl EditorState {
         Ok(())
     }
 
+    /// The window is active again: files may have changed in another program.
+    pub(crate) fn files_may_have_changed(&mut self) -> Result<()> {
+        self.asset_browser.refresh();
+        if self.runtime.is_some() || !self.has_returned_model() {
+            return Ok(());
+        }
+        // The same document, with the models that load now. It is not an edit:
+        // the history and the unsaved work stay.
+        self.finish_edit()?;
+        let scene = self.scene_document()?.into_scene(
+            &mut DeserializeContext::new(&mut self.assets),
+            &self.components,
+        )?;
+        self.editor_scene = scene;
+        self.advance_scene_revision();
+        self.reset_inspector();
+        self.reconcile_selection();
+        Ok(())
+    }
+
+    /// Is a file on disk that the scene shows a placeholder for?
+    fn has_returned_model(&self) -> bool {
+        let on_disk = |path: &Option<String>| {
+            path.as_ref()
+                .and_then(|path| path.split('#').next())
+                .is_some_and(|file| self.assets.root().join(file).is_file())
+        };
+        let mut found = false;
+        self.editor_scene.visit_indexed_render_meshes(|_, _, mesh| {
+            found |= on_disk(&mesh.source_mesh_path) || on_disk(&mesh.source_material_path);
+        });
+        found
+    }
+
     fn install_scene(&mut self, scene: Scene, path: Option<AssetPath>) {
         // Loading a scene replaces the AssetServer; the old model handles
         // must never be resolved through the new server's indices.
@@ -1656,6 +1690,62 @@ mod tests {
         let saved = SceneFile::read(&recovered)?;
         assert_eq!(saved.entities.len(), 1);
         assert_eq!(saved.entities[0].uuid, edited);
+        Ok(())
+    }
+
+    #[test]
+    fn a_model_that_is_back_on_disk_replaces_its_placeholder() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path(), "Models", None)?;
+        let model = project.assets_root().join("models/people.glb");
+        std::fs::create_dir_all(project.assets_root().join("models"))?;
+        let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
+        let uuid = Uuid::new_v4();
+        let mesh = [
+            ("mesh", "models/people.glb#mesh0.0"),
+            ("material", "builtin://default_material"),
+        ];
+        state.load_scene(
+            "scenes/main.ron".parse()?,
+            SceneFile {
+                version: 1,
+                entities: vec![SerializedEntity {
+                    uuid,
+                    parent: None,
+                    components: BTreeMap::from([(
+                        "MeshComponent".into(),
+                        mesh.into_iter()
+                            .map(|(field, path)| (field, ron::Value::from(path)))
+                            .collect(),
+                    )]),
+                }],
+            },
+        )?;
+        state.select(uuid)?;
+        state.create_entity(None, Some(Primitive::Cube))?;
+        let missing = |state: &EditorState| -> Result<bool> {
+            Ok(state
+                .scene()
+                .component::<MeshComponent>(state.resolve(uuid)?)
+                .context("mesh")?
+                .source_mesh_path
+                .is_some())
+        };
+        state.files_may_have_changed()?;
+        assert!(missing(&state)?);
+
+        std::fs::write(
+            model,
+            include_bytes!("../../../assets/models/skinned_townsfolk.glb"),
+        )?;
+        state.files_may_have_changed()?;
+        assert!(!missing(&state)?);
+        // The unsaved work and its history stay.
+        assert_eq!(state.scene().roots().len(), 2);
+        assert!(state.is_dirty());
+        state.undo_or_redo(false)?;
+        assert_eq!(state.scene().roots().len(), 1);
+        assert!(!missing(&state)?);
         Ok(())
     }
 
