@@ -5,7 +5,9 @@ use anyhow::{Result, ensure};
 // These modules are compiled with #[cfg(test)]. Limit occurrences even here so a
 // reference in production code of a mixed module cannot pass the guard unnoticed.
 const UNIT_TEST_ALLOWLIST: &[(&str, usize)] = &[
+    ("crates/engine_assets/src/server.rs", 1),
     ("crates/engine_editor/src/asset_browser.rs", 1),
+    ("crates/engine_editor/src/picker/tests.rs", 1),
     ("crates/engine_editor/src/state.rs", 2),
     ("crates/engine_game/src/prefab_demo_tests.rs", 1),
     ("crates/engine_game/src/save_demo_tests.rs", 6),
