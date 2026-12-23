@@ -46,7 +46,9 @@ pub use physics_components::{
 };
 pub use post_process::{Bloom, ColorGrading, Fog, PostProcess};
 pub use prefab::{PrefabAsset, PrefabInstance, PrefabNode, PrefabOverride, prefab_node_uuid};
-pub use registry::{ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext};
+pub use registry::{
+    ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext, UnavailableAsset,
+};
 pub use scene::{BodyOwner, RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};
 pub use script_props::{ScriptComponent, ScriptPropValue};

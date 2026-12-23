@@ -18,7 +18,14 @@ pub struct SerializeContext<'a> {
 
 pub struct DeserializeContext<'a> {
     pub assets: &'a mut AssetServer,
-    unavailable: Vec<String>,
+    unavailable: Vec<UnavailableAsset>,
+}
+
+/// An asset that was replaced by a placeholder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnavailableAsset {
+    pub address: String,
+    pub reason: String,
 }
 
 impl<'a> DeserializeContext<'a> {
@@ -29,8 +36,7 @@ impl<'a> DeserializeContext<'a> {
         }
     }
 
-    /// Assets that were replaced by a placeholder, with the reason.
-    pub fn unavailable(&self) -> &[String] {
+    pub fn unavailable(&self) -> &[UnavailableAsset] {
         &self.unavailable
     }
 
@@ -48,8 +54,10 @@ impl<'a> DeserializeContext<'a> {
             Ok(handle) => (handle, None),
             Err(error) => {
                 tracing::error!(path = %address, field, %error, "using placeholder for unavailable asset");
-                self.unavailable
-                    .push(format!("{field} {address:?}: {error}"));
+                self.unavailable.push(UnavailableAsset {
+                    address: address.clone(),
+                    reason: format!("{field} {address:?}: {error}"),
+                });
                 (fallback, Some(address))
             }
         }
