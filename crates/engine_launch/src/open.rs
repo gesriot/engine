@@ -18,11 +18,7 @@ pub fn open_file(path: &Path) -> io::Result<()> {
     const NO_PROGRAM: isize = 31;
     const LAST_ERROR: isize = 32;
 
-    let file: Vec<u16> = dunce::simplified(path)
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect();
+    let file: Vec<u16> = native(path).as_os_str().encode_wide().chain([0]).collect();
     let execute = |verb| {
         // SAFETY: the verb and the path end with a zero and outlive the call;
         // the window, the arguments and the folder may be null.
@@ -63,11 +59,16 @@ pub fn open_file(path: &Path) -> io::Result<()> {
 pub fn show_in_folder(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     // Explorer has its own quoting, and its exit code means nothing.
-    let path = dunce::simplified(path).display();
     Command::new("explorer.exe")
-        .raw_arg(format!("/select,\"{path}\""))
+        .raw_arg(format!("/select,\"{}\"", native(path).display()))
         .spawn()
         .map(|_| ())
+}
+
+/// An asset address has `/` in it, and Explorer opens the desktop for such a path.
+#[cfg(windows)]
+fn native(path: &Path) -> std::path::PathBuf {
+    dunce::simplified(path).components().collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -105,4 +106,22 @@ fn finish(command: &mut Command) -> io::Result<()> {
         "" => output.status.to_string(),
         error => error.to_owned(),
     }))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn explorer_gets_a_path_it_understands() {
+        for path in [
+            r"H:\Моя игра\assets\items/apple.item.ron",
+            r"\\?\H:\Моя игра\assets\items\apple.item.ron",
+        ] {
+            assert_eq!(
+                super::native(Path::new(path)).to_str(),
+                Some(r"H:\Моя игра\assets\items\apple.item.ron")
+            );
+        }
+    }
 }
