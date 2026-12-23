@@ -169,13 +169,26 @@ impl EditorState {
     }
 
     pub(crate) fn save_item_asset(&mut self) {
-        let equipment_slots = self
-            .project
-            .as_ref()
-            .map_or(&[] as &[String], Project::equipment_slots);
-        if self.items.save(self.assets.root(), equipment_slots) {
+        let mut items = std::mem::take(&mut self.items);
+        let saved = items.save(self.item_project());
+        self.items = items;
+        if saved {
             self.asset_browser.refresh();
         }
+    }
+
+    pub(crate) fn item_project(&self) -> crate::inspector::items::ItemProject<'_> {
+        crate::inspector::items::ItemProject {
+            assets: self.assets.root(),
+            equipment_slots: self.equipment_slots(),
+            project: self.project(),
+        }
+    }
+
+    pub(crate) fn open_item(&mut self, address: Option<AssetPath>) {
+        let mut items = std::mem::take(&mut self.items);
+        items.open(self.item_project(), address);
+        self.items = items;
     }
 
     pub(crate) fn save_schedules(&mut self) {

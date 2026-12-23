@@ -1,6 +1,6 @@
 //! Item assets use a draft and its own Undo history, independent of the scene.
 
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use egui::{ComboBox, DragValue, TextEdit, Ui};
@@ -9,7 +9,7 @@ use engine_gameplay::{ItemCatalog, ItemDefinition, ItemEquip};
 use engine_project::Project;
 use engine_render::{ITEM_ICON_SIZE, render_item_icon};
 use engine_scene::{
-    ComponentRegistry, DeserializeContext, LightComponent, PrefabAsset, Scene, ScriptPropValue,
+    ComponentRegistry, DeserializeContext, LightComponent, PrefabAsset, ScriptPropValue, Tag,
     Transform, Uuid,
 };
 use glam::{Quat, Vec3};
@@ -18,7 +18,8 @@ use image::ImageEncoder;
 use crate::{
     asset_browser::AssetDrag,
     document_files::{contained_file, write_set},
-    state::EditorMode,
+    fluent::Catalog,
+    state::{EditorMode, EditorState},
 };
 
 use super::{Edit, EulerCache, drag_vec3, script_props};
@@ -63,10 +64,60 @@ fn icon_address(item: &AssetPath) -> Result<AssetPath> {
     Ok(format!("{base}.png").parse()?)
 }
 
+/// What an item needs to know about its project.
+#[derive(Clone, Copy)]
+pub(crate) struct ItemProject<'a> {
+    pub(crate) assets: &'a Path,
+    pub(crate) equipment_slots: &'a [String],
+    /// Where the texts are; tests of other things have none.
+    pub(crate) project: Option<&'a Project>,
+}
+
+impl ItemProject<'_> {
+    fn catalogs(self) -> Result<Vec<(String, Catalog)>> {
+        let Some(project) = self.project else {
+            return Ok(Vec::new());
+        };
+        project
+            .languages()
+            .iter()
+            .map(|language| {
+                let language = language.to_string();
+                let catalog = Catalog::read(project.root(), &language)?;
+                Ok((language, catalog))
+            })
+            .collect()
+    }
+
+    /// The texts of these two messages, by language.
+    fn texts(self, name: &str, description: &str) -> Result<BTreeMap<String, Texts>> {
+        let read = |catalog: &Catalog, key: &str| catalog.text(key).unwrap_or_default();
+        Ok(self
+            .catalogs()?
+            .into_iter()
+            .map(|(language, catalog)| {
+                let texts = Texts {
+                    name: read(&catalog, name),
+                    description: read(&catalog, description),
+                };
+                (language, texts)
+            })
+            .collect())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Texts {
+    name: String,
+    description: String,
+}
+
 #[derive(Clone, PartialEq)]
 struct Draft {
     id: String,
     definition: ItemDefinition,
+    /// What the player reads, by language.
+    texts: BTreeMap<String, Texts>,
 }
 
 impl Draft {
@@ -83,7 +134,51 @@ impl Draft {
                 props: Default::default(),
                 equip: None,
             },
+            texts: BTreeMap::new(),
         }
+    }
+
+    /// What has to be filled in before the item can be saved.
+    fn missing(&self, project: ItemProject<'_>) -> Vec<String> {
+        let mut missing = Vec::new();
+        if self.id.is_empty() {
+            missing.push("Enter an item ID.".to_owned());
+        } else if !engine_scene::valid_item_id(&self.id) {
+            missing.push("Use only ASCII letters, digits, _ and - in the item ID.".to_owned());
+        }
+        let mut prefab = |path: &str, what: &str| {
+            if path.trim().is_empty() {
+                missing.push(format!(
+                    "Choose the {what} or make it from the selected object."
+                ));
+            } else if !project.assets.join(path).is_file() {
+                missing.push(format!("The {what} {path} does not exist."));
+            }
+        };
+        prefab(&self.definition.world, "World prefab");
+        if let Some(equip) = &self.definition.equip {
+            prefab(&equip.model, "Equipped model prefab");
+            if !project.equipment_slots.contains(&equip.slot) {
+                missing.push(format!(
+                    "The slot {:?} is not defined in project.ron.",
+                    equip.slot
+                ));
+            }
+        }
+        missing
+    }
+
+    /// The game shows a key in brackets where a text is missing.
+    fn without_text(&self) -> Vec<String> {
+        let texts = self.texts.iter();
+        texts
+            .flat_map(|(language, texts)| {
+                [("name", &texts.name), ("description", &texts.description)]
+                    .into_iter()
+                    .filter(|(_, text)| text.trim().is_empty())
+                    .map(move |(what, _)| format!("{language} {what}"))
+            })
+            .collect()
     }
 }
 
@@ -92,12 +187,16 @@ pub(crate) struct ItemsInspector {
     document: Option<ItemDocument>,
     status: Option<Result<String, String>>,
     icon_request: Option<IconRequest>,
+    prefab_request: bool,
 }
 
 struct ItemDocument {
     address: Option<AssetPath>,
     saved: Option<(Draft, Vec<u8>)>,
     draft: Draft,
+    /// The texts as the files have them, and the keys they belong to.
+    on_disk: BTreeMap<String, Texts>,
+    text_keys: [String; 2],
     /// Capture at most one Undo step for continuous text or drag edits.
     editing: Option<Draft>,
     undo: Vec<Draft>,
@@ -108,11 +207,17 @@ struct ItemDocument {
 
 impl ItemDocument {
     fn new(address: Option<AssetPath>, saved: Option<(Draft, Vec<u8>)>) -> Self {
+        let draft = saved
+            .as_ref()
+            .map_or_else(Draft::new, |(draft, _)| draft.clone());
         Self {
             address,
-            draft: saved
-                .as_ref()
-                .map_or_else(Draft::new, |(draft, _)| draft.clone()),
+            on_disk: draft.texts.clone(),
+            text_keys: [
+                draft.definition.name.clone(),
+                draft.definition.description.clone(),
+            ],
+            draft,
             saved,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -158,8 +263,68 @@ impl ItemDocument {
             .map_or_else(|| address_for(&self.draft.id), Ok)
     }
 
-    fn save(&mut self, root: &Path, equipment_slots: &[String]) -> Result<AssetPath> {
+    /// Another key may already have texts; those are the ones to edit then.
+    fn follow_keys(&mut self, project: ItemProject<'_>) -> Result<()> {
+        let definition = &self.draft.definition;
+        let keys = [definition.name.clone(), definition.description.clone()];
+        if keys == self.text_keys {
+            return Ok(());
+        }
+        let found = project.texts(&keys[0], &keys[1])?;
+        for (language, texts) in &found {
+            let draft = self.draft.texts.entry(language.clone()).or_default();
+            if keys[0] != self.text_keys[0] && !texts.name.is_empty() {
+                draft.name.clone_from(&texts.name);
+            }
+            if keys[1] != self.text_keys[1] && !texts.description.is_empty() {
+                draft.description.clone_from(&texts.description);
+            }
+        }
+        self.on_disk = found;
+        self.text_keys = keys;
+        Ok(())
+    }
+
+    /// The .ftl files with the edited texts in them.
+    fn text_changes(
+        &self,
+        definition: &ItemDefinition,
+        project: ItemProject<'_>,
+    ) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+        let mut changes = Vec::new();
+        let none = Texts::default();
+        for (language, mut catalog) in project.catalogs()? {
+            let texts = self.draft.texts.get(&language).unwrap_or(&none);
+            let known = self.on_disk.get(&language).unwrap_or(&none);
+            for (key, text, known) in [
+                (&definition.name, &texts.name, &known.name),
+                (
+                    &definition.description,
+                    &texts.description,
+                    &known.description,
+                ),
+            ] {
+                let now = catalog.text(key).unwrap_or_default();
+                if text == known || *text == now || text.trim().is_empty() && now.is_empty() {
+                    continue;
+                }
+                ensure!(
+                    known.is_empty() || *known == now,
+                    "the {language} text of {key} changed on the disk; reopen the item before saving"
+                );
+                catalog.set(key, text)?;
+            }
+            changes.extend(catalog.into_changes());
+        }
+        Ok(changes)
+    }
+
+    fn save(&mut self, project: ItemProject<'_>) -> Result<AssetPath> {
         self.flush_edit();
+        self.follow_keys(project)?;
+        let missing = self.draft.missing(project);
+        ensure!(missing.is_empty(), "{}", missing.join(" "));
+        let root = project.assets;
         let address = self.draft_address()?;
         let relative = address.to_string();
         let target = contained_file(root, Path::new(&relative), false)?;
@@ -196,11 +361,6 @@ impl ItemDocument {
         // and Fluent keys to be generated/translated after the first save.
         PrefabAsset::load(&world, root).with_context(|| format!("loading {world}"))?;
         if let Some(equip) = &definition.equip {
-            ensure!(
-                equipment_slots.contains(&equip.slot),
-                "equipment slot {:?} is not defined in project.ron",
-                equip.slot
-            );
             let model: AssetPath = equip
                 .model
                 .parse()
@@ -210,8 +370,25 @@ impl ItemDocument {
         }
         let bytes = definition.to_ron()?.into_bytes();
         ItemDefinition::parse(std::str::from_utf8(&bytes)?)?;
+        let mut outputs = self.text_changes(&next.definition, project)?;
+        if let Some(project) = project.project
+            && !outputs.is_empty()
+        {
+            // A new project may not have a folder for each language yet.
+            for (path, _) in &outputs {
+                let relative = path
+                    .strip_prefix(project.root().canonicalize()?)
+                    .context("a text file is outside the project")?;
+                contained_file(project.root(), relative, true)?;
+            }
+        }
         let target = contained_file(root, Path::new(&relative), true)?;
-        write_set(vec![(target, bytes.clone())])?;
+        outputs.push((target, bytes.clone()));
+        write_set(outputs)?;
+        let keys = [&next.definition.name, &next.definition.description];
+        next.texts = project.texts(keys[0], keys[1])?;
+        self.on_disk = next.texts.clone();
+        self.text_keys = keys.map(Clone::clone);
         self.draft = next.clone();
         self.address = Some(address.clone());
         self.saved = Some((next, bytes));
@@ -242,7 +419,8 @@ impl ItemsInspector {
         self.document.is_some() || self.status.is_some()
     }
 
-    pub(crate) fn open(&mut self, root: &Path, address: Option<AssetPath>) {
+    pub(crate) fn open(&mut self, project: ItemProject<'_>, address: Option<AssetPath>) {
+        let root = project.assets;
         if let Some(open) = &self.document {
             if address.is_some() && open.address == address {
                 return;
@@ -261,16 +439,26 @@ impl ItemsInspector {
                 let bytes =
                     fs::read(&target).with_context(|| format!("reading {}", target.display()))?;
                 let definition = ItemDefinition::parse(std::str::from_utf8(&bytes)?)?;
-                Ok(ItemDocument::new(
-                    Some(address),
-                    Some((Draft { id, definition }, bytes)),
-                ))
+                let texts = project.texts(&definition.name, &definition.description)?;
+                let draft = Draft {
+                    id,
+                    definition,
+                    texts,
+                };
+                Ok(ItemDocument::new(Some(address), Some((draft, bytes))))
             })
             .transpose()
         {
             Ok(document) => {
                 self.document = Some(document.unwrap_or_else(|| ItemDocument::new(None, None)));
                 self.status = None;
+                if let Some(document) = &mut self.document {
+                    let languages = project.project.map_or(&[][..], Project::languages);
+                    for language in languages {
+                        let texts = &mut document.draft.texts;
+                        texts.entry(language.to_string()).or_default();
+                    }
+                }
             }
             Err(error) => {
                 self.document = None;
@@ -279,13 +467,21 @@ impl ItemsInspector {
         }
     }
 
-    pub(crate) fn save(&mut self, root: &Path, equipment_slots: &[String]) -> bool {
+    pub(crate) fn save(&mut self, project: ItemProject<'_>) -> bool {
         let Some(document) = &mut self.document else {
             return false;
         };
-        match document.save(root, equipment_slots) {
+        match document.save(project) {
             Ok(asset) => {
-                self.status = Some(Ok(format!("Saved {asset}")));
+                let without = document.draft.without_text();
+                self.status = Some(Ok(if without.is_empty() {
+                    format!("Saved {asset}")
+                } else {
+                    format!(
+                        "Saved {asset}. Still without a text: {}.",
+                        without.join(", ")
+                    )
+                }));
                 true
             }
             Err(error) => {
@@ -298,6 +494,21 @@ impl ItemsInspector {
     pub(crate) fn history(&mut self, redo: bool) {
         if let Some(document) = &mut self.document {
             document.history(redo);
+        }
+    }
+
+    pub(crate) fn take_prefab_request(&mut self) -> bool {
+        std::mem::take(&mut self.prefab_request)
+    }
+
+    /// One Undo step of the item.
+    pub(crate) fn set_world_prefab(&mut self, path: String) {
+        if let Some(document) = &mut self.document {
+            document.flush_edit();
+            document.editing = Some(document.draft.clone());
+            document.draft.definition.world = path;
+            document.flush_edit();
+            self.status = None;
         }
     }
 
@@ -329,16 +540,10 @@ impl ItemsInspector {
         }
     }
 
-    pub(crate) fn show(
-        &mut self,
-        ui: &mut Ui,
-        root: &Path,
-        scene: &Scene,
-        mode: EditorMode,
-        equipment_slots: &[String],
-    ) -> bool {
+    pub(crate) fn show(&mut self, ui: &mut Ui, state: &EditorState) -> bool {
         let mut save = false;
-        let editing = mode == EditorMode::Edit;
+        let editing = state.mode() == EditorMode::Edit;
+        let project = state.item_project();
         ui.push_id("item asset inspector", |ui| {
             ui.heading("Item Asset");
             ui.horizontal_wrapped(|ui| {
@@ -405,35 +610,59 @@ impl ItemsInspector {
                             Err(error) => self.status = Some(Err(format!("{error:#}"))),
                         }
                     }
-                    draw_item_fields(ui, scene, document, equipment_slots);
+                    let missing = document.draft.missing(project);
+                    if !missing.is_empty() && document.dirty() {
+                        ui.colored_label(ui.visuals().warn_fg_color, missing.join("\n"));
+                    }
+                    self.prefab_request |= draw_item_fields(ui, state, document);
                 });
             }
         });
-        save && self.save(root, equipment_slots)
+        save && self.save(project)
     }
 }
 
-fn draw_item_fields(
-    ui: &mut Ui,
-    scene: &Scene,
-    document: &mut ItemDocument,
-    equipment_slots: &[String],
-) {
+/// Returns true when the World prefab is to be made from the selection.
+fn draw_item_fields(ui: &mut Ui, state: &EditorState, document: &mut ItemDocument) -> bool {
+    let project = state.item_project();
+    let equipment_slots = project.equipment_slots;
     let before = document.draft.clone();
     let mut edit = Edit::default();
     if document.address.is_none() {
         text(ui, "Item ID", &mut document.draft.id, &mut edit);
     }
+    draw_texts(ui, &mut document.draft.texts, &mut edit);
     let definition = &mut document.draft.definition;
-    text(ui, "Name (Fluent key)", &mut definition.name, &mut edit);
-    text(
-        ui,
-        "Description (Fluent key)",
-        &mut definition.description,
-        &mut edit,
-    );
-    asset_text(ui, "Icon texture", &mut definition.icon, &mut edit);
     asset_text(ui, "World prefab", &mut definition.world, &mut edit);
+    let selected = state
+        .selected
+        .and_then(|uuid| state.scene().entity_by_uuid(uuid))
+        .map(|entity| {
+            state
+                .scene()
+                .component::<Tag>(entity)
+                .map(|tag| tag.0.clone())
+        });
+    let make = match &selected {
+        Some(Some(name)) => format!("Make from “{name}”…"),
+        _ => "Make from the Selected Object…".to_owned(),
+    };
+    let make_prefab = ui
+        .add_enabled(selected.is_some(), egui::Button::new(make))
+        .on_hover_text("Make a prefab from the object that is selected in the scene.")
+        .on_disabled_hover_text("Select an object in Hierarchy or Viewport first.")
+        .clicked();
+    asset_text(ui, "Icon texture", &mut definition.icon, &mut edit);
+    ui.collapsing("Localization Keys", |ui| {
+        ui.weak("Made from the item ID when empty.");
+        text(ui, "Name (Fluent key)", &mut definition.name, &mut edit);
+        text(
+            ui,
+            "Description (Fluent key)",
+            &mut definition.description,
+            &mut edit,
+        );
+    });
     ui.label("Maximum stack");
     edit.drag(&ui.add(DragValue::new(&mut definition.stack).range(1..=u32::MAX)));
     ui.label("Tags");
@@ -495,7 +724,10 @@ fn draw_item_fields(
                         remove_property = Some(key.clone());
                     }
                 });
-                if let Some(new) = script_props::draw_value(ui, scene, value, &mut edit) {
+                if let Some(new) = {
+                    let sources = state.scene();
+                    script_props::draw_value(ui, sources, value, &mut edit)
+                } {
                     *value = new;
                 }
             });
@@ -530,6 +762,37 @@ fn draw_item_fields(
     }
     if edit.finished || !edit.active {
         document.flush_edit();
+        if let Err(error) = document.follow_keys(project) {
+            tracing::error!(error = %format_args!("{error:#}"), "Could not read the item texts");
+        }
+    }
+    make_prefab
+}
+
+/// The name and the description in every language of the project.
+fn draw_texts(ui: &mut Ui, texts: &mut BTreeMap<String, Texts>, edit: &mut Edit) {
+    type Field = fn(&mut Texts) -> &mut String;
+    let fields: [(&str, usize, Field); 2] = [
+        ("Name", 1, |texts| &mut texts.name),
+        ("Description", 2, |texts| &mut texts.description),
+    ];
+    for (label, rows, field) in fields {
+        ui.label(label);
+        for (language, texts) in texts.iter_mut() {
+            ui.push_id((label, language), |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_sized([44.0, 18.0], egui::Label::new(language).truncate());
+                    let value = field(texts);
+                    let input = if rows == 1 {
+                        TextEdit::singleline(value)
+                    } else {
+                        TextEdit::multiline(value).desired_rows(rows)
+                    };
+                    let hint = format!("{label} in {language}");
+                    edit.text(&ui.add(input.hint_text(hint).desired_width(f32::INFINITY)));
+                });
+            });
+        }
     }
 }
 
@@ -682,7 +945,16 @@ pub(crate) fn generate_cli(project: &Project, item_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_scene::{SceneFile, SerializeContext};
+    use engine_scene::{Scene, SceneFile, SerializeContext};
+
+    /// A folder with assets and without translations.
+    fn plain<'a>(assets: &'a Path, equipment_slots: &'a [String]) -> ItemProject<'a> {
+        ItemProject {
+            assets,
+            equipment_slots,
+            project: None,
+        }
+    }
 
     fn project_fixture(root: &Path) -> Result<()> {
         fs::create_dir(root.join("items"))?;
@@ -708,11 +980,11 @@ mod tests {
         let root = directory.path();
         project_fixture(root)?;
         let mut inspector = ItemsInspector::default();
-        inspector.open(root, None);
+        inspector.open(plain(root, &[]), None);
         let doc = inspector.document.as_mut().context("new item draft")?;
         doc.draft.id = "coin".into();
         doc.draft.definition.world = "prefabs/coin.prefab.ron".into();
-        assert!(inspector.save(root, &[]));
+        assert!(inspector.save(plain(root, &[])));
         let path = root.join("items/coin.item.ron");
         let original = ItemDefinition::read(&path)?;
         assert_eq!(original.name, "item-coin-name");
@@ -734,20 +1006,116 @@ mod tests {
             1
         );
         inspector.history(true);
-        assert!(inspector.save(root, &[]));
+        assert!(inspector.save(plain(root, &[])));
         assert_eq!(ItemDefinition::read(&path)?.stack, 20);
 
         fs::write(&path, original.to_ron()?)?;
         let current = inspector.document.as_mut().context("existing item draft")?;
         current.draft.definition.description = "modified-description".into();
-        assert!(!inspector.save(root, &[]));
+        assert!(!inspector.save(plain(root, &[])));
         assert_eq!(ItemDefinition::read(&path)?, original);
 
         let mut other = ItemDocument::new(None, None);
         other.draft.id = "coin".into();
         other.draft.definition.world = "prefabs/coin.prefab.ron".into();
-        assert!(other.save(root, &[]).is_err());
+        assert!(other.save(plain(root, &[])).is_err());
         assert_eq!(ItemDefinition::read(&path)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn the_texts_of_every_language_are_saved_with_the_item() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let project = Project::create(directory.path().join("игра"), "Gate", Some("gate"))?;
+        project_fixture(project.assets_root())?;
+        let files = ItemProject {
+            assets: project.assets_root(),
+            equipment_slots: &[],
+            project: Some(&project),
+        };
+        let locales = project.root().join("locales");
+        let manual = fs::read_to_string(locales.join("ru/main.ftl"))?
+            + "# Старый текст\nitem-coin-name = Грош\n\n# Конец";
+        fs::write(locales.join("ru/main.ftl"), &manual)?;
+
+        let mut inspector = ItemsInspector::default();
+        inspector.open(files, None);
+        assert!(!inspector.save(files));
+        let error = |inspector: &ItemsInspector| match &inspector.status {
+            Some(Err(error)) => error.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(
+            error(&inspector),
+            "Enter an item ID. Choose the World prefab or make it from the selected object."
+        );
+        let doc = inspector.document.as_mut().context("a new item")?;
+        assert_eq!(doc.draft.texts.keys().collect::<Vec<_>>(), ["en", "ru"]);
+        doc.draft.id = "coin".into();
+        inspector.set_world_prefab("prefabs/gone.prefab.ron".into());
+        assert!(!inspector.save(files));
+        assert!(error(&inspector).contains("prefabs/gone.prefab.ron does not exist"));
+        inspector.set_world_prefab("prefabs/coin.prefab.ron".into());
+        let doc = inspector.document.as_mut().context("a new item")?;
+        let texts = |name: &str, description: &str| Texts {
+            name: name.into(),
+            description: description.into(),
+        };
+        doc.draft
+            .texts
+            .insert("en".into(), texts("Coin", "Old.\nHeavy."));
+        doc.draft.texts.insert("ru".into(), texts("Монета", ""));
+        assert!(inspector.save(files));
+        assert!(matches!(
+            &inspector.status,
+            Some(Ok(status)) if status.contains("without a text: ru description")
+        ));
+        // The hand-written file has another text and nothing else changed.
+        assert_eq!(
+            fs::read_to_string(locales.join("ru/main.ftl"))?,
+            manual.replace("Грош", "Монета")
+        );
+        assert_eq!(
+            fs::read_to_string(locales.join("en/items.ftl"))?,
+            "item-coin-name = Coin\nitem-coin-description =\n    Old.\n    Heavy.\n"
+        );
+        assert!(!locales.join("ru/items.ftl").exists());
+
+        // Opened again, the texts are there; an edit is one Undo step.
+        let mut inspector = ItemsInspector::default();
+        inspector.open(files, Some("items/coin.item.ron".parse()?));
+        let doc = inspector.document.as_mut().context("the item")?;
+        assert_eq!(doc.draft.texts["en"], texts("Coin", "Old.\nHeavy."));
+        assert!(!doc.dirty());
+        doc.editing = Some(doc.draft.clone());
+        doc.draft
+            .texts
+            .insert("ru".into(), texts("Монета", "Старая."));
+        doc.flush_edit();
+        assert!(doc.dirty());
+        inspector.history(false);
+        assert!(!inspector.is_dirty());
+        inspector.history(true);
+
+        // Another program changed the text meanwhile: nothing is lost.
+        let other = "item-coin-description = Чужое\n";
+        fs::write(locales.join("ru/items.ftl"), other)?;
+        let doc = inspector.document.as_mut().context("the item")?;
+        doc.on_disk.insert("ru".into(), texts("Монета", "Было"));
+        assert!(!inspector.save(files));
+        assert!(error(&inspector).contains("changed on the disk"));
+        assert_eq!(fs::read_to_string(locales.join("ru/items.ftl"))?, other);
+        fs::remove_file(locales.join("ru/items.ftl"))?;
+        let doc = inspector.document.as_mut().context("the item")?;
+        doc.on_disk.insert("ru".into(), texts("Монета", ""));
+        assert!(inspector.save(files));
+
+        // Another key brings its own texts.
+        let doc = inspector.document.as_mut().context("the item")?;
+        doc.draft.definition.name = "project-welcome".into();
+        doc.follow_keys(files)?;
+        assert_eq!(doc.draft.texts["en"].name, "Welcome!");
+        assert_eq!(doc.draft.texts["en"].description, "Old.\nHeavy.");
         Ok(())
     }
 
@@ -760,7 +1128,7 @@ mod tests {
         doc.draft.id = "coin".into();
         doc.draft.definition.world = "prefabs/coin.prefab.ron".into();
         let slots = ["hand_right".to_owned()];
-        doc.save(root, &slots)?;
+        doc.save(plain(root, &slots))?;
 
         let before = doc.draft.clone();
         let equip = ItemEquip {
@@ -781,7 +1149,7 @@ mod tests {
 
         let target = root.join("items/coin.item.ron");
         let previous = fs::read(&target)?;
-        assert!(doc.save(root, &[]).is_err());
+        assert!(doc.save(plain(root, &[])).is_err());
         assert_eq!(fs::read(&target)?, previous);
 
         doc.draft
@@ -790,10 +1158,10 @@ mod tests {
             .as_mut()
             .context("equip draft")?
             .model = "prefabs/missing.prefab.ron".into();
-        assert!(doc.save(root, &slots).is_err());
+        assert!(doc.save(plain(root, &slots)).is_err());
         assert_eq!(fs::read(&target)?, previous);
         doc.draft.definition.equip = Some(equip.clone());
-        doc.save(root, &slots)?;
+        doc.save(plain(root, &slots))?;
         assert_eq!(ItemDefinition::read(&target)?.equip, Some(equip));
         Ok(())
     }

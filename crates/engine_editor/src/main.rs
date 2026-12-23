@@ -10,6 +10,7 @@ mod dialogue;
 mod dock;
 mod document_files;
 mod export;
+mod fluent;
 #[path = "../../shared/game_camera.rs"]
 mod game_camera;
 #[path = "../../shared/game_input.rs"]

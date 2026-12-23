@@ -751,7 +751,7 @@ impl Viewer<'_> {
         if self.editor.mode() != EditorMode::Edit {
             return;
         }
-        self.editor.items.open(self.editor.assets.root(), address);
+        self.editor.open_item(address);
         self.focus_item = true;
     }
 
@@ -1751,7 +1751,7 @@ mod tests {
         assert_eq!(fs::read(other_path)?, other_bytes);
         assert!(!temp.path().join("assets").exists());
 
-        state.items.open(state.assets.root(), None);
+        state.open_item(None);
         assert!(dock.prepare_project_change(&mut state)?);
         Ok(())
     }
@@ -1883,9 +1883,7 @@ mod tests {
         dock.dialogue.open(&project, dialogue_address);
         let mut state = EditorState::open_project(project, LogBuffer::new(8))?;
         state.create_entity(None, Some(crate::state::Primitive::Cube))?;
-        state
-            .items
-            .open(&root, Some("items/coin.item.ron".parse()?));
+        state.open_item(Some("items/coin.item.ron".parse()?));
 
         let ctx = egui::Context::default();
         let mac = Modifiers::MAC_CMD | Modifiers::COMMAND;
@@ -2351,8 +2349,7 @@ mod tests {
         assert!(!screen.shows("Save Item"));
         screen.click_text("Item")?;
         assert!(screen.state.selected == cube && !screen.shows("Save Item"));
-        let root = screen.state.assets.root().to_owned();
-        screen.state.items.open(&root, None);
+        screen.state.open_item(None);
         assert!(screen.shows("Save Item") && screen.shows("Position (m)"));
 
         screen.click_text("Add Tag")?;
@@ -2371,6 +2368,41 @@ mod tests {
         screen.step(vec![undo()]);
         assert_eq!(screen.state.scene().entity_count(), 0);
         assert!(screen.state.items.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn a_world_prefab_is_made_from_the_selected_object_inside_the_item_tab() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path().join("game"), "Gate", Some("gate"))?;
+        let mut state =
+            EditorState::open_project(project, engine_core::logging::LogBuffer::new(64))?;
+        state.create_entity(None, Some(crate::state::Primitive::Cube))?;
+        let cube = state.selected.context("a cube")?;
+        state.rename_entity(cube, "Coin".into())?;
+        state.finish_edit()?;
+        state.open_item(None);
+        let mut screen = Screen::new(state);
+        screen.click_text("Item")?;
+        assert!(screen.shows("Name in en") && screen.shows("Description in ru"));
+        for prefab in ["first", "instance"] {
+            screen.click_text("Make from “Coin”…")?;
+            if prefab == "first" {
+                assert!(screen.shows("Create Prefab"));
+                // The button of the dialog, not the menu of the same name.
+                let (_, texts) = screen.step(vec![]);
+                let create = texts.into_iter().rfind(|(text, _)| text == "Create");
+                screen.click(create.context("the button")?.1);
+            }
+            assert!(!screen.shows("Create Prefab"));
+            // The tab is still in front and has the path.
+            assert!(screen.shows("prefabs/Coin.prefab.ron") && screen.shows("Save Item"));
+            screen.state.items.set_world_prefab(String::new());
+        }
+        let root = screen.state.assets.root().to_owned();
+        assert!(root.join("prefabs/Coin.prefab.ron").is_file());
         Ok(())
     }
 

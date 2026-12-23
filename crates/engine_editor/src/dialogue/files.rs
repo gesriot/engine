@@ -4,12 +4,15 @@ use std::{
     path::PathBuf,
 };
 
-use crate::document_files::{contained_file, write_set};
+use crate::{
+    document_files::{contained_file, write_set},
+    fluent,
+};
 use anyhow::{Context, Result, bail, ensure};
 use engine_assets::AssetPath;
 use engine_gameplay::DialogueGraph;
 use engine_project::Project;
-use fluent_syntax::{ast, parser, serializer};
+use fluent_syntax::{ast, parser};
 
 pub(super) type Translations = BTreeMap<String, BTreeMap<String, String>>;
 
@@ -164,25 +167,11 @@ pub(super) fn save(
 
 fn parse_ftl(source: &str) -> Result<BTreeMap<String, String>> {
     let source = source.replace("\r\n", "\n");
-    let ast = parser::parse_runtime(source.as_str()).map_err(|(_, problems)| {
-        let lines = problems
-            .iter()
-            .map(|error| {
-                let at = error.pos.start.min(source.len());
-                let line = source.as_bytes()[..at]
-                    .iter()
-                    .filter(|&&c| c == b'\n')
-                    .count()
-                    + 1;
-                format!("line {line}: {}", error.kind)
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        anyhow::anyhow!("{lines}")
-    })?;
+    let ast = parser::parse_runtime(source.as_str())
+        .map_err(|(_, problems)| fluent::problems(&source, &problems))?;
     let mut texts = BTreeMap::new();
     for entry in ast.body {
-        let ast::Entry::Message(message) = &entry else {
+        let ast::Entry::Message(message) = entry else {
             bail!("managed dialogue FTL accepts message values only");
         };
         let key = message.id.name;
@@ -190,23 +179,7 @@ fn parse_ftl(source: &str) -> Result<BTreeMap<String, String>> {
             message.attributes.is_empty() && message.value.is_some(),
             "expected one message value without attributes for {key}"
         );
-        // Use Fluent's canonical pattern writer so a nested selector, term
-        // reference, or placeable stays valid when edited as plain FTL text.
-        let rendered = serializer::serialize(&ast::Resource { body: vec![entry] });
-        let pattern = rendered
-            .strip_prefix(key)
-            .and_then(|text| text.strip_prefix(" ="))
-            .context("missing message header in normalized FTL")?
-            .trim_end_matches('\n');
-        let pattern = if let Some(lines) = pattern.strip_prefix('\n') {
-            lines
-                .lines()
-                .map(|line| line.strip_prefix("    ").unwrap_or(line))
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            pattern.trim_start_matches(' ').to_owned()
-        };
+        let pattern = fluent::message_text(message)?;
         ensure!(
             texts.insert(key.to_owned(), pattern).is_none(),
             "duplicate Fluent key {key}"
@@ -219,18 +192,7 @@ fn format_ftl(values: &BTreeMap<String, String>) -> String {
     let mut result = String::from("## Managed by the dialogue editor.\n\n");
     use std::fmt::Write as _;
     for (key, text) in values.iter().filter(|(_, text)| !text.trim().is_empty()) {
-        if text.contains('\n') {
-            let _ = writeln!(result, "{key} =");
-            for line in text.lines() {
-                if line.is_empty() {
-                    result.push('\n');
-                } else {
-                    let _ = writeln!(result, "    {line}");
-                }
-            }
-        } else {
-            let _ = writeln!(result, "{key} = {text}");
-        }
+        let _ = writeln!(result, "{key} ={}", fluent::format_value(text));
         result.push('\n');
     }
     result

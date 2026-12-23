@@ -284,14 +284,11 @@ pub(crate) fn show_item(ui: &mut Ui, state: &mut EditorState) {
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             let mut items = std::mem::take(&mut state.items);
-            let saved = items.show(
-                ui,
-                state.assets.root(),
-                state.scene(),
-                state.mode(),
-                state.equipment_slots(),
-            );
+            let saved = items.show(ui, state);
             state.items = items;
+            if state.items.take_prefab_request() {
+                state.queue_document(crate::toolbar::Action::CreateItemPrefab);
+            }
             if saved {
                 state.asset_browser.refresh();
             }

@@ -63,6 +63,8 @@ pub(crate) enum Action {
     SaveAs,
     Load(AssetPath),
     CreatePrefab(Uuid),
+    /// The World prefab of the open item, from the selected object.
+    CreateItemPrefab,
     CreateEntity(Option<Primitive>),
     CreateTerrain,
     NewFile(NewFile),
@@ -96,6 +98,7 @@ enum Dialog {
     },
     CreatePrefab {
         entity: Uuid,
+        for_item: bool,
         input: String,
         error: Option<String>,
     },
@@ -408,6 +411,7 @@ impl Toolbar {
             }
             Dialog::CreatePrefab {
                 entity,
+                for_item,
                 mut input,
                 mut error,
             } => {
@@ -433,8 +437,13 @@ impl Toolbar {
                     match input
                         .parse::<AssetPath>()
                         .map_err(anyhow::Error::from)
-                        .and_then(|path| state.create_prefab(entity, path))
-                    {
+                        .and_then(|path| {
+                            state.create_prefab(entity, path.clone())?;
+                            if for_item {
+                                state.items.set_world_prefab(path.to_string());
+                            }
+                            Ok(())
+                        }) {
                         Ok(()) => return,
                         Err(failure) => {
                             tracing::error!(error = %failure, "Could not create prefab");
@@ -446,6 +455,7 @@ impl Toolbar {
                 }
                 self.dialog = Some(Dialog::CreatePrefab {
                     entity,
+                    for_item,
                     input,
                     error,
                 });
@@ -478,9 +488,31 @@ impl Toolbar {
                 state.finish_edit()?;
                 self.dialog = Some(Dialog::CreatePrefab {
                     entity,
+                    for_item: false,
                     input: state.default_prefab_path(entity)?,
                     error: None,
                 });
+                Ok(())
+            }
+            Action::CreateItemPrefab => {
+                state.finish_edit()?;
+                let entity = state.selected.context("no object is selected")?;
+                // An instance already has the prefab that the item needs.
+                let instance = state
+                    .scene()
+                    .prefab_node(state.resolve(entity)?)
+                    .and_then(|node| state.scene().prefab_instance(node.root_uuid))
+                    .map(|instance| instance.path.to_string());
+                if let Some(path) = instance {
+                    state.items.set_world_prefab(path);
+                } else {
+                    self.dialog = Some(Dialog::CreatePrefab {
+                        entity,
+                        for_item: true,
+                        input: state.default_prefab_path(entity)?,
+                        error: None,
+                    });
+                }
                 Ok(())
             }
             Action::NewFile(file) => {
