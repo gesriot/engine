@@ -142,13 +142,7 @@ impl Toolbar {
             }
             Replacement::New => state.new_scene()?,
             Replacement::Load(address) => {
-                let source = disk_path(state.asset_browser.root(), &address, true)?;
-                let file = if prefab_editor::is_prefab(&address) {
-                    PrefabAsset::read(&source)?.into_scene_file()
-                } else {
-                    SceneFile::read(&source)?
-                };
-                state.load_scene(address, file)?;
+                open_document(state, &address).with_context(|| format!("opening {address}"))?;
             }
         }
         self.opened_scene = true;
@@ -244,7 +238,7 @@ impl Toolbar {
         if let Some(action) = action
             && let Err(error) = self.act(state, action)
         {
-            tracing::error!(%error, "Toolbar action failed");
+            tracing::error!(error = %format_args!("{error:#}"), "Toolbar action failed");
         }
 
         let Some(dialog) = self.dialog.take() else {
@@ -670,6 +664,16 @@ pub(crate) fn mode_color(mode: EditorMode) -> Option<egui::Color32> {
     }
 }
 
+fn open_document(state: &mut EditorState, address: &AssetPath) -> Result<()> {
+    let source = disk_path(state.asset_browser.root(), address, true)?;
+    let file = if prefab_editor::is_prefab(address) {
+        PrefabAsset::read(&source)?.into_scene_file()
+    } else {
+        SceneFile::read(&source)?
+    };
+    state.load_scene(address.clone(), file)
+}
+
 fn save(state: &mut EditorState, address: AssetPath) -> Result<()> {
     let target = disk_path(state.asset_browser.root(), &address, false)?;
     state.save_scene(address, &target)
@@ -811,6 +815,27 @@ mod tests {
             })
         ));
         assert_eq!(state.scene().roots().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_scene_that_does_not_open_is_named() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = engine_project::Project::create(temp.path(), "Broken", None)?;
+        fs::write(
+            project.assets_root().join("scenes/broken.ron"),
+            "(version:1, entities:[ (uuid: \"bad",
+        )?;
+        let mut state =
+            EditorState::open_project(project, engine_core::logging::LogBuffer::new(8))?;
+        let before = state.scene_path().cloned();
+        let error = Toolbar::default()
+            .act(&mut state, Action::Load("scenes/broken.ron".parse()?))
+            .expect_err("the file is broken");
+        let text = format!("{error:#}");
+        assert!(text.contains("scenes/broken.ron"), "{text}");
+        assert!(text.contains("Expected end of string"), "{text}");
+        assert_eq!(state.scene_path().cloned(), before);
         Ok(())
     }
 
