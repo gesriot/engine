@@ -50,6 +50,22 @@ pub(crate) fn contained_file(root: &Path, relative: &Path, create: bool) -> Resu
     Ok(file)
 }
 
+/// Write a file that is not there yet. Returns false, and leaves the contents
+/// alone, when it is.
+pub(crate) fn create_file(root: &Path, relative: &Path, contents: &[u8]) -> Result<bool> {
+    let path = contained_file(root, relative, true)?;
+    let folder = path.parent().context("missing file directory")?;
+    let mut file = NamedTempFile::new_in(folder)
+        .with_context(|| format!("creating a file in {}", folder.display()))?;
+    file.write_all(contents)?;
+    file.as_file().sync_all()?;
+    match file.persist_noclobber(&path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.error).with_context(|| format!("creating {}", path.display())),
+    }
+}
+
 struct Staged {
     path: PathBuf,
     replacement: NamedTempFile,

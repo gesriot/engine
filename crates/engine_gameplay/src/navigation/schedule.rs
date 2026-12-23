@@ -34,6 +34,10 @@ struct Entry {
     activity: String,
 }
 
+fn time(at: u16) -> String {
+    format!("{:02}:{:02}", at / 60, at % 60)
+}
+
 impl Schedule {
     pub fn from_ron(source: &str) -> Result<Self, NavigationError> {
         let document = ron::from_str::<Document>(source)?;
@@ -43,37 +47,62 @@ impl Schedule {
                 document.version
             )));
         }
-        if document.entries.is_empty() {
-            return Err(NavigationError::Invalid("no entries".into()));
-        }
         let mut entries = Vec::with_capacity(document.entries.len());
         for entry in document.entries {
             let at = parse_time_of_day(&entry.at).ok_or_else(|| {
                 NavigationError::Invalid(format!("invalid time {:?}; expected HH:MM", entry.at))
             })?;
-            if entry.point.trim().is_empty() {
-                return Err(NavigationError::Invalid(format!(
-                    "entry {} has an empty point name",
-                    entry.at
-                )));
-            }
             entries.push(ScheduleEntry {
                 at,
                 point: entry.point,
                 activity: entry.activity,
             });
         }
+        Self::new(entries)
+    }
+
+    pub fn new(mut entries: Vec<ScheduleEntry>) -> Result<Self, NavigationError> {
+        if entries.is_empty() {
+            return Err(NavigationError::Invalid("no entries".into()));
+        }
+        for entry in &entries {
+            if entry.at >= 24 * 60 {
+                return Err(NavigationError::Invalid("a time is past 23:59".into()));
+            }
+            if entry.point.trim().is_empty() {
+                return Err(NavigationError::Invalid(format!(
+                    "entry {} has an empty point name",
+                    time(entry.at)
+                )));
+            }
+        }
         // Indices persisted in slots use chronological order, not file order.
         entries.sort_unstable_by_key(|entry| entry.at);
         if let Some(pair) = entries.windows(2).find(|pair| pair[0].at == pair[1].at) {
-            let at = pair[0].at;
             return Err(NavigationError::Invalid(format!(
-                "duplicate entry at {:02}:{:02}",
-                at / 60,
-                at % 60
+                "duplicate entry at {}",
+                time(pair[0].at)
             )));
         }
         Ok(Self { entries })
+    }
+
+    /// One entry in a line, as in the files written by hand.
+    pub fn to_ron(&self) -> Result<String, NavigationError> {
+        let mut text = String::from("(\n    version: 1,\n    entries: [\n");
+        for entry in &self.entries {
+            let string = |text: &str| {
+                ron::to_string(text).map_err(|error| NavigationError::Invalid(error.to_string()))
+            };
+            text.push_str(&format!(
+                "        (at: \"{}\", point: {}, activity: {}),\n",
+                time(entry.at),
+                string(&entry.point)?,
+                string(&entry.activity)?
+            ));
+        }
+        text.push_str("    ],\n)\n");
+        Ok(text)
     }
 
     pub fn read(assets_root: &Path, text_path: &str) -> Result<Self, NavigationError> {
@@ -167,6 +196,36 @@ mod tests {
             let error = Schedule::from_ron(ron).expect_err("invalid schedule");
             assert!(error.to_string().contains(message), "{error}");
         }
+    }
+
+    #[test]
+    fn a_schedule_is_written_in_the_form_of_the_files_made_by_hand() -> Result<()> {
+        let source =
+            include_str!("../../../../examples/village/assets/schedules/miller.schedule.ron");
+        let source = source.replace("\r\n", "\n");
+        let schedule = Schedule::from_ron(&source)?;
+        assert_eq!(schedule.to_ron()?, source);
+
+        let entry = |at, point: &str, activity: &str| ScheduleEntry {
+            at,
+            point: point.into(),
+            activity: activity.into(),
+        };
+        let odd = Schedule::new(vec![
+            entry(1200, "дом \\ \"x\"", ""),
+            entry(480, "well", "say \"hi\""),
+        ])?;
+        assert_eq!(odd.entries()[0].at, 480);
+        assert_eq!(Schedule::from_ron(&odd.to_ron()?)?, odd);
+        for wrong in [
+            vec![],
+            vec![entry(1440, "well", "")],
+            vec![entry(1, " ", "")],
+            vec![entry(1, "well", ""), entry(1, "mill", "")],
+        ] {
+            assert!(Schedule::new(wrong).is_err());
+        }
+        Ok(())
     }
 
     #[test]

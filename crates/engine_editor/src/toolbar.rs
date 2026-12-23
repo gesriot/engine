@@ -12,6 +12,7 @@ use engine_scene::{PrefabAsset, SceneFile, Uuid};
 
 use crate::{
     export::ExportDialog,
+    new_file::NewFile,
     prefab_editor,
     state::{EditorMode, EditorState, Primitive},
 };
@@ -64,6 +65,7 @@ pub(crate) enum Action {
     CreatePrefab(Uuid),
     CreateEntity(Option<Primitive>),
     CreateTerrain,
+    NewFile(NewFile),
     Undo,
     Redo,
     Play,
@@ -97,6 +99,7 @@ enum Dialog {
         input: String,
         error: Option<String>,
     },
+    NewFile(NewFile),
 }
 
 impl Toolbar {
@@ -447,6 +450,11 @@ impl Toolbar {
                     error,
                 });
             }
+            Dialog::NewFile(mut file) => {
+                if file.show(ctx, state) {
+                    self.dialog = Some(Dialog::NewFile(file));
+                }
+            }
         }
     }
 
@@ -473,6 +481,11 @@ impl Toolbar {
                     input: state.default_prefab_path(entity)?,
                     error: None,
                 });
+                Ok(())
+            }
+            Action::NewFile(file) => {
+                state.finish_edit()?;
+                self.dialog = Some(Dialog::NewFile(file));
                 Ok(())
             }
             Action::Save => self.save_scene(state),

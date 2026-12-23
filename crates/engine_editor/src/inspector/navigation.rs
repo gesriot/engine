@@ -5,6 +5,7 @@ use engine_scene::{Resident, Uuid, Waypoint};
 
 use crate::{
     asset_browser::AssetDrag,
+    new_file::FileKind,
     state::{EditorMode, EditorState},
 };
 
@@ -79,8 +80,15 @@ pub(super) fn draw_resident(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
             if !valid_schedule(draft) {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    "Choose an asset ending in .schedule.ron.",
+                    if draft.is_empty() {
+                        "Choose a schedule or make a new one."
+                    } else {
+                        "Choose an asset ending in .schedule.ron."
+                    },
                 );
+            }
+            if ui.button("New Schedule…").clicked() {
+                state.queue_new_file(FileKind::Schedule, uuid);
             }
             ui.horizontal(|ui| {
                 ui.label("Walk speed");

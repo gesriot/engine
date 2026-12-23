@@ -25,6 +25,7 @@ use crate::{
     inspector,
     layout::Panels,
     navigation_view::NavigationView,
+    new_file::NewFile,
     state::{EditorMode, EditorState},
     stats::StatsPanel,
     terrain::{self, BrushViewport},
@@ -783,7 +784,19 @@ impl Viewer<'_> {
             }
             AssetAction::OpenItem(address) => return self.open_item(Some(address)),
             AssetAction::NewItem => return self.open_item(None),
+            AssetAction::NewFile(kind, folder) => {
+                let file = NewFile::new(kind, &folder, None);
+                self.editor
+                    .queue_document(crate::toolbar::Action::NewFile(file));
+                return;
+            }
             AssetAction::OpenFile(path) => return open_in_system(&path),
+            AssetAction::ShowInFolder(path) => {
+                if let Err(error) = engine_launch::show_in_folder(&path) {
+                    tracing::error!(path = %path.display(), %error, "Could not show the folder");
+                }
+                return;
+            }
             AssetAction::OpenBlueprint(path) => OpenRequest::Existing(path),
             AssetAction::NewBlueprint => OpenRequest::New,
         };
@@ -2356,6 +2369,45 @@ mod tests {
         screen.step(vec![undo()]);
         assert_eq!(screen.state.scene().entity_count(), 0);
         assert!(screen.state.items.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_script_and_a_new_schedule_are_named_in_a_dialog() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+
+        let temp = tempfile::tempdir()?;
+        let project = Project::create(temp.path().join("game"), "Gate", Some("gate"))?;
+        let mut state =
+            EditorState::open_project(project, engine_core::logging::LogBuffer::new(64))?;
+        state.create_entity(None, None)?;
+        let guard = state.selected.context("a guard")?;
+        state.add_component(guard, "ScriptComponent")?;
+        state.add_component(guard, "Resident")?;
+        let root = state.assets.root().to_owned();
+        state.save_scene("scenes/main.ron".parse()?, &root.join("scenes/main.ron"))?;
+        let mut screen = Screen::new(state);
+        let enter = |pressed| Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        screen.step(vec![]);
+        for (button, name) in [("New Script…", "guard"), ("New Schedule…", "day")] {
+            screen.click_text(button)?;
+            assert!(screen.shows(button.trim_end_matches('…')));
+            // Nothing is made without a name.
+            screen.step(vec![enter(true)]);
+            screen.step(vec![enter(false)]);
+            screen.step(vec![Event::Text(name.into())]);
+            screen.step(vec![enter(true)]);
+            screen.step(vec![enter(false)]);
+            assert!(!screen.shows(button.trim_end_matches('…')), "{button}");
+        }
+        assert!(root.join("scripts/guard.luau").is_file());
+        assert!(root.join("schedules/day.schedule.ron").is_file());
         Ok(())
     }
 

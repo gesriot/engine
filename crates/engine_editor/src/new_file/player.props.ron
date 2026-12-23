@@ -1,0 +1,7 @@
+{
+    "camera": Entity(None),
+    "speed": Number(4.0),
+    "jump_speed": Number(5.5),
+    // Falling below this height brings the player back.
+    "lowest": Number(-20.0),
+}

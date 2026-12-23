@@ -173,6 +173,12 @@ impl EditorState {
         }
     }
 
+    /// Ask for the name of a file that this object gets.
+    pub(crate) fn queue_new_file(&mut self, kind: crate::new_file::FileKind, owner: Uuid) {
+        let file = crate::new_file::NewFile::new(kind, Path::new(""), Some(owner));
+        self.queue_document(toolbar::Action::NewFile(file));
+    }
+
     pub(crate) fn mode(&self) -> EditorMode {
         match &self.runtime {
             None => EditorMode::Edit,

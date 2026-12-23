@@ -11,7 +11,9 @@ use engine_assets::{AnimationClip, AssetError, AssetPath, AssetServer, GltfModel
 use crate::{
     blueprint, dialogue,
     hierarchy::{HierarchyDrag, Row, tree_row},
-    inspector, prefab_editor,
+    inspector,
+    new_file::FileKind,
+    prefab_editor,
 };
 
 // Two lines of a name fit in the bottom panel of a 1366x768 window.
@@ -27,8 +29,11 @@ pub(crate) enum AssetAction {
     NewDialogue,
     OpenItem(AssetPath),
     NewItem,
+    /// A script or a schedule in this folder.
+    NewFile(FileKind, PathBuf),
     /// Hand a text file over to the program the system has for it.
     OpenFile(PathBuf),
+    ShowInFolder(PathBuf),
 }
 
 /// A non-glTF Asset Browser row. glTF still uses the Hierarchy import
@@ -54,6 +59,7 @@ enum AssetKind {
     Dialogue,
     Blueprint,
     Item,
+    Schedule,
     Model,
     Script,
     Audio,
@@ -77,6 +83,9 @@ impl AssetKind {
         if inspector::items::is_item(address) {
             return Self::Item;
         }
+        if path.ends_with(".schedule.ron") {
+            return Self::Schedule;
+        }
         let extension = Path::new(&path)
             .extension()
             .and_then(|extension| extension.to_str())
@@ -99,6 +108,7 @@ impl AssetKind {
             Self::Dialogue => "Dialogue",
             Self::Blueprint => "Blueprint",
             Self::Item => "Item",
+            Self::Schedule => "Schedule",
             Self::Model => "Model",
             Self::Script => "Script",
             Self::Audio => "Sound",
@@ -115,6 +125,7 @@ impl AssetKind {
             Self::Dialogue => &[".dialogue.ron"],
             Self::Blueprint => &[".bp.ron"],
             Self::Item => &[".item.ron"],
+            Self::Schedule => &[".schedule.ron"],
             Self::Model => &[".glb", ".gltf"],
             Self::Script => &[".luau"],
             Self::Audio | Self::Image | Self::Data => &[],
@@ -132,6 +143,7 @@ impl AssetKind {
             Self::Dialogue => ("💬", [150, 206, 190]),
             Self::Blueprint => ("🔀", [176, 156, 236]),
             Self::Item => ("🎒", [226, 164, 120]),
+            Self::Schedule => ("🕒", [206, 190, 140]),
             Self::Model => ("◻", [170, 176, 184]),
             Self::Script => ("📜", [140, 200, 120]),
             Self::Audio => ("🔊", [232, 128, 160]),
@@ -149,7 +161,9 @@ impl AssetKind {
             Self::Blueprint => Some(AssetAction::OpenBlueprint(path.clone())),
             Self::Item => Some(AssetAction::OpenItem(path.clone())),
             // The browser lists no other data than .ron, which is text.
-            Self::Script | Self::Data => Some(AssetAction::OpenFile(root.join(path.to_string()))),
+            Self::Script | Self::Schedule | Self::Data => {
+                Some(AssetAction::OpenFile(root.join(path.to_string())))
+            }
             Self::Model | Self::Audio | Self::Image => None,
         }
     }
@@ -220,6 +234,15 @@ impl AssetBrowser {
         self.selected.as_ref()
     }
 
+    /// List a file that was just made and select it.
+    pub(crate) fn reveal(&mut self, address: AssetPath) {
+        let folder = Path::new(&address.to_string())
+            .parent()
+            .map_or_else(PathBuf::new, Path::to_owned);
+        self.enter(folder);
+        self.selected = Some(address);
+    }
+
     /// Asset names can be long and folders deep, so this tab scrolls its
     /// folder tree and its contents separately.
     pub(crate) fn show(
@@ -231,7 +254,7 @@ impl AssetBrowser {
         let mut action = None;
         let mut next_directory = None;
         ui.horizontal(|ui| {
-            ui.menu_button("+ Create", |ui| action = create_menu(ui));
+            ui.menu_button("+ Create", |ui| action = create_menu(ui, &self.directory));
             ui.separator();
             next_directory = self.breadcrumbs(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -249,7 +272,7 @@ impl AssetBrowser {
                 egui::ScrollArea::both()
                     .auto_shrink([false; 2])
                     .show(ui, |ui| {
-                        if let Some(folder) = self.folder_tree(ui) {
+                        if let Some(folder) = self.folder_tree(ui, &mut action) {
                             next_directory = Some(folder);
                         }
                     });
@@ -271,10 +294,13 @@ impl AssetBrowser {
                         self.selected_folder = None;
                     }
                     empty.context_menu(|ui| {
-                        if let Some(chosen) = create_menu(ui) {
+                        if let Some(chosen) = create_menu(ui, &self.directory) {
                             action = Some(chosen);
                         }
                         ui.separator();
+                        if let Some(chosen) = show_in_folder(ui, &self.root.join(&self.directory)) {
+                            action = Some(chosen);
+                        }
                         if ui.button("Refresh").clicked() {
                             next_directory = Some(self.directory.clone());
                             ui.close();
@@ -327,7 +353,7 @@ impl AssetBrowser {
         next
     }
 
-    fn folder_tree(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+    fn folder_tree(&mut self, ui: &mut Ui, action: &mut Option<AssetAction>) -> Option<PathBuf> {
         let mut next = None;
         let root = self.root.file_name().map_or_else(
             || "assets".to_owned(),
@@ -378,6 +404,11 @@ impl AssetBrowser {
             } else if response.clicked() {
                 next = Some(folder.clone());
             }
+            response.context_menu(|ui| {
+                if let Some(chosen) = show_in_folder(ui, &self.root.join(folder)) {
+                    *action = Some(chosen);
+                }
+            });
         }
         next
     }
@@ -431,6 +462,15 @@ impl AssetBrowser {
                             self.selected_folder = Some(folder.clone());
                             self.selected = None;
                         }
+                        response.context_menu(|ui| {
+                            if ui.button("Open").clicked() {
+                                *next_directory = Some(folder.clone());
+                                ui.close();
+                            }
+                            if let Some(chosen) = show_in_folder(ui, &self.root.join(folder)) {
+                                action = Some(chosen);
+                            }
+                        });
                     }
                     EntryKind::File(path, kind) => {
                         let selected = self.selected.as_ref() == Some(path);
@@ -472,6 +512,10 @@ impl AssetBrowser {
                             if ui.button("Copy Path").clicked() {
                                 ui.ctx().copy_text(path.to_string());
                                 ui.close();
+                            }
+                            let file = self.root.join(path.to_string());
+                            if let Some(chosen) = show_in_folder(ui, &file) {
+                                action = Some(chosen);
                             }
                         });
                     }
@@ -577,12 +621,28 @@ impl AssetBrowser {
 
 const FOLDER_COLOR: Color32 = Color32::from_rgb(222, 190, 116);
 
-fn create_menu(ui: &mut Ui) -> Option<AssetAction> {
+fn show_in_folder(ui: &mut Ui, path: &Path) -> Option<AssetAction> {
+    let clicked = ui.button("Show in Folder").clicked();
+    clicked.then(|| {
+        ui.close();
+        AssetAction::ShowInFolder(path.to_owned())
+    })
+}
+
+fn create_menu(ui: &mut Ui, folder: &Path) -> Option<AssetAction> {
     let mut action = None;
     for (label, create) in [
         ("Dialogue", AssetAction::NewDialogue),
         ("Blueprint", AssetAction::NewBlueprint),
         ("Item", AssetAction::NewItem),
+        (
+            "Script",
+            AssetAction::NewFile(FileKind::Script, folder.to_owned()),
+        ),
+        (
+            "Schedule",
+            AssetAction::NewFile(FileKind::Schedule, folder.to_owned()),
+        ),
     ] {
         if ui.button(label).clicked() {
             action = Some(create);

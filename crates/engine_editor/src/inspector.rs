@@ -1395,6 +1395,13 @@ fn draw_script(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<Edit>
     if changed {
         script.path.clone_from(&field.2);
     }
+    let editing = state.mode() == crate::state::EditorMode::Edit;
+    if ui
+        .add_enabled(editing, egui::Button::new("New Script…"))
+        .clicked()
+    {
+        state.queue_new_file(crate::new_file::FileKind::Script, uuid);
+    }
 
     // Load only the selected script's schema, at a limited rate. Edit mode
     // has no VM, so an external edit is visible in the Inspector there too.
