@@ -400,7 +400,7 @@ impl Run {
         };
         let slot = || match id {
             "straw_hat" => Ok("head".to_owned()),
-            "lantern" | "club" | "short_sword" => Ok("hand_right".to_owned()),
+            "lantern" | "club" | "short_sword" | "bow" => Ok("hand_right".to_owned()),
             "satchel" => Ok("back".to_owned()),
             _ => anyhow::bail!("no equipment slot for {id}"),
         };

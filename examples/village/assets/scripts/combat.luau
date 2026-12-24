@@ -7,6 +7,7 @@ local player_health = 100
 local branch = "spine" -- the legs keep walking under a blow
 local blow_cone = math.cos(math.rad(60)) -- half the sector a blow covers
 local guard_cone = math.cos(math.rad(75)) -- half the sector a block covers
+local uninterrupted = { attack = true, draw = true, shoot = true }
 
 -- What the hand holds, if it is a weapon. A lantern hits like a fist.
 local function weapon(entity)
@@ -75,16 +76,20 @@ local function strike(entity, skill)
 end
 
 -- What is left of a blow for the one who took it, with its sound and flinch.
+-- `shooter` is there when the blow came from afar.
 local function take(entity, blow, attacker)
     local damage = blow.damage
-    if playing(entity, "block") and attacker and faces(entity, attacker, guard_cone) then
+    attacker = blow.shooter or attacker
+    if playing(entity, "block") and attacker
+        and attacker:is_valid() and faces(entity, attacker, guard_cone) then
         entity:play_sound("audio/block.wav", 0.8)
         return damage * (1 - weapon(entity).block)
     end
     entity:play_sound("audio/hit.wav", 0.9)
-    -- A blow already on its way is not interrupted, or whoever is faster
-    -- would never let the other one strike.
-    if not playing(entity, "attack") then
+    -- A blow already on its way and an aim are not interrupted, or whoever is
+    -- faster would never let the other one strike.
+    local over = entity:overlay()
+    if not over or not uninterrupted[over.name] then
         entity:play_overlay("hurt", { bone = branch, fade_in = 0.03, fade_out = 0.12 })
     end
     return damage

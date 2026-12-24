@@ -106,3 +106,10 @@ village-item-short-sword = Короткий меч
 village-item-short-sword-description = Быстрый потёртый клинок с латунной гардой.
 village-shared-key = Несколько действий на одной кнопке: { $key }.
 village-stack-hint = Shift + щелчок переносит всю стопку.
+
+village-arrows = Стрелы: { $count }
+village-bow-hint = [{ $attack }] держать и отпустить: выстрел, [{ $block }] блок
+village-item-bow = Тисовый лук
+village-item-bow-description = Удерживайте кнопку, чтобы натянуть тетиву, и отпустите, чтобы выстрелить. Нужны стрелы.
+village-item-arrow = Стрела
+village-item-arrow-description = Прямое древко с железным наконечником. Если стрела попала не в тело, её можно подобрать.

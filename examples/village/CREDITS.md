@@ -10,6 +10,7 @@ No content from a private game is used.
 | Item prefab geometry and `assets/items/*.png` | Original work for this example. Prefabs come from `crates/engine_game/examples/support/village.rs`; PNGs use the editor's Generate Icon renderer. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations (idle, walk, strike, block, flinch, fall, draw, shoot and cast) and cloth palettes, derived from the engine's public example pack with dedicated traveler and bandit palettes and mesh binding. The moments in `skinned_townsfolk.markers.ron` were set by hand. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, swing, hit, block and fall sounds, bowstring, arrow, fire and healing sounds, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/ui/crosshair.png` | Original drawing for this example. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
 | Lua scripts and software generators | This repository, including adaptations of the public engine demo. | [MIT](https://github.com/gesriot/engine/blob/main/LICENSE) |
 
@@ -36,6 +37,9 @@ mouse button and hold the right one to block. The bandit across the bridge carri
 a short sword and comes around the meadow fence through its gate; after he falls,
 search him with E.
 
+A bow and arrows are next to the club. Hold the left button to draw the bow and let
+go to shoot, or press the right one to lower it.
+
 To regenerate checked-in geometry, from the repository root:
 
 ```sh
@@ -47,7 +51,7 @@ cargo run --locked -p engine_game --example write_village
 
 **Generate Icon** in the item Inspector regenerates each checked-in icon:
 `apple`, `counterweight`, `ribbon`, `straw_hat`, `lantern`, `satchel`, `club`,
-and `short_sword`.
+`short_sword`, `bow`, and `arrow`.
 The icon is rendered from the matching prefab, not captured from the active
 viewport.
 

@@ -1,0 +1,9 @@
+(
+    name: "village-item-arrow",
+    description: "village-item-arrow-description",
+    icon: "items/arrow.png",
+    world: "prefabs/arrow.prefab.ron",
+    stack: 30,
+    tags: ["ammunition"],
+    props: {"weight": Number(0.04)},
+)

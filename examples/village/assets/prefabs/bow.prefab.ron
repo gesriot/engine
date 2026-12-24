@@ -1,0 +1,222 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae00",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "bow",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/item_pickup.luau",
+                    "props": {
+                        "item": {
+                            "kind": "String",
+                            "value": "bow",
+                        },
+                    },
+                },
+                "Tag": "Yew bow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae01",
+            parent: Some("00000000-0000-0000-0000-00000000ae00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow grip",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.15,
+                        0.034,
+                        0.036,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae02",
+            parent: Some("00000000-0000-0000-0000-00000000ae00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bowstring",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.165,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.13,
+                        0.005,
+                        0.005,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae03",
+            parent: Some("00000000-0000-0000-0000-00000000ae00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        -0.205,
+                        0.022,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        -0.0784591,
+                        0.99691737,
+                    ],
+                    "scale": [
+                        0.28,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae04",
+            parent: Some("00000000-0000-0000-0000-00000000ae00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        -0.448,
+                        0.103,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        -0.2079117,
+                        0.9781476,
+                    ],
+                    "scale": [
+                        0.26,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae05",
+            parent: Some("00000000-0000-0000-0000-00000000ae00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        0.205,
+                        0.022,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0784591,
+                        0.99691737,
+                    ],
+                    "scale": [
+                        0.28,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000ae06",
+            parent: Some("00000000-0000-0000-0000-00000000ae00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        0.448,
+                        0.103,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.2079117,
+                        0.9781476,
+                    ],
+                    "scale": [
+                        0.26,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+    ],
+)

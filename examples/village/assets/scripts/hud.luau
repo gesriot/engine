@@ -1,5 +1,6 @@
 -- The square and the mill share a HUD, a pause menu, a journal and inventory.
 local combat = require("scripts/combat")
+local bow = require("scripts/bow")
 
 local function health()
     return Game.state.player_health or combat.player_health
@@ -45,6 +46,20 @@ local function warn_shared_keys(panel)
     end
 end
 
+-- What the player holds, and where it would hit.
+local function weapon(ui, counters)
+    local player = Scene.find_by_name("Player")
+    if not player or not player:animation() then
+        return
+    end
+    if bow.held(player) then
+        counters:text(Loc.t("village-arrows", { count = Inventory.game("player"):count(bow.arrow) }))
+    end
+    if bow.strength(player) then
+        ui:panel("crosshair", "center", 24, true):image("ui/crosshair.png", 24, 24)
+    end
+end
+
 local function hud(ui)
     local counters = ui:panel("counters", "top-left", 222)
     local clock = Clock.time()
@@ -55,6 +70,7 @@ local function hud(ui)
     counters:progress(health() / combat.player_health, Loc.t("village-health", {
         health = math.ceil(health()),
     }))
+    weapon(ui, counters)
     counters:text(Loc.t("village-reputation", { reputation = State.get("village.reputation") }))
     local unread = Journal.unread()
     counters:text(Loc.t(
@@ -76,7 +92,10 @@ local function hud(ui)
     if foe ~= nil then
         local panel = ui:panel("foe", "top-right", 360)
         panel:progress(foe.health, Loc.t(foe.name))
-        panel:text(Loc.t("village-fight-hint", { attack = key("attack"), block = key("block") }))
+        local player = Scene.find_by_name("Player")
+        local bowman = player and player:animation() and bow.held(player)
+        local hint = if bowman then "village-bow-hint" else "village-fight-hint"
+        panel:text(Loc.t(hint, { attack = key("attack"), block = key("block") }))
     end
 
     local target = Interaction.current()

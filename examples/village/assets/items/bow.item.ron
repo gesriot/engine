@@ -1,0 +1,30 @@
+(
+    name: "village-item-bow",
+    description: "village-item-bow-description",
+    icon: "items/bow.png",
+    world: "prefabs/bow.prefab.ron",
+    stack: 1,
+    tags: ["equipment", "weapon"],
+    props: {
+        "weight": Number(0.9),
+        // Of a full draw: health and meters per second.
+        "shot": Number(22.0),
+        "arrow_speed": Number(48.0),
+        // A blow with the bow itself, when somebody is too near.
+        "damage": Number(8.0),
+        "reach": Number(1.15),
+        "speed": Number(1.0),
+        "block": Number(0.3),
+    },
+    equip: Some((
+        slot: "hand_right",
+        model: "prefabs/worn_bow.prefab.ron",
+        // The right hand pulls the string.
+        bone: "left.hand",
+        offset: (
+            position: (-0.022, -0.068, 0.0),
+            rotation: (0.0, -0.70710677, 0.0, 0.70710677),
+            scale: (1.0, 1.0, 1.0),
+        ),
+    )),
+)

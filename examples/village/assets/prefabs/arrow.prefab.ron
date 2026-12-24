@@ -1,0 +1,159 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000af00",
+            parent: None,
+            components: {
+                "Interactable": {
+                    "enabled": false,
+                    "hint": "village-take-item-hint",
+                    "range": 2.2,
+                    "verb": "village-take-item",
+                },
+                "ItemPickup": {
+                    "count": 1,
+                    "id": "arrow",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/arrow.luau",
+                },
+                "Tag": "Arrow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000af01",
+            parent: Some("00000000-0000-0000-0000-00000000af00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow shaft",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        -0.285,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.015,
+                        0.015,
+                        0.69,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000af02",
+            parent: Some("00000000-0000-0000-0000-00000000af00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow head",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.075,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.03,
+                        0.012,
+                        0.075,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000af03",
+            parent: Some("00000000-0000-0000-0000-00000000af00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow fletching",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        -0.555,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.062,
+                        0.006,
+                        0.12,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000af04",
+            parent: Some("00000000-0000-0000-0000-00000000af00"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow fletching",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        -0.555,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.006,
+                        0.062,
+                        0.12,
+                    ],
+                },
+            },
+        ),
+    ],
+)

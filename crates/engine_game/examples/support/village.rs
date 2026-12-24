@@ -53,6 +53,8 @@ enum DemoItem {
     Satchel,
     Club,
     ShortSword,
+    Bow,
+    Arrow,
 }
 
 impl DemoItem {
@@ -66,6 +68,8 @@ impl DemoItem {
             Self::Satchel => "satchel",
             Self::Club => "club",
             Self::ShortSword => "short_sword",
+            Self::Bow => "bow",
+            Self::Arrow => "arrow",
         }
     }
 
@@ -79,6 +83,8 @@ impl DemoItem {
             Self::Satchel => "Canvas satchel",
             Self::Club => "Oak club",
             Self::ShortSword => "Short sword",
+            Self::Bow => "Yew bow",
+            Self::Arrow => "Arrow",
         }
     }
 
@@ -384,6 +390,59 @@ impl<'a> Builder<'a> {
                     self.scene.set_parent(part, Some(root))?;
                 }
             }
+            // Bent toward -Y, where it shoots; the string is on the other side.
+            DemoItem::Bow => {
+                let grip = self.trim("Bow grip", [0.0; 3], [0.15, 0.034, 0.036], Tile)?;
+                let string =
+                    self.trim("Bowstring", [0.0, 0.165, 0.0], [1.13, 0.005, 0.005], Linen)?;
+                let mut parts = vec![grip, string];
+                for side in [-1.0_f32, 1.0] {
+                    // The sines and cosines of the half angles of 9 and 24 degrees.
+                    for (at, length, half_sine, half_cosine) in [
+                        ([0.205, 0.022], 0.28, 0.078_459_1, 0.996_917_34),
+                        ([0.448, 0.103], 0.26, 0.207_911_7, 0.978_147_6),
+                    ] {
+                        let limb = self.trim(
+                            "Bow limb",
+                            [side * at[0], at[1], 0.0],
+                            [length, 0.024, 0.03],
+                            Oak,
+                        )?;
+                        self.rotate(
+                            limb,
+                            Quat::from_xyzw(0.0, 0.0, side * half_sine, half_cosine),
+                        )?;
+                        parts.push(limb);
+                    }
+                }
+                for part in parts {
+                    self.scene.set_parent(part, Some(root))?;
+                }
+            }
+            DemoItem::Arrow => self.arrow_geometry(root, Transform::default())?,
+        }
+        Ok(())
+    }
+
+    /// Points along +Z. The origin is behind the head, so that the head of a
+    /// landed arrow is inside of what it hit.
+    fn arrow_geometry(&mut self, root: Entity, place: Transform) -> Result<()> {
+        let mut parts = vec![
+            self.trim("Arrow shaft", [0.0, 0.0, -0.285], [0.015, 0.015, 0.69], Oak)?,
+            self.trim("Arrow head", [0.0, 0.0, 0.075], [0.03, 0.012, 0.075], Slate)?,
+        ];
+        for size in [[0.062, 0.006, 0.12], [0.006, 0.062, 0.12]] {
+            parts.push(self.trim("Arrow fletching", [0.0, 0.0, -0.555], size, Tile)?);
+        }
+        for part in parts {
+            let mut pose = *self
+                .scene
+                .component::<Transform>(part)
+                .context("arrow part")?;
+            pose.position = place.position + place.rotation * pose.position;
+            pose.rotation = place.rotation;
+            self.scene.set_transform(part, pose)?;
+            self.scene.set_parent(part, Some(root))?;
         }
         Ok(())
     }
@@ -430,6 +489,8 @@ impl<'a> Builder<'a> {
                     DemoItem::StrawHat.stack(1),
                     DemoItem::Satchel.stack(1),
                     DemoItem::Club.stack(1),
+                    DemoItem::Bow.stack(1),
+                    DemoItem::Arrow.stack(24),
                 ],
             },
         )?;
@@ -1339,7 +1400,34 @@ fn worn_prefab(assets: &AssetServer, item: DemoItem, first: u128) -> Result<Scen
     b.file()
 }
 
-pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 15]> {
+/// The arrow of the shooter's hand, in flight and after it.
+fn arrow_prefab(assets: &AssetServer) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, 0xAF00);
+    let arrow = b.pickup(DemoItem::Arrow, Vec3::ZERO, 1)?;
+    b.scene
+        .set_script(arrow, ScriptComponent::new("scripts/arrow.luau"))?;
+    // It can be taken once it lies somewhere.
+    b.scene.set_interactable_enabled(arrow, false)?;
+    b.item_geometry(arrow, DemoItem::Arrow)?;
+    b.file()
+}
+
+/// The arrow on the string, for the right hand in the last pose of `draw`.
+fn nocked_arrow_prefab(assets: &AssetServer) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, 0xB100);
+    let root = b.entity("Nocked arrow", Vec3::ZERO)?;
+    b.arrow_geometry(
+        root,
+        Transform {
+            position: Vec3::new(-0.1435, -0.7163, -0.1083),
+            rotation: Quat::from_xyzw(0.592_8, -0.482_8, 0.271_3, 0.584_6).normalize(),
+            ..Default::default()
+        },
+    )?;
+    b.file()
+}
+
+pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 19]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
     assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
@@ -1392,6 +1480,19 @@ pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 15]> {
         (
             "prefabs/worn_short_sword.prefab.ron",
             worn_prefab(&assets, DemoItem::ShortSword, 0xAD00)?,
+        ),
+        (
+            "prefabs/bow.prefab.ron",
+            item_prefab(&assets, DemoItem::Bow, 0xAE00)?,
+        ),
+        ("prefabs/arrow.prefab.ron", arrow_prefab(&assets)?),
+        (
+            "prefabs/worn_bow.prefab.ron",
+            worn_prefab(&assets, DemoItem::Bow, 0xB000)?,
+        ),
+        (
+            "prefabs/nocked_arrow.prefab.ron",
+            nocked_arrow_prefab(&assets)?,
         ),
     ])
 }

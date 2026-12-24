@@ -1,0 +1,5 @@
+{
+    "gravity": Number(4.5),
+    "radius": Number(0.04),
+    "lifetime": Number(6.0),
+}

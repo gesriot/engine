@@ -106,3 +106,10 @@ village-item-short-sword = Short sword
 village-item-short-sword-description = A quick, worn blade with a brass guard.
 village-shared-key = Several actions share { $key }.
 village-stack-hint = Shift+click moves a whole stack.
+
+village-arrows = Arrows: { $count }
+village-bow-hint = [{ $attack }] hold and let go to shoot, [{ $block }] block
+village-item-bow = Yew bow
+village-item-bow-description = Hold the button to draw it and let go to shoot. It needs arrows.
+village-item-arrow = Arrow
+village-item-arrow-description = A straight shaft with an iron head. What has not hit a body can be picked up again.

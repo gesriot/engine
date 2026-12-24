@@ -1,0 +1,146 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000b100",
+            parent: None,
+            components: {
+                "Tag": "Nocked arrow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b101",
+            parent: Some("00000000-0000-0000-0000-00000000b100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow shaft",
+                "Transform": {
+                    "position": [
+                        -0.0742825,
+                        -0.44406956,
+                        -0.06008681,
+                    ],
+                    "rotation": [
+                        0.592839,
+                        -0.48283175,
+                        0.27131784,
+                        0.5846384,
+                    ],
+                    "scale": [
+                        0.015,
+                        0.015,
+                        0.69,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b102",
+            parent: Some("00000000-0000-0000-0000-00000000b100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat5",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow head",
+                "Transform": {
+                    "position": [
+                        -0.16171512,
+                        -0.7879396,
+                        -0.12098768,
+                    ],
+                    "rotation": [
+                        0.592839,
+                        -0.48283175,
+                        0.27131784,
+                        0.5846384,
+                    ],
+                    "scale": [
+                        0.03,
+                        0.012,
+                        0.075,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b103",
+            parent: Some("00000000-0000-0000-0000-00000000b100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow fletching",
+                "Transform": {
+                    "position": [
+                        -0.00870803,
+                        -0.18616694,
+                        -0.014411151,
+                    ],
+                    "rotation": [
+                        0.592839,
+                        -0.48283175,
+                        0.27131784,
+                        0.5846384,
+                    ],
+                    "scale": [
+                        0.062,
+                        0.006,
+                        0.12,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b104",
+            parent: Some("00000000-0000-0000-0000-00000000b100"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Arrow fletching",
+                "Transform": {
+                    "position": [
+                        -0.00870803,
+                        -0.18616694,
+                        -0.014411151,
+                    ],
+                    "rotation": [
+                        0.592839,
+                        -0.48283175,
+                        0.27131784,
+                        0.5846384,
+                    ],
+                    "scale": [
+                        0.006,
+                        0.062,
+                        0.12,
+                    ],
+                },
+            },
+        ),
+    ],
+)

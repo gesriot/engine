@@ -1,0 +1,204 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000b000",
+            parent: None,
+            components: {
+                "Tag": "Yew bow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b001",
+            parent: Some("00000000-0000-0000-0000-00000000b000"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat4",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow grip",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.15,
+                        0.034,
+                        0.036,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b002",
+            parent: Some("00000000-0000-0000-0000-00000000b000"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat8",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bowstring",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.165,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.13,
+                        0.005,
+                        0.005,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b003",
+            parent: Some("00000000-0000-0000-0000-00000000b000"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        -0.205,
+                        0.022,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        -0.0784591,
+                        0.99691737,
+                    ],
+                    "scale": [
+                        0.28,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b004",
+            parent: Some("00000000-0000-0000-0000-00000000b000"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        -0.448,
+                        0.103,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        -0.2079117,
+                        0.9781476,
+                    ],
+                    "scale": [
+                        0.26,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b005",
+            parent: Some("00000000-0000-0000-0000-00000000b000"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        0.205,
+                        0.022,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0784591,
+                        0.99691737,
+                    ],
+                    "scale": [
+                        0.28,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b006",
+            parent: Some("00000000-0000-0000-0000-00000000b000"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat2",
+                    "mesh": "builtin://cube",
+                },
+                "Tag": "Bow limb",
+                "Transform": {
+                    "position": [
+                        0.448,
+                        0.103,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.2079117,
+                        0.9781476,
+                    ],
+                    "scale": [
+                        0.26,
+                        0.024,
+                        0.03,
+                    ],
+                },
+            },
+        ),
+    ],
+)
