@@ -1,0 +1,119 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000b200",
+            parent: None,
+            components: {
+                "Tag": "Flame in the hand",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b201",
+            parent: Some("00000000-0000-0000-0000-00000000b200"),
+            components: {
+                "ParticleEmitter": {
+                    "blend": {
+                        "kind": "Normal",
+                    },
+                    "brightness": 2.5,
+                    "burst": 0,
+                    "end_color": [
+                        0.75,
+                        0.05,
+                        0.01,
+                        0.0,
+                    ],
+                    "end_size": 0.03,
+                    "gravity": -3.0,
+                    "lifetime": 0.4,
+                    "rate": 55.0,
+                    "speed": 0.25,
+                    "spread": 180.0,
+                    "start_color": [
+                        1.0,
+                        0.36,
+                        0.05,
+                        0.85,
+                    ],
+                    "start_size": 0.15,
+                    "texture": "",
+                },
+                "Tag": "Flame",
+                "Transform": {
+                    "position": [
+                        -0.05,
+                        -0.2,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b202",
+            parent: Some("00000000-0000-0000-0000-00000000b200"),
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        0.42,
+                        0.12,
+                    ],
+                    "intensity": 900.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 3.0,
+                    },
+                },
+                "Tag": "Glow",
+                "Transform": {
+                    "position": [
+                        -0.05,
+                        -0.2,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

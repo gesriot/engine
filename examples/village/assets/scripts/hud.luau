@@ -1,6 +1,7 @@
 -- The square and the mill share a HUD, a pause menu, a journal and inventory.
 local combat = require("scripts/combat")
 local bow = require("scripts/bow")
+local magic = require("scripts/magic")
 
 local function health()
     return Game.state.player_health or combat.player_health
@@ -33,7 +34,9 @@ local function key(action)
     return if binding == nil then Loc.t("village-unbound") else binding_name(binding)
 end
 
-local actions = { "jump", "interact", "attack", "block", "menu", "journal", "inventory", "advance_hour" }
+local actions = {
+    "jump", "interact", "attack", "block", "fire", "heal", "menu", "journal", "inventory", "advance_hour",
+}
 local function warn_shared_keys(panel)
     local uses = {}
     for _, action in ipairs(actions) do
@@ -55,7 +58,7 @@ local function weapon(ui, counters)
     if bow.held(player) then
         counters:text(Loc.t("village-arrows", { count = Inventory.game("player"):count(bow.arrow) }))
     end
-    if bow.strength(player) then
+    if bow.strength(player) or magic.aiming(player) then
         ui:panel("crosshair", "center", 24, true):image("ui/crosshair.png", 24, 24)
     end
 end
@@ -70,6 +73,11 @@ local function hud(ui)
     counters:progress(health() / combat.player_health, Loc.t("village-health", {
         health = math.ceil(health()),
     }))
+    counters:progress(magic.mana() / magic.most, Loc.t(
+        if Game.state.mana_short then "village-mana-short" else "village-mana",
+        { mana = math.floor(magic.mana()) }
+    ))
+    counters:text(Loc.t("village-magic-hud", { fire = key("fire"), heal = key("heal") }))
     weapon(ui, counters)
     counters:text(Loc.t("village-reputation", { reputation = State.get("village.reputation") }))
     local unread = Journal.unread()
@@ -211,6 +219,12 @@ local function menu(ui)
         end
         if button(panel, "bind_block", Loc.t("village-rebind-block", { key = key("block") })) then
             Settings.rebind("block")
+        end
+        if button(panel, "bind_fire", Loc.t("village-rebind-fire", { key = key("fire") })) then
+            Settings.rebind("fire")
+        end
+        if button(panel, "bind_heal", Loc.t("village-rebind-heal", { key = key("heal") })) then
+            Settings.rebind("heal")
         end
         warn_shared_keys(panel)
     end
@@ -439,6 +453,10 @@ return {
                 self.state.cue_remaining = nil
                 Game.state.cue = nil
             end
+        end
+        local short = Game.state.mana_short
+        if short ~= nil then
+            Game.state.mana_short = if short > dt then short - dt else nil
         end
         local foe = Game.state.foe
         if foe ~= nil then

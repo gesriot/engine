@@ -1,0 +1,132 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000b500",
+            parent: None,
+            components: {
+                "ScriptComponent": {
+                    "path": "scripts/flash.luau",
+                    "props": {
+                        "light": {
+                            "kind": "Entity",
+                            "value": Some("00000000-0000-0000-0000-00000000b501"),
+                        },
+                        "sound": {
+                            "kind": "Asset",
+                            "value": "audio/heal.wav",
+                        },
+                    },
+                },
+                "Tag": "Healing glow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b501",
+            parent: Some("00000000-0000-0000-0000-00000000b500"),
+            components: {
+                "LightComponent": {
+                    "color": [
+                        0.35,
+                        1.0,
+                        0.45,
+                    ],
+                    "intensity": 1500.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 4.0,
+                    },
+                },
+                "Tag": "Glow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b502",
+            parent: Some("00000000-0000-0000-0000-00000000b500"),
+            components: {
+                "ParticleEmitter": {
+                    "blend": {
+                        "kind": "Glowing",
+                    },
+                    "brightness": 2.5,
+                    "burst": 45,
+                    "end_color": [
+                        0.7,
+                        1.0,
+                        0.5,
+                        0.0,
+                    ],
+                    "end_size": 0.02,
+                    "gravity": -0.4,
+                    "lifetime": 1.1,
+                    "rate": 0.0,
+                    "speed": 1.7,
+                    "spread": 35.0,
+                    "start_color": [
+                        0.35,
+                        1.0,
+                        0.45,
+                        0.9,
+                    ],
+                    "start_size": 0.11,
+                    "texture": "",
+                },
+                "Tag": "Healing sparks",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        -0.8,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

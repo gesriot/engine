@@ -38,7 +38,8 @@ a short sword and comes around the meadow fence through its gate; after he falls
 search him with E.
 
 A bow and arrows are next to the club. Hold the left button to draw the bow and let
-go to shoot, or press the right one to lower it.
+go to shoot, or press the right one to lower it. Hold Q to aim a ball of fire and
+let go to throw it; R heals. Both take mana, which comes back by itself.
 
 To regenerate checked-in geometry, from the repository root:
 

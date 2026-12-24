@@ -9,11 +9,11 @@ use engine_scene::{
     Animator, AudioListener, AudioSource, Bloom, BoneAttachment, CameraComponent,
     CharacterController, ColliderComponent, ColliderShape, ColorGrading, ComponentRegistry,
     DayCycle, Entity, Equipment, EquippedItem, Fog, Interactable, Interactor, Inventory,
-    ItemPickup, ItemStack, LightComponent, LightKind, MeshComponent, PostProcess, Resident, Scene,
-    SceneFile, ScriptComponent, ScriptPropValue, SerializeContext, Tag, Terrain, Transform, Uuid,
-    Waypoint,
+    ItemPickup, ItemStack, LightComponent, LightKind, MeshComponent, ParticleBlend,
+    ParticleEmitter, PostProcess, Resident, Scene, SceneFile, ScriptComponent, ScriptPropValue,
+    SerializeContext, Tag, Terrain, Transform, Uuid, Waypoint,
 };
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec3, Vec4};
 
 #[path = "chase_camera.rs"]
 mod chase_camera;
@@ -445,6 +445,56 @@ impl<'a> Builder<'a> {
             self.scene.set_parent(part, Some(root))?;
         }
         Ok(())
+    }
+
+    fn emitter(
+        &mut self,
+        parent: Entity,
+        name: &str,
+        at: Vec3,
+        emitter: ParticleEmitter,
+    ) -> Result<()> {
+        let entity = self.entity(name, at)?;
+        self.scene.set_particle_emitter(entity, emitter)?;
+        Ok(self.scene.set_parent(entity, Some(parent))?)
+    }
+
+    fn glow(
+        &mut self,
+        parent: Entity,
+        at: Vec3,
+        color: Vec3,
+        range: f32,
+        intensity: f32,
+    ) -> Result<Entity> {
+        let light = self.entity("Glow", at)?;
+        self.scene.set_light(
+            light,
+            LightComponent {
+                kind: LightKind::Point { range },
+                color,
+                intensity,
+            },
+        )?;
+        self.scene.set_parent(light, Some(parent))?;
+        Ok(light)
+    }
+
+    /// A light and a sound that remove themselves, see `flash.luau`.
+    fn flash(&mut self, name: &str, sound: &str, glow: (Vec3, f32, f32)) -> Result<Entity> {
+        let root = self.entity(name, Vec3::ZERO)?;
+        let (color, range, intensity) = glow;
+        let light = self.glow(root, Vec3::ZERO, color, range, intensity)?;
+        let mut script = ScriptComponent::new("scripts/flash.luau");
+        script.props.insert(
+            "light".into(),
+            ScriptPropValue::Entity(self.scene.uuid(light)),
+        );
+        script
+            .props
+            .insert("sound".into(), ScriptPropValue::Asset(sound.into()));
+        self.scene.set_script(root, script)?;
+        Ok(root)
     }
 
     fn street_caches(&mut self) -> Result<()> {
@@ -1427,7 +1477,136 @@ fn nocked_arrow_prefab(assets: &AssetServer) -> Result<SceneFile> {
     b.file()
 }
 
-pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 19]> {
+const EMBER: Vec3 = Vec3::new(1.0, 0.42, 0.12);
+const HEALING: Vec3 = Vec3::new(0.35, 1.0, 0.45);
+
+/// Flames: bright at birth, dark red at the end.
+fn flames() -> ParticleEmitter {
+    ParticleEmitter {
+        start_color: Vec4::new(1.0, 0.36, 0.05, 0.85),
+        end_color: Vec4::new(0.75, 0.05, 0.01, 0.0),
+        brightness: 2.5,
+        ..Default::default()
+    }
+}
+
+/// Over the fingers of the raised left hand.
+fn flame_prefab(assets: &AssetServer) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, 0xB200);
+    let root = b.entity("Flame in the hand", Vec3::ZERO)?;
+    let palm = Vec3::new(-0.05, -0.2, 0.0);
+    b.emitter(
+        root,
+        "Flame",
+        palm,
+        ParticleEmitter {
+            rate: 55.0,
+            lifetime: 0.4,
+            speed: 0.25,
+            spread: 180.0,
+            gravity: -3.0,
+            start_size: 0.15,
+            end_size: 0.03,
+            ..flames()
+        },
+    )?;
+    b.glow(root, palm, EMBER, 3.0, 900.0)?;
+    b.file()
+}
+
+fn fire_prefab(assets: &AssetServer) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, 0xB300);
+    let root = b.entity("Fire", Vec3::ZERO)?;
+    b.scene
+        .set_script(root, ScriptComponent::new("scripts/fire.luau"))?;
+    let core = b.round("Core of the fire", [0.0; 3], [0.17; 3], Lantern)?;
+    b.scene.set_parent(core, Some(root))?;
+    b.emitter(
+        root,
+        "Trail",
+        Vec3::ZERO,
+        ParticleEmitter {
+            rate: 160.0,
+            lifetime: 0.45,
+            speed: 0.7,
+            spread: 180.0,
+            gravity: -1.0,
+            start_size: 0.3,
+            end_size: 0.05,
+            ..flames()
+        },
+    )?;
+    b.glow(root, Vec3::ZERO, EMBER, 6.0, 3000.0)?;
+    b.file()
+}
+
+fn fire_burst_prefab(assets: &AssetServer) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, 0xB400);
+    let root = b.flash("Fire burst", "audio/fire_burst.wav", (EMBER, 9.0, 12_000.0))?;
+    b.emitter(
+        root,
+        "Smoke",
+        Vec3::ZERO,
+        ParticleEmitter {
+            rate: 0.0,
+            burst: 18,
+            lifetime: 1.3,
+            speed: 1.3,
+            spread: 180.0,
+            gravity: -0.9,
+            start_size: 0.4,
+            end_size: 1.1,
+            start_color: Vec4::new(0.09, 0.08, 0.075, 0.5),
+            end_color: Vec4::new(0.13, 0.125, 0.12, 0.0),
+            ..Default::default()
+        },
+    )?;
+    b.emitter(
+        root,
+        "Sparks",
+        Vec3::ZERO,
+        ParticleEmitter {
+            rate: 0.0,
+            burst: 90,
+            lifetime: 0.55,
+            speed: 5.0,
+            spread: 180.0,
+            gravity: 3.0,
+            start_size: 0.36,
+            end_size: 0.04,
+            ..flames()
+        },
+    )?;
+    b.file()
+}
+
+fn heal_glow_prefab(assets: &AssetServer) -> Result<SceneFile> {
+    let mut b = Builder::new(assets, 0xB500);
+    let root = b.flash("Healing glow", "audio/heal.wav", (HEALING, 4.0, 1500.0))?;
+    b.emitter(
+        root,
+        "Healing sparks",
+        Vec3::new(0.0, -0.8, 0.0),
+        ParticleEmitter {
+            rate: 0.0,
+            burst: 45,
+            lifetime: 1.1,
+            speed: 1.7,
+            spread: 35.0,
+            gravity: -0.4,
+            start_size: 0.11,
+            end_size: 0.02,
+            start_color: HEALING.extend(0.9),
+            end_color: Vec4::new(0.7, 1.0, 0.5, 0.0),
+            brightness: 2.5,
+            blend: ParticleBlend::Glowing,
+            texture: None,
+        },
+    )?;
+    b.file()
+}
+
+pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 23]> {
     let mut assets = AssetServer::with_root(root)?;
     assets.load_gltf_scene(&KIT.parse()?)?;
     assets.load_gltf_scene(&TERRAIN_MODELS.parse()?)?;
@@ -1494,5 +1673,9 @@ pub(crate) fn build(root: &Path) -> Result<[(&'static str, SceneFile); 19]> {
             "prefabs/nocked_arrow.prefab.ron",
             nocked_arrow_prefab(&assets)?,
         ),
+        ("prefabs/flame.prefab.ron", flame_prefab(&assets)?),
+        ("prefabs/fire.prefab.ron", fire_prefab(&assets)?),
+        ("prefabs/fire_burst.prefab.ron", fire_burst_prefab(&assets)?),
+        ("prefabs/heal_glow.prefab.ron", heal_glow_prefab(&assets)?),
     ])
 }

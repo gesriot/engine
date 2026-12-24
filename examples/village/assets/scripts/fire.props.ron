@@ -1,0 +1,6 @@
+{
+    // Straight ahead.
+    "gravity": Number(0.0),
+    "radius": Number(0.12),
+    "lifetime": Number(3.0),
+}

@@ -14,6 +14,8 @@
             "interact": [Key("E")],
             "attack": [Mouse(Left)],
             "block": [Mouse(Right)],
+            "fire": [Key("Q")],
+            "heal": [Key("R")],
             "menu": [Key("Escape")],
             "journal": [Key("Tab")],
             "inventory": [Key("I")],

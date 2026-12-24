@@ -1,4 +1,4 @@
-//! Shooting with the bow.
+//! Fights from afar: with the bow and with magic.
 use engine_scene::ItemStack;
 
 use super::*;
@@ -28,6 +28,11 @@ impl Run {
                 .iter()
                 .any(|widget| format!("{widget:?}").contains(text))
         })
+    }
+
+    fn mana(&self) -> Result<f64> {
+        let state = self.sim.game_state_snapshot()?;
+        Ok(number(field(&state, "player_mana")).unwrap_or(FULL))
     }
 
     /// Bring the middle of the screen to a point, as far as one frame does.
@@ -61,6 +66,20 @@ impl Run {
         self.tick()
     }
 
+    fn throw_fire_at(&mut self, point: impl Fn(&Self) -> Result<Vec3>) -> Result<()> {
+        self.until(3.0, "lowering the hand", |run| {
+            Ok(run.overlay("Player")?.is_none())
+        })?;
+        self.input.press(Key::Q);
+        for _ in 0..30 {
+            let point = point(self)?;
+            self.aim_at(point)?;
+            self.tick()?;
+        }
+        self.input.release(Key::Q);
+        self.tick()
+    }
+
     fn named(&self, name: &str) -> Vec<Entity> {
         let scene = self.scene();
         let named = |&entity: &Entity| {
@@ -78,6 +97,154 @@ impl Run {
         }
         Ok(())
     }
+}
+
+#[test]
+fn village_fire_beats_the_bandit_and_healing_costs_mana() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let (mut run, store) = open(&slots)?;
+    // Behind his back.
+    run.stand(15.0, -9.0)?;
+    // At full health nothing is healed and nothing is spent.
+    run.tap(Key::R)?;
+    assert_eq!((run.overlay("Player")?, run.mana()?), (None, FULL));
+
+    // A block does not stop the fire: he burns however he stands.
+    run.throw_fire_at(|run| run.position(BANDIT))?;
+    run.until(2.0, "the fire", |run| Ok(run.foe()?.is_some()))?;
+    assert_eq!(run.foe()?, Some(0.5));
+    let mana = run.mana()?;
+    assert!((75.0..79.0).contains(&mana), "{mana}");
+    assert_eq!(run.health()?, FULL, "far enough from the flames");
+
+    // He comes; the wound is healed for more mana.
+    run.next_blow()?;
+    let (health, mana) = (run.health()?, run.mana()?);
+    run.until(2.0, "a moment to heal", |run| {
+        Ok(run.overlay("Player")?.is_none())
+    })?;
+    run.tap(Key::R)?;
+    run.until(2.0, "the healing", |run| Ok(run.mana()? < mana - 30.0))?;
+    assert!(run.health()? > health - 16.1 && run.health()? > health);
+    let spent = mana + 4.0 * 1.0 - run.mana()?;
+    assert!((36.0..44.5).contains(&spent), "{spent}");
+    // The state survives a slot; an older slot starts with all the mana.
+    run.tap(Key::F5)?;
+    let mana = run.mana()?;
+    run.tap(Key::F9)?;
+    assert!((run.mana()? - mana).abs() < 0.2);
+
+    // From a distance again. Now he falls.
+    run.stand(15.0, -9.0)?;
+    run.until(20.0, "his fall", |run| {
+        if run.foe()? != Some(0.0) && run.overlay("Player")?.is_none() && run.mana()? >= 25.0 {
+            run.throw_fire_at(|run| run.position(BANDIT))?;
+        }
+        Ok(run.foe()? == Some(0.0))
+    })?;
+    run.check_fallen_bandit()?;
+
+    run.tap(Key::F5)?;
+    let mut saved = store.load("quick")?;
+    if let StateValue::Table(rows) = &mut saved.game_state {
+        rows.retain(|(name, _)| *name != StateValue::String("player_mana".into()));
+    }
+    store.save("quick", None, &saved)?;
+    run.tap(Key::F9)?;
+    assert_eq!(run.mana()?, FULL);
+    run.check_player()
+}
+
+#[test]
+fn village_fire_stops_at_a_wall_and_needs_mana() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let (mut run, _) = open(&slots)?;
+    // A wall one meter in front of the bandit, whom nobody has met yet.
+    let bandit = run.position(BANDIT)?;
+    let wall = run.sim.scene_mut().spawn()?;
+    let scene = run.sim.scene_mut();
+    scene.set_collider(wall, ColliderComponent::default())?;
+    let place = Transform {
+        position: bandit + Vec3::Z,
+        scale: Vec3::new(4.0, 6.0, 0.2),
+        ..Default::default()
+    };
+    scene.set_transform(wall, place)?;
+    run.stand(bandit.x, bandit.z + 7.0)?;
+    let mana = |run: &Run| run.mana();
+    for left in [75.0, 50.0, 25.0, 0.0] {
+        run.throw_fire_at(|_| Ok(bandit))?;
+        let next = mana(&run)?;
+        assert!(next >= left, "{next}");
+        run.until(2.0, "the flash", |run| {
+            Ok(!run.named("Fire burst").is_empty())
+        })?;
+        run.until(3.0, "the end of the flash", |run| {
+            Ok(run.named("Fire burst").is_empty())
+        })?;
+    }
+    assert_eq!(run.foe()?, None, "the wall keeps the fire away");
+    // The mana came back a little, but not enough for one more.
+    run.until(1.0, "an empty hand", |run| {
+        Ok(run.overlay("Player")?.is_none())
+    })?;
+    let empty = run.mana()?;
+    assert!(empty > 5.0);
+    if empty < 25.0 {
+        run.input.press(Key::Q);
+        run.tick()?;
+        run.tick()?;
+        assert_eq!(run.overlay("Player")?, None);
+        assert!(run.shows("Not enough mana"));
+        run.input.release(Key::Q);
+        run.tick()?;
+        assert!(run.mana()? >= empty);
+    }
+    run.check_player()
+}
+
+#[test]
+fn village_shots_leave_from_the_hands_of_a_walking_player() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let (mut run, _) = open(&slots)?;
+    run.take_the_bow()?;
+    run.stand(-4.0, 14.0)?;
+    for name in ["Arrow", "Fire"] {
+        let before = run.position("Player")?;
+        run.input.press(Key::W);
+        match name {
+            "Arrow" => run.input.press_mouse(MouseButton::Left),
+            _ => run.input.press(Key::Q),
+        }
+        for _ in 0..90 {
+            run.tick()?;
+        }
+        run.input.release_mouse(MouseButton::Left);
+        run.input.release(Key::Q);
+        run.until(0.5, "the shot", |run| Ok(!run.named(name).is_empty()))?;
+        run.input.release(Key::W);
+        let player = run.position("Player")?;
+        assert!(player.distance(before) > 1.5, "{player} {before}");
+
+        // Its script starts in the next frame.
+        run.tick()?;
+        let shot = run.named(name)[0];
+        let uuid = run.scene().uuid(shot).context("UUID")?;
+        let state = run.sim.script_state(uuid).context("its state")?;
+        let flight = field(&state, "flight").context("in flight")?;
+        let [x, y, z] = ["x", "y", "z"].map(|axis| number(field(flight, axis)));
+        let from = Vec3::new(
+            x.context("x")? as f32,
+            y.context("y")? as f32,
+            z.context("z")? as f32,
+        );
+        let hands = from - player;
+        assert!(hands.length() < 0.8 && hands.y > 0.2, "{name}: {hands}");
+        run.until(3.0, "the end of the shot", |run| {
+            Ok(run.overlay("Player")?.is_none())
+        })?;
+    }
+    run.check_player()
 }
 
 #[test]

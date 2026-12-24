@@ -7,7 +7,7 @@ local player_health = 100
 local branch = "spine" -- the legs keep walking under a blow
 local blow_cone = math.cos(math.rad(60)) -- half the sector a blow covers
 local guard_cone = math.cos(math.rad(75)) -- half the sector a block covers
-local uninterrupted = { attack = true, draw = true, shoot = true }
+local uninterrupted = { attack = true, draw = true, shoot = true, cast = true }
 
 -- What the hand holds, if it is a weapon. A lantern hits like a fist.
 local function weapon(entity)
@@ -80,8 +80,8 @@ end
 local function take(entity, blow, attacker)
     local damage = blow.damage
     attacker = blow.shooter or attacker
-    if playing(entity, "block") and attacker
-        and attacker:is_valid() and faces(entity, attacker, guard_cone) then
+    if playing(entity, "block") and not blow.unblockable
+        and attacker and attacker:is_valid() and faces(entity, attacker, guard_cone) then
         entity:play_sound("audio/block.wav", 0.8)
         return damage * (1 - weapon(entity).block)
     end

@@ -107,8 +107,13 @@ village-item-short-sword-description = Быстрый потёртый клин�
 village-shared-key = Несколько действий на одной кнопке: { $key }.
 village-stack-hint = Shift + щелчок переносит всю стопку.
 
+village-mana = Мана: { $mana }
+village-mana-short = Мало маны: { $mana }
+village-magic-hud = [{ $fire }] огонь, [{ $heal }] лечение
 village-arrows = Стрелы: { $count }
 village-bow-hint = [{ $attack }] держать и отпустить: выстрел, [{ $block }] блок
+village-rebind-fire = Назначить огонь ({ $key })
+village-rebind-heal = Назначить лечение ({ $key })
 village-item-bow = Тисовый лук
 village-item-bow-description = Удерживайте кнопку, чтобы натянуть тетиву, и отпустите, чтобы выстрелить. Нужны стрелы.
 village-item-arrow = Стрела

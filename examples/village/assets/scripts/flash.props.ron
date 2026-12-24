@@ -1,0 +1,8 @@
+{
+    "light": Entity(None),
+    // Seconds of the light, and of the whole thing.
+    "glow": Number(0.2),
+    "seconds": Number(1.2),
+    "sound": Asset("audio/fire_burst.wav"),
+    "volume": Number(0.9),
+}

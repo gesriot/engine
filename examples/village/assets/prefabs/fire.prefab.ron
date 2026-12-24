@@ -1,0 +1,151 @@
+(
+    version: 1,
+    entities: [
+        (
+            uuid: "00000000-0000-0000-0000-00000000b300",
+            parent: None,
+            components: {
+                "ScriptComponent": {
+                    "path": "scripts/fire.luau",
+                },
+                "Tag": "Fire",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b301",
+            parent: Some("00000000-0000-0000-0000-00000000b300"),
+            components: {
+                "MeshComponent": {
+                    "material": "models/palette.glb#mat12",
+                    "mesh": "builtin://sphere",
+                },
+                "Tag": "Core of the fire",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.17,
+                        0.17,
+                        0.17,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b302",
+            parent: Some("00000000-0000-0000-0000-00000000b300"),
+            components: {
+                "ParticleEmitter": {
+                    "blend": {
+                        "kind": "Normal",
+                    },
+                    "brightness": 2.5,
+                    "burst": 0,
+                    "end_color": [
+                        0.75,
+                        0.05,
+                        0.01,
+                        0.0,
+                    ],
+                    "end_size": 0.05,
+                    "gravity": -1.0,
+                    "lifetime": 0.45,
+                    "rate": 160.0,
+                    "speed": 0.7,
+                    "spread": 180.0,
+                    "start_color": [
+                        1.0,
+                        0.36,
+                        0.05,
+                        0.85,
+                    ],
+                    "start_size": 0.3,
+                    "texture": "",
+                },
+                "Tag": "Trail",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            uuid: "00000000-0000-0000-0000-00000000b303",
+            parent: Some("00000000-0000-0000-0000-00000000b300"),
+            components: {
+                "LightComponent": {
+                    "color": [
+                        1.0,
+                        0.42,
+                        0.12,
+                    ],
+                    "intensity": 3000.0,
+                    "kind": {
+                        "kind": "Point",
+                        "range": 6.0,
+                    },
+                },
+                "Tag": "Glow",
+                "Transform": {
+                    "position": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

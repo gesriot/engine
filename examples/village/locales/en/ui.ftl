@@ -107,8 +107,13 @@ village-item-short-sword-description = A quick, worn blade with a brass guard.
 village-shared-key = Several actions share { $key }.
 village-stack-hint = Shift+click moves a whole stack.
 
+village-mana = Mana: { $mana }
+village-mana-short = Not enough mana: { $mana }
+village-magic-hud = [{ $fire }] fire, [{ $heal }] heal
 village-arrows = Arrows: { $count }
 village-bow-hint = [{ $attack }] hold and let go to shoot, [{ $block }] block
+village-rebind-fire = Rebind Fire ({ $key })
+village-rebind-heal = Rebind Heal ({ $key })
 village-item-bow = Yew bow
 village-item-bow-description = Hold the button to draw it and let go to shoot. It needs arrows.
 village-item-arrow = Arrow
