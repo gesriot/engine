@@ -101,6 +101,7 @@ pub fn export_game(
     let packaged = root.join(&game.project);
     copy_project(project, &packaged, keep_going)?;
     check_copy(&packaged)?;
+    game.program.seal(&root)?;
     write(
         &root.join("BUILD.txt"),
         &build_info(commit, "Export date", date),
@@ -135,6 +136,17 @@ pub fn build_info(commit: &str, dated: &str, date: &str) -> String {
 /// independently.
 pub fn write_engine_license(root: &Path) -> Result<()> {
     write(&root.join("ENGINE-LICENSE.txt"), ENGINE_LICENSE)
+}
+
+/// Copy the contents and the permissions of a file.
+pub(crate) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    if cfg!(target_os = "macos") {
+        // `fs::copy` also brings the Finder tags, with which a bundle cannot
+        // be sealed, and the mark that the file was downloaded.
+        fs::write(to, fs::read(from)?)?;
+        return fs::set_permissions(to, fs::metadata(from)?.permissions());
+    }
+    fs::copy(from, to).map(|_| ())
 }
 
 pub(crate) fn write(path: &Path, text: &str) -> Result<()> {

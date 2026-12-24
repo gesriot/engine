@@ -2,13 +2,14 @@
 //! the layout of every platform can be tested on any of them.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 use engine_project::distribution_dir;
 
-use crate::{Result, at, write};
+use crate::{Result, at, copy_file, write};
 
 pub(crate) const COMMIT_LINE: &str = "Engine commit: ";
 
@@ -72,9 +73,29 @@ impl Program {
                 &self.info(shown_name),
             )?;
         }
-        fs::copy(source, &target)
-            .map(|_| ())
-            .map_err(at("copy the program", source))
+        copy_file(source, &target).map_err(at("copy the program", source))
+    }
+
+    /// Sign the finished bundle, without the certificate of a developer. The
+    /// linker signs the program alone, and macOS calls a downloaded bundle
+    /// damaged when the rest of it is not covered.
+    pub fn seal(&self, root: &Path) -> Result<()> {
+        let Some(bundle) = self.bundle.as_ref().map(|bundle| root.join(bundle)) else {
+            return Ok(());
+        };
+        let sign = || {
+            let output = Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-"])
+                .arg(&bundle)
+                .stdin(Stdio::null())
+                .output()?;
+            if output.status.success() {
+                return Ok(());
+            }
+            let error = String::from_utf8_lossy(&output.stderr);
+            Err(io::Error::other(error.trim().to_owned()))
+        };
+        sign().map_err(at("sign", &bundle))
     }
 
     pub(crate) fn info(&self, shown_name: &str) -> String {

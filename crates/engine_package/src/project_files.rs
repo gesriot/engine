@@ -4,7 +4,7 @@ use std::{ffi::OsStr, fs, path::Path};
 
 use engine_project::Project;
 
-use crate::{PackageError, Result, at, is_link, metadata};
+use crate::{PackageError, Result, at, copy_file, is_link, metadata};
 
 const PROJECT_FILES: &[&str] = &[
     "project.ron",
@@ -109,7 +109,7 @@ fn copy_source_tree(from: &Path, to: &Path, keep_going: &mut dyn FnMut() -> bool
         if !keep_going() {
             return Err(PackageError::Stopped);
         }
-        fs::copy(from, to).map_err(at("copy", from))?;
+        copy_file(from, to).map_err(at("copy", from))?;
     } else {
         return Err(refused(from, "it is not a regular file"));
     }

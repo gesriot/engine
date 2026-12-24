@@ -127,7 +127,10 @@ fn package(
     let staged = destination.stage(".engine-dist-")?;
     let root = staged.path().join("package");
     for (program, source) in PROGRAMS.into_iter().zip(binaries) {
-        Program::of_engine(TARGET, program).create(&root, source, program.1)?;
+        let shown_name = program.1;
+        let program = Program::of_engine(TARGET, program);
+        program.create(&root, source, shown_name)?;
+        program.seal(&root)?;
     }
     for (project, id) in projects.iter().zip(PROJECTS) {
         let packaged = root.join("projects").join(id);

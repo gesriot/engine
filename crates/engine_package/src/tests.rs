@@ -418,3 +418,39 @@ fn a_game_in_use_is_named_and_stays_playable() -> Result<()> {
     assert_eq!(fs::read(&program)?, b"updated binary");
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_bundle_is_sealed_without_finder_tags_and_the_mark_of_a_download() -> Result<()> {
+    use std::process::Command;
+
+    let run = |program: &str, arguments: &[&str], path: &Path| -> Result<String> {
+        let output = Command::new(program).args(arguments).arg(path).output()?;
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        anyhow::ensure!(output.status.success(), "{program} {arguments:?}: {text}");
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    let fixture = Fixture::new()?;
+    let tag = format!("{:064}", 0).replacen("0000", "000C", 5);
+    let mut write_tag = Command::new("/usr/bin/xattr");
+    write_tag.args(["-wx", "com.apple.FinderInfo", &tag]);
+    let scene = fixture.project.startup_scene_path();
+    assert!(write_tag.arg(scene).status()?.success());
+    let mut write_mark = Command::new("/usr/bin/xattr");
+    write_mark.args(["-w", "com.apple.quarantine", "0083;0;Safari;"]);
+    assert!(write_mark.arg(&fixture.runtime).status()?.success());
+
+    let output = fixture.package(false)?;
+    let bundle = game_program(&fixture.project, &output);
+    run(
+        "/usr/bin/codesign",
+        &["--verify", "--deep", "--strict"],
+        &bundle,
+    )?;
+    let left = run("/usr/bin/xattr", &["-r"], &bundle)?;
+    assert!(
+        !left.contains("FinderInfo") && !left.contains("quarantine"),
+        "{left}"
+    );
+    Ok(())
+}
