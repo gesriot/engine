@@ -241,7 +241,7 @@ fn buttons(ui: &mut Ui, document: &mut Document, root: &Path, path: &str) -> boo
         }
         discard = ui.add_enabled(dirty, Button::new("Discard")).clicked();
         if dirty {
-            ui.weak("Unsaved changes");
+            ui.weak("Unsaved changes. Play uses the saved file.");
         }
     });
     if let Some(error) = &document.error {
