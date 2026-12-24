@@ -713,6 +713,46 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// In the clearing behind the mill, far from the bandit and from every
+    /// waypoint. He looks away from the way in: the player sees him first.
+    fn archer(&mut self, model: Handle<GltfModel>) -> Result<()> {
+        let archer = self.entity("Bandit archer", Vec3::new(2.0, 0.95, -17.0))?;
+        // A third of a turn from +Z.
+        self.rotate(archer, Quat::from_xyzw(0.0, -0.866_025_4, 0.0, 0.5))?;
+        self.scene
+            .set_character_controller(archer, CharacterController::default())?;
+        self.full_height_figure(archer, model, 3)?;
+        let worn = |item: DemoItem| EquippedItem {
+            id: item.id().into(),
+            state: None,
+        };
+        self.scene.set_equipment(
+            archer,
+            Equipment {
+                game: None,
+                slots: [
+                    ("hand_right".into(), worn(DemoItem::Bow)),
+                    ("back".into(), worn(DemoItem::Satchel)),
+                ]
+                .into(),
+            },
+        )?;
+        self.scene.set_inventory(
+            archer,
+            Inventory {
+                stacks: vec![DemoItem::Arrow.stack(12), DemoItem::Apple.stack(1)],
+            },
+        )?;
+        self.interact(
+            archer,
+            "search",
+            2.4,
+            ScriptComponent::new("scripts/archer.luau"),
+        )?;
+        self.scene.set_interactable_enabled(archer, false)?;
+        Ok(())
+    }
+
     /// A low fence with a gate opposite the bridge, and a haystack between the
     /// gate and the bandit. He sees over the fence but has to go around.
     fn meadow(&mut self) -> Result<()> {
@@ -1311,6 +1351,7 @@ fn street(assets: &AssetServer, townsfolk: Handle<GltfModel>) -> Result<SceneFil
     b.meadow()?;
     // Not the place of the miller, who may still stand there.
     b.place("well_side", -4.5, 0.75)?;
+    b.archer(townsfolk)?;
     b.file()
 }
 

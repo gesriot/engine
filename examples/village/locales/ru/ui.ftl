@@ -112,6 +112,7 @@ village-mana-short = Мало маны: { $mana }
 village-magic-hud = [{ $fire }] огонь, [{ $heal }] лечение
 village-arrows = Стрелы: { $count }
 village-bow-hint = [{ $attack }] держать и отпустить: выстрел, [{ $block }] блок
+village-archer = Разбойник-стрелок
 village-rebind-fire = Назначить огонь ({ $key })
 village-rebind-heal = Назначить лечение ({ $key })
 village-item-bow = Тисовый лук

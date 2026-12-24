@@ -1,8 +1,9 @@
-//! Fights from afar: with the bow and with magic.
+//! Fights from afar: with the bow, against it, and with magic.
 use engine_scene::ItemStack;
 
 use super::*;
 
+const ARCHER: &str = "Bandit archer";
 const SENSITIVITY: f32 = 0.002 * 0.125;
 const GEAR: (&str, &str) = ("player-inventory", "equipment");
 
@@ -90,12 +91,161 @@ impl Run {
         scene.roots().iter().copied().filter(named).collect()
     }
 
+    fn check_fallen(&self, name: &str) -> Result<()> {
+        let entity = self.entity(name)?;
+        let scene = self.scene();
+        let controller = scene.component::<CharacterController>(entity);
+        assert!(controller.is_some_and(|controller| !controller.enabled));
+        let target = scene.component::<Interactable>(entity);
+        assert!(target.is_some_and(|target| target.enabled));
+        assert_eq!(self.clip(name)?.0, "death");
+        let uuid = scene.uuid(entity).context("UUID")?;
+        assert!(!self.sim.is_script_faulted(uuid), "{name} script faulted");
+        Ok(())
+    }
+
     fn check_player(&self) -> Result<()> {
         for name in ["Player", "Chase camera", "Alderbrook HUD"] {
             let uuid = self.scene().uuid(self.entity(name)?).context("UUID")?;
             assert!(!self.sim.is_script_faulted(uuid), "{name} script faulted");
         }
         Ok(())
+    }
+}
+
+#[test]
+fn village_archer_falls_to_his_own_weapon_and_is_searched() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let (mut run, _) = open(&slots)?;
+    run.take_the_bow()?;
+    run.stand(-7.0, -13.0)?;
+    let home = run.position(ARCHER)?;
+    run.until(3.0, "the draw of the archer", |run| {
+        Ok(run.overlay(ARCHER)?.as_deref() == Some("draw"))
+    })?;
+    // It takes him more than a second: a sign to step aside.
+    let mut warned = 0;
+    run.until(4.0, "his shot", |run| {
+        warned += 1;
+        Ok(!run.named("Arrow").is_empty())
+    })?;
+    assert!(warned > 60, "{warned}");
+    // Saved while his arrow is in the air.
+    run.tap(Key::F5)?;
+    assert_eq!(run.health()?, FULL);
+    let wound = |run: &mut Run| -> Result<f64> {
+        let before = run.health()?;
+        run.until(6.0, "a hit of the archer", |run| Ok(run.health()? < before))?;
+        Ok(before - run.health()?)
+    };
+    let open_shot = wound(&mut run)?;
+    assert!((open_shot - 17.6).abs() < 0.1, "{open_shot}");
+    run.tap(Key::F9)?;
+    assert_eq!((run.health()?, run.named("Arrow").len()), (FULL, 1));
+    let again = wound(&mut run)?;
+    assert!((again - open_shot).abs() < 1e-3, "{again}");
+
+    // The bow itself stops a part of it from the front.
+    run.look_at(ARCHER)?;
+    run.input.press_mouse(MouseButton::Right);
+    let blocked = wound(&mut run)?;
+    assert!((blocked - open_shot * 0.7).abs() < 0.1, "{blocked}");
+    run.input.release_mouse(MouseButton::Right);
+    run.tick()?;
+
+    // Full shots: two and a bit for his health of 45.
+    let mut shots = 0;
+    while run.foe()? != Some(0.0) {
+        shots += 1;
+        assert!(shots <= 6, "he does not fall: {:?}", run.foe()?);
+        run.shoot_at(1.0, |run| Ok(run.position(ARCHER)? + Vec3::Y * 0.3))?;
+        for _ in 0..40 {
+            run.tick()?;
+        }
+        if shots == 1 {
+            let left = run.foe()?.context("the first shot hits")?;
+            assert!((left - (1.0 - 22.0 / 45.0)).abs() < 1e-3, "{left}");
+            assert!(run.shows("let go to shoot"));
+        }
+    }
+    assert!(run.health()? > 0.0);
+    assert_eq!(run.player_items("arrow"), 24 - shots);
+    assert!(run.position(ARCHER)?.distance(home) < 9.0);
+    run.check_fallen(ARCHER)?;
+
+    run.use_target(ARCHER, 1.1)?;
+    let bag = run.entity(ARCHER)?;
+    let things = |run: &Run, id: &str| -> Result<u32> {
+        let bag = run.scene().component::<Inventory>(bag);
+        Ok(item_count(&*bag.context("his things")?, id))
+    };
+    assert_eq!(things(&run, "bow")?, 1);
+    let left = things(&run, "arrow")?;
+    assert!((1..12).contains(&left), "{left} arrows left");
+    let (chest, pack) = (("chest-inventory", "chest"), ("player-inventory", "player"));
+    run.transfer(chest, pack, "arrow", 0, left)?;
+    assert_eq!(things(&run, "arrow")?, 0);
+    run.click("player-inventory", "close-inventory")?;
+    run.tap(Key::F5)?;
+    let health = run.health()?;
+    run.check_player()?;
+    drop(run);
+
+    let (mut run, _) = open(&slots)?;
+    run.tap(Key::F9)?;
+    run.check_fallen(ARCHER)?;
+    assert_eq!(run.health()?, health);
+    assert_eq!(run.player_items("arrow"), 24 - shots + left);
+    run.check_player()
+}
+
+#[test]
+fn village_archer_goes_home_and_shoots_neither_through_walls_nor_neighbors() -> Result<()> {
+    let slots = tempfile::tempdir()?;
+    let (mut run, _) = open(&slots)?;
+    let home = run.position(ARCHER)?;
+    run.stand(-7.0, -13.0)?;
+    run.until(3.0, "the draw of the archer", |run| {
+        Ok(run.overlay(ARCHER)?.as_deref() == Some("draw"))
+    })?;
+    // A wall between them before he shoots: the arrow stays with him.
+    let wall = run.sim.scene_mut().spawn()?;
+    let (archer, player) = (run.position(ARCHER)?, run.position("Player")?);
+    let way = player - archer;
+    let scene = run.sim.scene_mut();
+    scene.set_collider(wall, ColliderComponent::default())?;
+    scene.set_transform(
+        wall,
+        Transform {
+            position: 0.5 * (archer + player),
+            rotation: glam::Quat::from_rotation_y(way.x.atan2(way.z)),
+            scale: Vec3::new(6.0, 5.0, 0.2),
+        },
+    )?;
+    for _ in 0..90 {
+        run.tick()?;
+        assert!(run.named("Arrow").is_empty(), "he shot at the wall");
+    }
+    run.sim.scene_mut().despawn_recursive(wall)?;
+
+    // Out of his reach he loses interest and comes back to his place.
+    run.stand(20.0, 30.0)?;
+    run.until(30.0, "his way home", |run| {
+        let (there, mode) = (run.position(ARCHER)?, run.archer_mode()?);
+        Ok(mode == "guard" && there.distance(home) < 0.6)
+    })?;
+    assert_eq!(run.health()?, FULL);
+    run.check_player()
+}
+
+impl Run {
+    fn archer_mode(&self) -> Result<String> {
+        let uuid = self.scene().uuid(self.entity(ARCHER)?).context("UUID")?;
+        let state = self.sim.script_state(uuid).context("his state")?;
+        match field(&state, "mode") {
+            Some(StateValue::String(mode)) => Ok(mode.clone()),
+            other => anyhow::bail!("unexpected mode {other:?}"),
+        }
     }
 }
 

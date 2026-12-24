@@ -8805,5 +8805,83 @@
                 },
             },
         ),
+        (
+            uuid: "00000000-0000-0000-0000-000000008210",
+            parent: None,
+            components: {
+                "Animator": {
+                    "autoplay": true,
+                    "clip": "idle",
+                    "looping": true,
+                    "model": Some("models/skinned_townsfolk.glb"),
+                    "node": 52,
+                    "skin": 0,
+                    "speed": 1.0,
+                },
+                "CharacterController": {
+                    "gravity": 9.81,
+                    "height": 1.8,
+                    "max_slope_angle": 0.7853982,
+                    "push_force": 300.0,
+                    "radius": 0.3,
+                    "snap_to_ground": 0.15,
+                    "step_height": 0.3,
+                },
+                "Equipment": {
+                    "slots": {
+                        "back": {
+                            "id": "satchel",
+                        },
+                        "hand_right": {
+                            "id": "bow",
+                        },
+                    },
+                },
+                "Interactable": {
+                    "enabled": false,
+                    "hint": "village-search-hint",
+                    "range": 2.4,
+                    "verb": "village-search",
+                },
+                "Inventory": {
+                    "stacks": [
+                        {
+                            "count": 12,
+                            "id": "arrow",
+                        },
+                        {
+                            "count": 1,
+                            "id": "apple",
+                        },
+                    ],
+                },
+                "MeshComponent": {
+                    "material": "models/skinned_townsfolk.glb#mat3",
+                    "mesh": "models/skinned_townsfolk.glb#mesh0.0",
+                },
+                "ScriptComponent": {
+                    "path": "scripts/archer.luau",
+                },
+                "Tag": "Bandit archer",
+                "Transform": {
+                    "position": [
+                        2.0,
+                        0.95,
+                        -17.0,
+                    ],
+                    "rotation": [
+                        0.0,
+                        -0.8660254,
+                        0.0,
+                        0.5,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                },
+            },
+        ),
     ],
 )

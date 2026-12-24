@@ -112,6 +112,7 @@ village-mana-short = Not enough mana: { $mana }
 village-magic-hud = [{ $fire }] fire, [{ $heal }] heal
 village-arrows = Arrows: { $count }
 village-bow-hint = [{ $attack }] hold and let go to shoot, [{ $block }] block
+village-archer = Bandit archer
 village-rebind-fire = Rebind Fire ({ $key })
 village-rebind-heal = Rebind Heal ({ $key })
 village-item-bow = Yew bow
