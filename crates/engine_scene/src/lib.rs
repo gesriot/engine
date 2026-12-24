@@ -11,6 +11,7 @@ mod gltf_scene;
 mod interaction;
 mod inventory;
 mod navigation;
+mod particles;
 mod physics_components;
 mod post_process;
 mod prefab;
@@ -40,6 +41,7 @@ pub use inventory::{
     valid_inventory_name, valid_item_id,
 };
 pub use navigation::{Resident, Waypoint};
+pub use particles::{MAX_PARTICLES, ParticleBlend, ParticleEmitter};
 pub use physics_components::{
     BakedColliderShape, ColliderComponent, ColliderShape, PhysicsTeleport, PreviousTransform,
     RigidBodyComponent, RigidBodyKind,
@@ -49,7 +51,7 @@ pub use prefab::{PrefabAsset, PrefabInstance, PrefabNode, PrefabOverride, prefab
 pub use registry::{
     ComponentEntry, ComponentRegistry, DeserializeContext, SerializeContext, UnavailableAsset,
 };
-pub use scene::{BodyOwner, RenderMeshColumns, Scene};
+pub use scene::{BodyOwner, ParticleView, RenderMeshColumns, Scene};
 pub use scene_file::{SceneFile, SerializedEntity};
 pub use script_props::{ScriptComponent, ScriptPropValue};
 pub use terrain::{Terrain, TerrainHit, TerrainSample};

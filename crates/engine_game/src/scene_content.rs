@@ -8,8 +8,8 @@ use engine_assets::{AssetPath, AssetServer};
 use engine_project::Project;
 use engine_scene::{
     AudioSource, ColliderComponent, ColliderShape, ComponentRegistry, DeserializeContext, Entity,
-    EnvironmentComponent, MeshComponent, PrefabAsset, Scene, SceneFile, ScriptComponent, Tag,
-    UnavailableAsset,
+    EnvironmentComponent, MeshComponent, ParticleEmitter, PrefabAsset, Scene, SceneFile,
+    ScriptComponent, Tag, UnavailableAsset,
 };
 
 use crate::dialogue_content::{
@@ -170,6 +170,9 @@ fn placeholders(scene: &Scene, entity: Entity) -> Vec<String> {
     }
     if let Some(environment) = scene.component::<EnvironmentComponent>(entity) {
         addresses.extend(environment.source_map_path.clone());
+    }
+    if let Some(emitter) = scene.component::<ParticleEmitter>(entity) {
+        addresses.extend(emitter.texture.as_ref().map(ToString::to_string));
     }
     addresses
 }

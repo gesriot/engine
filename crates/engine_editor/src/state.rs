@@ -276,6 +276,8 @@ impl EditorState {
                 &self.item_catalog,
             );
             self.editor_scene.apply_bone_attachments();
+            let dt = raw_dt.min(engine_core::MAX_FRAME_DELTA).as_secs_f32();
+            self.editor_scene.update_particle_preview(dt);
             Ok(SimulationTimings {
                 hierarchy: start.elapsed(),
                 ..Default::default()

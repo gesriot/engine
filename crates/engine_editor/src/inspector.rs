@@ -4,8 +4,8 @@ use engine_core::{AudioAttenuation, AudioBus};
 use engine_scene::{
     Animator, AudioSource, BoneAttachment, CameraComponent, CharacterController, ColliderComponent,
     ColliderShape, DayCycle, EnvironmentComponent, Interactable, Interactor, LightComponent,
-    LightKind, MeshComponent, PostProcess, Resident, RigidBodyComponent, RigidBodyKind,
-    ScriptComponent, Tag, Terrain, Transform, Uuid, Waypoint,
+    LightKind, MeshComponent, ParticleEmitter, PostProcess, Resident, RigidBodyComponent,
+    RigidBodyKind, ScriptComponent, Tag, Terrain, Transform, Uuid, Waypoint,
 };
 use glam::{EulerRot, Quat, Vec3};
 
@@ -22,6 +22,7 @@ mod equipment;
 mod item_components;
 pub(crate) mod items;
 mod navigation;
+mod particles;
 mod post_process;
 pub(crate) mod schedule;
 mod script_props;
@@ -33,7 +34,7 @@ struct InspectorEntry {
 }
 
 pub(crate) struct InspectorRegistry {
-    entries: [InspectorEntry; 24],
+    entries: [InspectorEntry; 25],
 }
 
 impl Default for InspectorRegistry {
@@ -121,6 +122,10 @@ impl Default for InspectorRegistry {
                     draw: animation::draw_bone_attachment,
                 },
                 InspectorEntry {
+                    name: "ParticleEmitter",
+                    draw: particles::draw,
+                },
+                InspectorEntry {
                     name: "AudioSource",
                     draw: draw_audio_source,
                 },
@@ -155,6 +160,7 @@ pub(crate) struct InspectorSession {
     script_props: script_props::SchemaCache,
     interaction_keys: Option<InteractionKeys>,
     audio_path: Option<(Uuid, String, String)>,
+    particle_texture: Option<(Uuid, String, String)>,
     waypoint_name: Option<(Uuid, String, String)>,
     resident_schedule: Option<(Uuid, String, String)>,
     day_cycle: Option<day_cycle::Draft>,
@@ -254,6 +260,7 @@ enum Update {
     WaypointName(String),
     Resident(Resident),
     Audio(AudioSource),
+    Particles(ParticleEmitter),
     Animator(Animator),
     BoneAttachment(BoneAttachment),
     Collider(ColliderComponent),
@@ -383,6 +390,7 @@ fn show_entity(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) -> Result<()> {
                     }
                     Update::Resident(value) => state.scene_mut().set_resident(entity, value)?,
                     Update::Audio(source) => state.scene_mut().set_audio_source(entity, source)?,
+                    Update::Particles(emitter) => state.scene_mut().set_particle_emitter(entity, emitter)?,
                     Update::Animator(animator) => state.scene_mut().set_animator(entity, animator)?,
                     Update::BoneAttachment(attachment) => state.scene_mut().set_bone_attachment(entity, attachment)?,
                     Update::Body(body) => state.scene_mut().set_rigid_body(entity, body)?,
@@ -1434,7 +1442,9 @@ fn asset_path_field(
                 edit.finished = true;
             }
             committed |= response.lost_focus() || enter;
-            response.on_hover_text(path.as_str());
+            if !path.is_empty() {
+                response.on_hover_text(path.as_str());
+            }
             if let Some(picked) = picked {
                 *path = picked;
                 edit.finished = true;

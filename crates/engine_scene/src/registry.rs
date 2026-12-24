@@ -8,8 +8,8 @@ use crate::{
     Animator, AudioListener, AudioSource, BoneAttachment, CameraComponent, CharacterController,
     ColliderComponent, ColliderShape, DayCycle, Entity, EnvironmentComponent, Equipment,
     Interactable, Interactor, Inventory, InventoryError, ItemPickup, LightComponent, MeshComponent,
-    PostProcess, Resident, RigidBodyComponent, Scene, SceneError, ScriptComponent, Tag, Terrain,
-    Transform, Waypoint,
+    ParticleEmitter, PostProcess, Resident, RigidBodyComponent, Scene, SceneError, ScriptComponent,
+    Tag, Terrain, Transform, Waypoint,
 };
 
 pub struct SerializeContext<'a> {
@@ -405,6 +405,25 @@ impl ComponentEntry {
         }
     }
 
+    fn particle_emitter() -> Self {
+        Self {
+            deserialize: |scene, entity, value, context| {
+                let emitter = value.clone().into_rust::<ParticleEmitter>()?;
+                if let Some(path) = &emitter.texture
+                    && let Err(error) = context.assets.load_picture(path)
+                {
+                    tracing::error!(%path, %error, "using round dots for unavailable particle picture");
+                    context.unavailable.push(UnavailableAsset {
+                        address: path.to_string(),
+                        reason: format!("texture {path}: {error}"),
+                    });
+                }
+                scene.set_particle_emitter(entity, emitter)
+            },
+            ..Self::plain::<ParticleEmitter>("ParticleEmitter")
+        }
+    }
+
     fn environment() -> Self {
         Self {
             type_name: "EnvironmentComponent",
@@ -427,7 +446,7 @@ impl ComponentEntry {
 }
 
 pub struct ComponentRegistry {
-    entries: [ComponentEntry; 24],
+    entries: [ComponentEntry; 25],
 }
 
 impl Default for ComponentRegistry {
@@ -464,6 +483,7 @@ impl ComponentRegistry {
                 ComponentEntry::bone_attachment(),
                 ComponentEntry::waypoint(),
                 ComponentEntry::plain::<Resident>("Resident"),
+                ComponentEntry::particle_emitter(),
             ],
         }
     }
@@ -776,6 +796,7 @@ mod tests {
                 "BoneAttachment",
                 "Waypoint",
                 "Resident",
+                "ParticleEmitter",
             ],
         );
     }
@@ -891,6 +912,14 @@ mod tests {
                 name: "start".into(),
             },
         )?;
+        let picture = "missing/spark.png".parse()?;
+        let emitter = ParticleEmitter {
+            burst: 7,
+            blend: crate::ParticleBlend::Glowing,
+            texture: Some(picture),
+            ..Default::default()
+        };
+        scene.set_particle_emitter(src, emitter.clone())?;
         scene.set_resident(
             src,
             Resident {
@@ -973,6 +1002,8 @@ mod tests {
         );
         assert_eq!(scene.component::<AudioSource>(dst).as_deref(), Some(&audio));
         assert!(scene.component::<AudioListener>(dst).is_some());
+        let copied = scene.component::<ParticleEmitter>(dst);
+        assert_eq!(copied.as_deref(), Some(&emitter));
         // Unit and struct light variants share the same RON representation contract.
         let directional = LightComponent::default();
         assert_eq!(

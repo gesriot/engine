@@ -54,6 +54,12 @@ pub enum SceneError {
     Inventory(#[from] crate::InventoryError),
     #[error(transparent)]
     Equipment(#[from] crate::EquipmentError),
+    #[error("invalid ParticleEmitter.{field}: {value} is not within {range:?}")]
+    InvalidParticles {
+        field: &'static str,
+        value: f32,
+        range: std::ops::RangeInclusive<f32>,
+    },
     #[error("invalid audio parameter: {0}")]
     InvalidAudio(&'static str),
     #[error("invalid interaction parameter: {0}")]

@@ -389,6 +389,7 @@ impl Simulation {
         scene.update_render_transforms(alpha);
         scene.update_animation_poses(assets.read(), advance, true);
         scene.apply_bone_attachments();
+        scene.update_particles(advance);
         self.timings.hierarchy += start.elapsed();
         if self.scene().has_animation_events() {
             self.run_phase(ScriptPhase::AnimationEvents, assets)?;

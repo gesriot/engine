@@ -145,7 +145,7 @@ pub(super) fn draw_resident(ui: &mut Ui, state: &mut EditorState, uuid: Uuid) ->
         .inner)
 }
 
-fn draft_text<'a>(
+pub(super) fn draft_text<'a>(
     cache: &'a mut Option<(Uuid, String, String)>,
     uuid: Uuid,
     current: &str,

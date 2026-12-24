@@ -223,6 +223,15 @@ impl AssetServer {
         self.environments.insert(path.clone(), map)
     }
 
+    /// A PNG or JPEG file that is not a part of a glTF document.
+    pub fn load_picture(&mut self, path: &AssetPath) -> Result<Handle<TextureData>, AssetError> {
+        if let Some(&handle) = self.textures.by_path.get(path) {
+            return Ok(handle);
+        }
+        let data = crate::read_ui_image(&self.root, path)?;
+        self.textures.insert(path.clone(), data)
+    }
+
     /// Resolve a glTF mesh label, loading all of the document's assets if needed.
     pub fn load_mesh(&mut self, path: &AssetPath) -> Result<Handle<MeshData>, AssetError> {
         if let Some(&handle) = self.meshes.by_path.get(path) {

@@ -22,6 +22,7 @@ use crate::{
     culling::{ShadowVisibility, Visibility, WorldBounds},
     frame_packing::{FramePacking, PackingSample, RawPair},
     ibl::{BakedEnvironment, IblBaker},
+    particles::{self, ParticleRender},
     picking::{self, PickingRay},
     post::{PostEffects, PostTargets, StyledFrame},
     post_plan::PostPlan,
@@ -44,7 +45,9 @@ const PBR_SHADER: &str = concat!(
 const SKY_SHADER: &str = concat!(
     include_str!("shaders/fog.wgsl"),
     "\n",
-    include_str!("shaders/skybox.wgsl")
+    include_str!("shaders/skybox.wgsl"),
+    "\n",
+    include_str!("shaders/particles.wgsl")
 );
 const TONEMAP_SHADER: &str = concat!(
     include_str!("shaders/color.wgsl"),
@@ -447,6 +450,7 @@ struct ScenePipelines {
     blend: [wgpu::RenderPipeline; 8],
     terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
+    particles: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
     wire: wgpu::RenderPipeline,
@@ -462,10 +466,12 @@ struct Layouts {
     frame: wgpu::BindGroupLayout,
     material: wgpu::BindGroupLayout,
     terrain: wgpu::BindGroupLayout,
+    picture: wgpu::BindGroupLayout,
     tone: wgpu::BindGroupLayout,
     scene_pipeline: wgpu::PipelineLayout,
     terrain_pipeline: wgpu::PipelineLayout,
     sky_pipeline: wgpu::PipelineLayout,
+    particle_pipeline: wgpu::PipelineLayout,
     grid_pipeline: wgpu::PipelineLayout,
 }
 
@@ -547,6 +553,12 @@ impl Layouts {
             bind_group_layouts: &[Some(&frame), Some(ibl)],
             immediate_size: 0,
         });
+        let picture = particles::picture_layout(device);
+        let particle_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("particle pipeline layout"),
+            bind_group_layouts: &[Some(&frame), Some(&picture)],
+            immediate_size: 0,
+        });
         let grid_pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("editor grid pipeline layout"),
             bind_group_layouts: &[Some(&frame)],
@@ -556,10 +568,12 @@ impl Layouts {
             frame,
             material,
             terrain,
+            picture,
             tone,
             scene_pipeline,
             terrain_pipeline,
             sky_pipeline,
+            particle_pipeline,
             grid_pipeline,
         }
     }
@@ -657,6 +671,18 @@ impl ScenePipelines {
             depth(false, wgpu::CompareFunction::LessEqual),
             None,
         );
+        let particles = make(
+            ("vs_particle", "fs_particle"),
+            &layouts.particle_pipeline,
+            &shaders.sky,
+            &[Some(particles::instances())],
+            wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth(false, wgpu::CompareFunction::Less),
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let overlay_depth = depth(false, wgpu::CompareFunction::LessEqual);
         let surface_depth = wgpu::DepthStencilState {
             // Polygon depth is interpolated at the sample, like the ground;
@@ -722,6 +748,7 @@ impl ScenePipelines {
             blend: mesh_pipelines("fs_blend", Some(wgpu::BlendState::ALPHA_BLENDING)),
             terrain,
             sky,
+            particles,
             grid,
             overlay,
             wire,
@@ -959,6 +986,7 @@ pub struct PbrRenderer {
     candidates: CandidateBuffer,
     world_bounds: WorldBounds,
     terrain: TerrainRender,
+    particles: ParticleRender,
     has_encoded_frame: bool,
     visibility: Visibility,
     shadow_visibility: ShadowVisibility,
@@ -1063,6 +1091,7 @@ impl PbrRenderer {
             candidates: CandidateBuffer::default(),
             world_bounds: WorldBounds::default(),
             terrain: TerrainRender::default(),
+            particles: ParticleRender::default(),
             has_encoded_frame: false,
             visibility: Visibility::default(),
             shadow_visibility: ShadowVisibility::default(),
@@ -1106,6 +1135,7 @@ impl PbrRenderer {
         self.has_encoded_frame = false;
         self.cache.clear_non_builtin();
         self.terrain.clear();
+        self.particles.clear();
         if self
             .environment
             .as_ref()
@@ -1326,6 +1356,12 @@ impl PbrRenderer {
             }
         }
         self.visibility.items.truncate(drawable);
+        self.particles.prepare(
+            &mut upload,
+            &self.layouts.picture,
+            &mut self.cache,
+            (frame.scene, frame.assets, frame.camera.position),
+        )?;
 
         // Both independent passes refer to a common object slot by a compact
         // u32 index; the overlapping camera/shadow set is packed only once.
@@ -1563,6 +1599,8 @@ impl PbrRenderer {
                         (draw.item.key, instance..instance + 1)
                     }),
             );
+            self.particles
+                .draw(&mut pass, &self.pipelines.particles, &self.frame_group);
             if frame.settings.overlay
                 && let Some((buffer, count)) = &self.overlay
             {

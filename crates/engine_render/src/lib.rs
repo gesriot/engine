@@ -37,6 +37,9 @@ mod item_icon;
 mod mirrored_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod particle_tests;
+mod particles;
 mod pbr;
 mod picking;
 mod post;

@@ -545,6 +545,29 @@ impl GpuAssetCache {
         Ok((mesh, material))
     }
 
+    /// A picture that is not on a mesh, up to its edges. White without one.
+    pub(crate) fn picture(
+        &mut self,
+        gpu: &mut UploadContext<'_>,
+        assets: &AssetServer,
+        texture: Option<Handle<TextureData>>,
+    ) -> Result<(&wgpu::TextureView, &wgpu::Sampler), RenderError> {
+        self.textures.fallback_init(gpu.queue);
+        let sampler = TextureSampler {
+            wrap_u: TextureWrap::ClampToEdge,
+            wrap_v: TextureWrap::ClampToEdge,
+            ..Default::default()
+        };
+        let prepared = match texture {
+            Some(texture) => {
+                let slot = TextureSlot { texture, sampler };
+                self.textures.prepare(gpu, assets, slot, ColorSpace::Srgb)?
+            }
+            None => None,
+        };
+        Ok(self.textures.bindings(prepared))
+    }
+
     pub(crate) fn mesh(&self, handle: Handle<MeshData>) -> Option<&GpuMesh> {
         self.meshes.get(&handle)
     }
