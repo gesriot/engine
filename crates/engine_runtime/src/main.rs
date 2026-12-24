@@ -979,7 +979,7 @@ fn run(startup: &mut Startup) -> Result<()> {
         println!("{}", cli::USAGE);
         return Ok(());
     };
-    let executable = env::current_exe().context("locating the runtime executable")?;
+    let executable = engine_launch::program_path().context("locating the runtime executable")?;
     let exported = exported_project(&executable);
     let explicit = options.project.as_deref().or(exported.as_deref());
     let recent = if explicit.is_none() {

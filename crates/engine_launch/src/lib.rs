@@ -30,5 +30,5 @@ pub enum LaunchError {
     FolderName(PathBuf),
 }
 
-pub use process::{attach_parent_console, open_rotating_log};
+pub use process::{attach_parent_console, open_rotating_log, program_path};
 pub use theme::install_tool_theme;

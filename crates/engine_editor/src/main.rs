@@ -1015,7 +1015,7 @@ impl EditorApp {
         let (Some(window), Some(project)) = (self.window.as_mut(), self.state.project()) else {
             return;
         };
-        match env::current_exe() {
+        match engine_launch::program_path() {
             Ok(editor) => window
                 .dock
                 .export_game(project, &editor, &self.config_dir, |last| {
@@ -1504,7 +1504,7 @@ fn run(log_path: &mut Option<PathBuf>, console: bool) -> Result<()> {
         .context("opening the editor log file")?;
     let log_buffer =
         logging::install_file_and_console(512, file, console).context("installing tracing")?;
-    let executable = env::current_exe().context("locating the editor executable")?;
+    let executable = engine_launch::program_path().context("locating the editor executable")?;
     let recents = recent_projects();
     if let Launch::GenerateItemIcon { project, id } = launch {
         let project =
