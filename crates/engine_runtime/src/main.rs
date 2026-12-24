@@ -745,6 +745,11 @@ impl ApplicationHandler for RuntimeApp {
                 window.focused = focused;
                 window.focus_click = focused;
                 if focused {
+                    // macOS takes the focus away for a moment when an app
+                    // starts. Back before a frame, the player has not left.
+                    if let Some(game) = self.world.game_mut() {
+                        game.presentation_mut().focus_lost = false;
+                    }
                     window.sync_cursor(&self.world);
                 } else {
                     if let Some(game) = self.world.game_mut() {
