@@ -237,23 +237,9 @@ impl<K: Copy + Eq + Hash> InputState<K> {
         self.mouse_wheel = 0.0;
     }
 
-    /// Prevent stuck keys and stale mouse motion when a window loses focus.
-    pub fn release_all(&mut self) {
-        for button in self.held.drain() {
-            self.released.insert(button);
-            self.button_changes.push((Button::Key(button), false));
-        }
-        self.button_changes.extend(
-            self.mouse_held
-                .drain()
-                .map(|button| (Button::Mouse(button), false)),
-        );
-        self.mouse_delta = Vec2::ZERO;
-        self.mouse_wheel = 0.0;
-    }
-
-    /// Reset both devices without publishing synthetic button edges when input
-    /// capture changes. A held hardware key must report a new genuine press.
+    /// Reset both devices when the window loses focus or input capture changes.
+    /// Only the player releases a button, so this publishes no edges. A held
+    /// hardware key must report a new genuine press.
     pub fn reset(&mut self) {
         self.held.clear();
         self.mouse_held.clear();
@@ -281,10 +267,13 @@ impl InputState<Key> {
         }
     }
 
-    pub(crate) fn action_edge(&self, bindings: &[crate::ButtonBinding]) -> bool {
+    /// Whether the action as a whole went down and up during this frame.
+    pub(crate) fn action_edges(&self, bindings: &[crate::ButtonBinding]) -> (bool, bool) {
         // Walk backwards from the true held count. Undoing a press that
         // takes the count to zero means that press raised the whole action,
-        // not merely a second binding while another one stayed held.
+        // not merely a second binding while another one stayed held. A release
+        // undone from zero likewise let go of the last binding.
+        let (mut went_down, mut went_up) = (false, false);
         let mut held = bindings
             .iter()
             .filter(|&&key| self.binding_down(key))
@@ -297,15 +286,14 @@ impl InputState<Key> {
             if bindings.contains(&binding) {
                 if pressed {
                     held -= 1;
-                    if held == 0 {
-                        return true;
-                    }
+                    went_down |= held == 0;
                 } else {
+                    went_up |= held == 0;
                     held += 1;
                 }
             }
         }
-        false
+        (went_down, went_up)
     }
 }
 
@@ -395,15 +383,18 @@ mod tests {
     }
 
     #[test]
-    fn focus_loss_clears_all_held_keys() {
+    fn focus_loss_clears_held_keys_without_releasing_them() {
         let mut input = InputState::default();
         input.press(1);
         input.press(2);
         input.end_frame();
         input.add_mouse_delta(Vec2::ONE);
-        input.release_all();
+        input.reset();
         assert_eq!(input.mouse_delta(), Vec2::ZERO);
         assert!(!input.is_down(1) && !input.is_down(2));
-        assert!(input.just_released(1) && input.just_released(2));
+        assert!(!input.just_released(1) && !input.just_released(2));
+        // The release of the hardware key arrives after the focus is back.
+        input.release(1);
+        assert!(!input.just_released(1));
     }
 }

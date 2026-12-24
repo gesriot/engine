@@ -17,6 +17,12 @@ pub(crate) fn install_action_api(lua: &Lua, input: &Table) -> mlua::Result<()> {
         })?,
     )?;
     input.set(
+        "action_just_released",
+        lua.create_function(|lua, name: mlua::String| {
+            read_action(lua, name, ActionMap::action_just_released)
+        })?,
+    )?;
+    input.set(
         "axis",
         lua.create_function(|lua, name: mlua::String| read_action(lua, name, ActionMap::axis))?,
     )?;

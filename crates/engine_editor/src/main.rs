@@ -335,7 +335,7 @@ impl EditorWindow {
             state.asset_browser.root(),
         );
         self.game_ui.configure(theme, fonts);
-        self.keys.release_all();
+        self.keys.reset();
         self.shift_down = false;
         self.camera = EditorCamera::default();
         self.edit_camera = None;
@@ -1241,7 +1241,7 @@ impl ApplicationHandler for EditorApp {
                         tracing::error!(%error, "Could not reload returned models");
                     }
                 } else {
-                    window.keys.release_all();
+                    window.keys.reset();
                     window.shift_down = false;
                     if let Some(sim) = self.state.simulation_mut() {
                         sim.presentation_mut().cancel_rebind();

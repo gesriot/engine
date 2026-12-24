@@ -118,7 +118,13 @@ impl ActionMap {
     }
 
     pub fn action_just_pressed(&self, input: &InputState<Key>, name: &str) -> Option<bool> {
-        Some(input.action_edge(self.0.buttons.get(name)?))
+        Some(input.action_edges(self.0.buttons.get(name)?).0)
+    }
+
+    /// The player let go of the last held binding. A window that lost its
+    /// focus, a menu or a pause only makes the action no longer pressed.
+    pub fn action_just_released(&self, input: &InputState<Key>, name: &str) -> Option<bool> {
+        Some(input.action_edges(self.0.buttons.get(name)?).1)
     }
 
     pub fn axis(&self, input: &InputState<Key>, name: &str) -> Option<f32> {
@@ -203,6 +209,7 @@ mod tests {
         let mut input = InputState::default();
         input.press(Key::E);
         assert_eq!(map.action_just_pressed(&input, "interact"), Some(true));
+        assert_eq!(map.action_just_released(&input, "interact"), Some(false));
         input.end_frame();
 
         input.press_mouse(MouseButton::Left);
@@ -213,6 +220,7 @@ mod tests {
             Some(false),
             "the action never went up"
         );
+        assert_eq!(map.action_just_released(&input, "interact"), Some(false));
         input.end_frame();
 
         input.release_mouse(MouseButton::Left);
@@ -224,6 +232,9 @@ mod tests {
             Some(true),
             "the tap is preserved"
         );
+        assert_eq!(map.action_just_released(&input, "interact"), Some(true));
+        input.end_frame();
+        assert_eq!(map.action_just_released(&input, "interact"), Some(false));
     }
 
     #[test]
@@ -241,6 +252,9 @@ mod tests {
         assert!(!input.binding_down(ButtonBinding::Mouse(MouseButton::Left)));
         assert_eq!(map.action_pressed(&input, "jump"), Some(false));
         assert_eq!(map.action_just_pressed(&input, "jump"), Some(false));
+        assert_eq!(map.action_just_released(&input, "jump"), Some(false));
+        input.release(Key::Space);
+        assert_eq!(map.action_just_released(&input, "jump"), Some(false));
         assert_eq!(map.axis(&input, "look_y"), Some(0.0));
         assert!(!input.is_down(Key::Space));
         assert!(!input.just_pressed(Key::Space));

@@ -211,6 +211,7 @@ mod tests {
             assert_eq!(cursor.captured(), next);
             assert!(!keys.is_down(KeyCode::KeyW));
             assert!(!input.is_down(Key::W) && !input.just_pressed(Key::W));
+            assert!(!input.just_released(Key::W));
             assert_eq!(input.mouse_delta(), glam::Vec2::ZERO);
             let actions = engine_core::ActionMap::default();
             assert_eq!(actions.axis(&input, "move_y"), Some(0.0));

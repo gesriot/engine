@@ -1098,6 +1098,61 @@ fn menu_mode_blocks_physical_keys_named_actions_and_axes() -> Result<()> {
 }
 
 #[test]
+fn a_script_sees_only_the_releases_made_by_the_player() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut scene = Scene::new();
+    let actor = scene.spawn()?;
+    fixture.attach(
+        &mut scene,
+        actor,
+        "bow_string",
+        r#"return { on_update = function(self, dt)
+            local shot = Input.action_just_released("jump")
+            local drawn = Input.action_pressed("jump")
+            self.entity:translate(if shot then 1 else 0, if drawn then 1 else 0, 0)
+        end }"#,
+    )?;
+    let mut sim = Simulation::new(scene);
+    let mut input = InputState::<Key>::default();
+    let mut held = 0.0;
+    let mut draw = |sim: &mut Simulation, input: &mut InputState<Key>| -> Result<()> {
+        input.press(Key::Space);
+        sim.tick_with_input(FRAME, &fixture.assets, input)?;
+        held += 1.0;
+        assert_eq!(position(sim, actor)?.y, held);
+        Ok(())
+    };
+    draw(&mut sim, &mut input)?;
+    input.release(Key::Space);
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    assert_eq!(position(&sim, actor)?.x, 1.0);
+
+    // The window lost its focus. The hardware key goes up before it returns.
+    draw(&mut sim, &mut input)?;
+    input.reset();
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    input.release(Key::Space);
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+
+    // Let go in the pause menu, then in a window of the game itself.
+    draw(&mut sim, &mut input)?;
+    sim.presentation_mut().paused = true;
+    input.release(Key::Space);
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    sim.presentation_mut().paused = false;
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+
+    draw(&mut sim, &mut input)?;
+    sim.presentation_mut().mode = engine_scripting::GameUiMode::Menu;
+    input.release(Key::Space);
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    sim.presentation_mut().mode = engine_scripting::GameUiMode::Game;
+    sim.tick_with_input(FRAME, &fixture.assets, &mut input)?;
+    assert_eq!(position(&sim, actor)?.x, 1.0);
+    Ok(())
+}
+
+#[test]
 fn demo_test_storage_does_not_create_or_modify_system_user_files() -> Result<()> {
     use std::{collections::BTreeMap, io, path::Path, path::PathBuf, time::SystemTime};
 
