@@ -1511,7 +1511,7 @@ fn nocked_arrow_prefab(assets: &AssetServer) -> Result<SceneFile> {
         root,
         Transform {
             position: Vec3::new(-0.1435, -0.7163, -0.1083),
-            rotation: Quat::from_xyzw(0.592_8, -0.482_8, 0.271_3, 0.584_6).normalize(),
+            rotation: Quat::from_xyzw(0.592_839, -0.482_831_75, 0.271_317_84, 0.584_638_4),
             ..Default::default()
         },
     )?;
