@@ -133,6 +133,8 @@ actions: (
 
 The runtime captures the mouse while focused. Use the menu binding (Escape by default) to release it, then click the window to capture again. In Editor Play, click the Viewport to capture and press Shift+Esc to return to editor controls. Losing focus clears held inputs in both hosts.
 
+Scripts ask `Input.action_pressed(name)`, `Input.action_just_pressed(name)` and `Input.action_just_released(name)`. Only the player releases an action: a window that loses its focus, a menu or a pause takes it away without a release. A bow that shoots on a release therefore stays silent when the player opens a menu with the string drawn.
+
 ### Standalone demo
 
 From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Use WASD to move, Space to jump and mouse motion to orbit the third-person camera. The standard game camera applies its script property `sensitivity` to the project’s look axes (default multiplier 0.125; 0.00025 radians per count with the bundled bindings). Tune that property on the chase camera or adjust the look bindings; this does not change editor navigation. The courtyard has ramps, steps and a narrow passage to try. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
@@ -349,6 +351,45 @@ drops messages on their way.
 `entity:set_character_enabled(false)` takes the capsule away and stops the
 character, `entity:set_interactable(false)` withdraws the action. Both are the
 **Enabled** checkbox of the component in the Inspector and are saved.
+
+### Shooting and aiming
+
+`scripts/std/projectile.luau` flies and tells what it hit. **New Script… →
+Projectile** makes a script of it. Attach the script to a root object without a
+Collider, whose model points along +Z, and save the object as a prefab. The
+properties are `gravity`, `radius` and `lifetime`. The shooter puts it in the
+scene and sends it on its way:
+
+```lua
+local shot = Scene.spawn_prefab("prefabs/stone.prefab.ron", x, y, z)
+shot:send("launch", { velocity = { vx, vy, vz } })
+
+-- In the script of the object that is hit:
+on_message = function(self, name, data, sender)
+    if name == "hit" then
+        -- data.entity, data.point, data.normal, data.velocity, data.shooter
+    end
+end
+```
+
+Every frame checks the whole way flown with a sphere, so a thin wall is never
+skipped and the place of the hit does not depend on the frame rate. The way from
+the shooter to the start is checked too: nothing starts behind a wall. The
+shooter is never hit, and a slot keeps the flight. A script that does more, like
+an arrow that stays in a wall, calls `launch` and `fly` of the module itself; see
+`arrow.luau` in Alderbrook.
+
+`Scene.spawn_prefab` reads each file once. Play in the editor picks up later
+edits of it; an invalid version is reported and the previous one stays in use.
+
+The standard camera aims on request: after `camera:send("aim", true)` it comes
+closer and looks over the right shoulder of its target, and after `false` it
+returns. Its properties `aim_distance` and `aim_side` set the place, and walls
+stop it on both ways. A crosshair is a panel without a frame:
+
+```lua
+ui:panel("crosshair", "center", 24, true):image("ui/crosshair.png", 24, 24)
+```
 
 ### Finding the way
 
@@ -660,11 +701,23 @@ loses you. After his fall press **E** to search him. If you fall, load the last
 save or start again. Start a new game to meet him: old slots keep their saved
 scene snapshots.
 
+A bow and arrows are in the same chest. With the bow in the hand slot hold the
+left button to draw it and let go to shoot at the crosshair; the right button
+lowers it. A longer draw makes a faster and heavier arrow, and arrows that did
+not hit a body can be picked up. Magic needs nothing in the hands: hold **Q** to
+aim a ball of fire and let go to throw it, press **R** to heal. Both take mana,
+which comes back by itself. Fire burns everybody near the place it hits, you too,
+unless a wall is between. A bandit archer waits in the clearing behind the mill.
+He keeps his distance and shoots at the place where you are at that moment: step
+aside when he draws.
+
 All the rules are Luau. `assets/scripts/combat.luau` decides who is hit
 (in reach, in front, no wall between) and how much is left of a blow;
-`player.luau` and `bandit.luau` keep the health. A weapon is an item whose
+`player.luau` and `foe.luau` keep the health. A weapon is an item whose
 `props` have `damage`, `reach` in meters, `speed` of the clip, and `block`, the
-share of a blow it stops. The damage is `damage × (0.5 + skill / 100)`.
+share of a blow it stops. The damage is `damage × (0.5 + skill / 100)`. A bow
+also has `shot`, the damage of a full draw, and `arrow_speed`. The spells and
+their mana are in `magic.luau`.
 
 ### Day and night
 
@@ -696,6 +749,21 @@ camera:set_post_process({ grading = { temperature = 0.18 }, fog = { density = 0.
 camera:set_post_process({ fog = false }) -- keep bloom and grading
 camera:set_post_process(nil)             -- remove the component
 ```
+
+### Particles
+
+Add **Particle Emitter** to an object for sparks, smoke or a trail. It throws
+particles along the local +Y axis of the object: `rate` per second and `burst` at
+once when it appears, within `spread` degrees of the axis. Size and color change
+from the start to the end of the `lifetime`. **Glowing** particles add their
+light to what is behind them, and `brightness` above 1 feeds Bloom. Without a
+picture (PNG or JPEG) a particle is a soft round dot. **Preview Particles** shows
+the emitter in Edit without changing the scene.
+
+Particles always face the camera and stay in the world: those of a flying arrow
+form a trail, and those of a removed object burn out. A scene shows up to 4096 at
+a time. They are not saved, and a pause stops them. For an effect in the middle of
+the game, make a prefab with the emitter and spawn it.
 
 `--stats` logs FPS and frame timings after 60 presented frames; `--frames N`
 can also limit the run for repeatable measurements. See
