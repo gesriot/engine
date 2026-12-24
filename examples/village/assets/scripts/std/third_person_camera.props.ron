@@ -4,6 +4,9 @@
     "min_distance": Number(1.0),
     "max_distance": Number(9.0),
     "height": Number(0.5),
+    // While a script aims: the distance, and how far to the right.
+    "aim_distance": Number(2.0),
+    "aim_side": Number(0.6),
     "sensitivity": Number(0.125),
     "min_pitch": Number(-70.0),
     "max_pitch": Number(45.0),

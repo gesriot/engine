@@ -219,11 +219,6 @@ fn standard_camera_wheel_uses_project_axis_and_authored_distance_limits() -> Res
 
 #[test]
 fn standard_mouse_look_is_slow_on_both_axes_and_independent_of_frame_time() -> Result<()> {
-    // Alderbrook ships its own script schema; keep the two defaults aligned.
-    assert_eq!(
-        PROPS,
-        include_str!("../../../examples/village/assets/scripts/std/third_person_camera.props.ron")
-    );
     let fixture = Fixture::new()?;
     for (delta, frames) in [
         (Vec2::new(80.0, 40.0), [STEP, STEP]),
@@ -260,6 +255,147 @@ fn standard_mouse_look_is_slow_on_both_axes_and_independent_of_frame_time() -> R
             visible(simulation.scene(), camera)? - visible(simulation.scene(), target)?,
             1e-5
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn alderbrook_has_the_standard_camera_and_only_adds_its_look() {
+    let look = [
+        "local style = require(\"scripts/village_look\")\n\n",
+        "        style.update(self)\n",
+    ];
+    let mut script =
+        include_str!("../../../examples/village/assets/scripts/std/third_person_camera.luau")
+            .to_owned();
+    for line in look {
+        assert_eq!(script.matches(line).count(), 1, "{line:?}");
+        script = script.replace(line, "");
+    }
+    assert_eq!(script, SCRIPT);
+    assert_eq!(
+        PROPS,
+        include_str!("../../../examples/village/assets/scripts/std/third_person_camera.props.ron")
+    );
+}
+
+/// The target aims while the player holds "jump". It is at the origin, and the
+/// camera looks along -Z.
+fn aiming(fixture: &Fixture, walls: &[(Vec3, Vec3)]) -> Result<(Simulation, Entity)> {
+    fs::write(
+        fixture.root.path().join("scripts/target.luau"),
+        r#"return {
+            on_update = function(self)
+                local aims = Input.action_pressed("jump")
+                if aims ~= self.state.aims then
+                    self.state.aims = aims
+                    self.props.camera:send("aim", aims)
+                end
+            end,
+        }"#,
+    )?;
+    fs::write(
+        fixture.root.path().join("scripts/target.props.ron"),
+        r#"{ "camera": Entity(None) }"#,
+    )?;
+    let mut scene = Scene::new();
+    let target_id = Uuid::from_u128(1);
+    let target = scene.spawn_with_uuid(target_id)?;
+    let still = CharacterController {
+        gravity: 0.0,
+        ..Default::default()
+    };
+    scene.set_character_controller(target, still)?;
+    let camera = Fixture::camera(&mut scene, target_id)?;
+    let mut script = ScriptComponent::new("scripts/target.luau");
+    let link = ScriptPropValue::Entity(scene.uuid(camera));
+    script.props.insert("camera".into(), link);
+    scene.set_script(target, script)?;
+    for &(position, scale) in walls {
+        let wall = scene.spawn()?;
+        scene.set_collider(wall, ColliderComponent::default())?;
+        let transform = Transform {
+            position,
+            scale,
+            ..Default::default()
+        };
+        scene.set_transform(wall, transform)?;
+    }
+    Ok((Simulation::new(scene), camera))
+}
+
+#[test]
+fn aiming_brings_the_camera_over_the_shoulder_and_back_without_a_jump() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let (mut simulation, camera) = aiming(&fixture, &[])?;
+    let mut input = InputState::<Key>::default();
+    let (away, close) = (Vec3::new(0.0, 0.5, 4.5), Vec3::new(0.6, 0.5, 2.0));
+    simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+    let mut last = visible(simulation.scene(), camera)?;
+    assert!(last.abs_diff_eq(away, 1e-5), "{last}");
+    for (held, goal) in [(true, close), (false, away)] {
+        if held {
+            input.press(Key::Space);
+        } else {
+            input.release(Key::Space);
+        }
+        for _ in 0..90 {
+            simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+            let now = visible(simulation.scene(), camera)?;
+            assert!(now.distance(goal) <= last.distance(goal) + 1e-5, "{now}");
+            assert!(now.distance(last) < 0.5, "a jump from {last} to {now}");
+            last = now;
+        }
+        assert!(last.abs_diff_eq(goal, 0.01), "{last} instead of {goal}");
+    }
+    assert!(last.abs_diff_eq(away, 1e-3), "{last}");
+
+    // The same way in the same time, whatever the frame rate is.
+    let mut places = Vec::new();
+    for frames in [6, 24] {
+        let (mut simulation, camera) = aiming(&fixture, &[])?;
+        let mut input = InputState::<Key>::default();
+        input.press(Key::Space);
+        // The message arrives at the end of the first frame.
+        simulation.tick_with_input(Duration::from_millis(1), &fixture.assets, &mut input)?;
+        for _ in 0..frames {
+            let dt = Duration::from_millis(120) / frames;
+            simulation.tick_with_input(dt, &fixture.assets, &mut input)?;
+        }
+        places.push(visible(simulation.scene(), camera)?.x);
+    }
+    assert!((places[0] - places[1]).abs() < 0.01, "{places:?}");
+    Ok(())
+}
+
+#[test]
+fn aiming_next_to_a_wall_leaves_the_camera_on_the_same_side_of_it() -> Result<()> {
+    // The camera is a sphere of 0.22 m and keeps 0.06 m of clearance.
+    let fixture = Fixture::new()?;
+    let right = (Vec3::X * 0.7, Vec3::new(0.2, 8.0, 12.0));
+    let back = (Vec3::Z * 1.5, Vec3::new(12.0, 8.0, 0.2));
+    for (walls, goal) in [
+        (vec![right], Vec3::new(0.32, 0.5, 2.0)),
+        (vec![back], Vec3::new(0.6, 0.5, 1.12)),
+        (vec![right, back], Vec3::new(0.32, 0.5, 1.12)),
+    ] {
+        let (mut simulation, camera) = aiming(&fixture, &walls)?;
+        let mut input = InputState::<Key>::default();
+        input.press(Key::Space);
+        for frame in 0..240 {
+            if frame == 120 {
+                input.release(Key::Space);
+            }
+            simulation.tick_with_input(STEP, &fixture.assets, &mut input)?;
+            let now = visible(simulation.scene(), camera)?;
+            assert!(now.x < 0.36 || walls[0] != right, "{now} in the wall");
+            assert!(now.z < 1.16 || !walls.contains(&back), "{now} in the wall");
+            if frame == 119 {
+                assert!(now.abs_diff_eq(goal, 0.01), "{now} instead of {goal}");
+            }
+        }
+        let rest = visible(simulation.scene(), camera)?;
+        assert!(rest.x.abs() < 1e-3, "{rest}");
     }
     Ok(())
 }
