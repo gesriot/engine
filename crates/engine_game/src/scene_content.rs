@@ -215,21 +215,23 @@ mod tests {
             object(6, "Horn", &sound("audio/nope.ogg")),
             object(7, "Tower", &mesh("models/nope.glb#mesh0.0")),
         ];
-        let scene = assets.join("scenes/main.ron");
         fs::write(
-            &scene,
+            assets.join("scenes/main.ron"),
             format!("(version: 1, entities: [{}])", entities.concat()),
         )?;
-        let prefab = assets.join("prefabs/lamp.prefab.ron");
         fs::write(
-            &prefab,
+            assets.join("prefabs/lamp.prefab.ron"),
             format!(
                 "(version: 1, entities: [{}])",
                 object(1, "Lamp", &script("scripts/gone.luau"))
             ),
         )?;
 
-        let problems = validate_scenes_and_scripts(&Project::open(temp.path())?);
+        let project = Project::open(temp.path())?;
+        // The project resolves links in the path of the temporary folder.
+        let prefab = project.assets_root().join("prefabs/lamp.prefab.ron");
+        let scene = project.assets_root().join("scenes/main.ron");
+        let problems = validate_scenes_and_scripts(&project);
         let found: Vec<_> = problems
             .iter()
             .map(|problem| {
