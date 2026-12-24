@@ -67,7 +67,9 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
     assert_eq!(influenced.len(), bones.len());
 
     let animations: Vec<_> = model.animations().collect();
-    // Only the fallen do not come back to the pose they started from.
+    // The fallen do not come back to the pose they started from, and a shot
+    // goes on from where the drawing ended.
+    let one_way = ["death", "draw", "shoot", "cast"];
     let expected = [
         ("idle", 5),
         ("walk", 5),
@@ -75,6 +77,9 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
         ("block", 3),
         ("hurt", 4),
         ("death", 7),
+        ("draw", 4),
+        ("shoot", 5),
+        ("cast", 4),
     ];
     assert_eq!(animations.len(), expected.len());
     for (clip, (name, keys)) in animations.into_iter().zip(expected) {
@@ -98,7 +103,7 @@ fn shipped_townsfolk_matches_generator_and_covers_each_bone() -> Result<()> {
             };
             let values: Vec<_> = rotations.into_f32().collect();
             assert_eq!(values.len(), times.len());
-            if name != "death" {
+            if !one_way.contains(&name) {
                 assert_eq!(values.first(), values.last(), "{name} must end as it began");
             }
             moves |= values.windows(2).any(|p| p[0] != p[1]);

@@ -262,6 +262,7 @@ impl Figure {
 }
 
 struct Limb {
+    clavicle: u16,
     arm: u16,
     elbow: u16,
     hand: u16,
@@ -276,10 +277,18 @@ impl Limb {
     /// Fingers bent by so many steps at each joint through the whole clip.
     /// `x` is the side.
     fn bent(&self, x: i32, curl: i32, keys: usize) -> impl Iterator<Item = (u16, Vec<[f32; 4]>)> {
+        self.curled(x, vec![curl; keys])
+    }
+
+    /// The same with a bend of its own at each key.
+    fn curled(&self, x: i32, curls: Vec<i32>) -> impl Iterator<Item = (u16, Vec<[f32; 4]>)> {
         let first = self.fingers;
         (0..15).map(move |index| {
-            let curl = if index < 3 { curl / 2 } else { curl };
-            (first + index, vec![turn([0, 0, -curl * x]); keys])
+            let bend = |curl: &i32| {
+                let curl = if index < 3 { curl / 2 } else { *curl };
+                turn([0, 0, -curl * x])
+            };
+            (first + index, curls.iter().map(bend).collect())
         })
     }
 }
@@ -353,6 +362,7 @@ fn side(figure: &mut Figure, name: &str, x: f32, pelvis: u16, chest: u16) -> Lim
         (16, 8),
     );
     Limb {
+        clavicle,
         arm,
         elbow,
         hand,
@@ -956,6 +966,169 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
             .into(),
         )),
     );
+    // The left hand carries the bow up while the right one takes the string and
+    // pulls it to the chin until 0.8 s. The drawn pose lasts a little longer, so
+    // that a script has time to notice it.
+    let times = [0.0, 0.25, 0.8, 1.1];
+    let draw = clip(
+        &mut geometry,
+        "draw",
+        &times,
+        [
+            (
+                spine,
+                turns([[0, 0, 0], [0, -1, 0], [0, -3, 0], [0, -3, 0]]),
+            ),
+            (
+                chest,
+                turns([[0, 0, 0], [0, -2, 0], [0, -5, 0], [0, -5, 0]]),
+            ),
+            (head, turns([[0, 0, 0], [0, 3, 0], [0, 8, 0], [0, 8, 0]])),
+            (
+                left.arm,
+                turns([[0, 0, 0], [-11, -1, -1], [-12, 5, -1], [-12, 5, -1]]),
+            ),
+            (
+                left.elbow,
+                turns([[0, 0, 0], [-1, 0, 0], [0, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                left.hand,
+                turns([[0, 0, 0], [0, 0, 4], [0, 0, 4], [0, 0, 4]]),
+            ),
+            (
+                right.clavicle,
+                turns([[0, 0, 0], [-2, 2, -1], [-4, 2, -2], [-4, 2, -2]]),
+            ),
+            (
+                right.arm,
+                turns([[0, 0, 0], [-3, 13, -8], [-4, 12, -6], [-4, 12, -6]]),
+            ),
+            (
+                right.elbow,
+                turns([[0, 0, 0], [-4, 0, 0], [-11, 0, 0], [-11, 0, 0]]),
+            ),
+            (
+                right.hand,
+                turns([[0, 0, 0], [3, 2, 0], [4, -1, 1], [4, -1, 1]]),
+            ),
+        ]
+        .into_iter()
+        .chain(left.bent(1, FIST, times.len()))
+        .chain(right.bent(-1, FIST, times.len())),
+        None,
+    );
+    // From the drawn pose: the fingers open and the string takes the arrow.
+    let times = [0.0, 0.05, 0.2, 0.38, 0.6];
+    let shoot = clip(
+        &mut geometry,
+        "shoot",
+        &times,
+        [
+            (
+                spine,
+                turns([[0, -3, 0], [0, -3, 0], [0, -3, 0], [0, -1, 0], [0, 0, 0]]),
+            ),
+            (
+                chest,
+                turns([[0, -5, 0], [0, -6, 0], [0, -6, 0], [0, -3, 0], [0, 0, 0]]),
+            ),
+            (
+                head,
+                turns([[0, 8, 0], [0, 9, 0], [0, 9, 0], [0, 4, 0], [0, 0, 0]]),
+            ),
+            (
+                left.arm,
+                turns([
+                    [-12, 5, -1],
+                    [-12, 6, -1],
+                    [-12, 6, -1],
+                    [-7, 2, 0],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                left.elbow,
+                turns([[0, 0, 0], [-1, 0, 0], [-1, 0, 0], [-2, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                left.hand,
+                turns([[0, 0, 4], [0, 0, 4], [0, 0, 4], [0, 0, 2], [0, 0, 0]]),
+            ),
+            (
+                right.clavicle,
+                turns([
+                    [-4, 2, -2],
+                    [-4, 1, -2],
+                    [-4, 1, -2],
+                    [-2, 0, -1],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.arm,
+                turns([
+                    [-4, 12, -6],
+                    [-4, 10, -6],
+                    [-4, 10, -6],
+                    [-2, 4, -3],
+                    [0, 0, 0],
+                ]),
+            ),
+            (
+                right.elbow,
+                turns([[-11, 0, 0], [-12, 0, 0], [-12, 0, 0], [-7, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                right.hand,
+                turns([[4, -1, 1], [2, 0, 0], [2, 0, 0], [1, 0, 0], [0, 0, 0]]),
+            ),
+        ]
+        .into_iter()
+        .chain(left.bent(1, FIST, times.len()))
+        .chain(right.curled(-1, vec![FIST, 2, 2, RELAXED, RELAXED])),
+        None,
+    );
+    // From a raised open hand to a push forward at 0.14 s.
+    let times = [0.0, 0.14, 0.32, 0.65];
+    let cast = clip(
+        &mut geometry,
+        "cast",
+        &times,
+        [
+            (spine, turns([[0, 1, 0], [1, -1, 0], [1, -1, 0], [0, 0, 0]])),
+            (chest, turns([[0, 2, 0], [1, -2, 0], [1, -2, 0], [0, 0, 0]])),
+            (head, turns([[0, -3, 0], [-2, 3, 0], [-2, 3, 0], [0, 0, 0]])),
+            (
+                left.clavicle,
+                turns([[-1, -2, 1], [-4, 1, 1], [-4, 1, 1], [0, 0, 0]]),
+            ),
+            (
+                left.arm,
+                turns([[-6, -2, 6], [-2, -9, 8], [-2, -9, 8], [0, 0, 0]]),
+            ),
+            (
+                left.elbow,
+                turns([[-9, 0, 0], [-3, 0, 0], [-3, 0, 0], [0, 0, 0]]),
+            ),
+            (
+                left.hand,
+                turns([[-2, -6, 7], [2, -3, 7], [2, -3, 7], [0, 0, 0]]),
+            ),
+            (
+                right.arm,
+                turns([[0, 0, -1], [2, 0, -2], [2, 0, -2], [0, 0, 0]]),
+            ),
+            (
+                right.elbow,
+                turns([[-3, 0, 0], [-5, 0, 0], [-5, 0, 0], [0, 0, 0]]),
+            ),
+        ]
+        .into_iter()
+        .chain(left.curled(1, vec![1, 0, 1, RELAXED]))
+        .chain(right.bent(-1, FIST, times.len())),
+        None,
+    );
     let mut scene_nodes = vec![0, 1];
     let mut images = vec![image(&mut geometry, GUARD)?, image(&mut geometry, CITIZEN)?];
     let mut textures = vec![
@@ -983,7 +1156,7 @@ pub(super) fn skinned_townsfolk(traveler: bool) -> Result<Vec<u8>> {
         "scene":0, "scenes":[{"nodes":scene_nodes}], "nodes":nodes,
         "skins":[{"name":"Townsfolk rig","skeleton":1,
             "joints":(1..=figure.bones.len()).collect::<Vec<_>>(), "inverseBindMatrices":inverse_bind}],
-        "animations":[idle,walk,attack,block,hurt,death],
+        "animations":[idle,walk,attack,block,hurt,death,draw,shoot,cast],
         "images":images,
         "samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],
         "textures":textures,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthesize the CC0 sounds of the examples; the music requires FFmpeg/libvorbis.
 
-`--combat` writes only the four combat sounds of Alderbrook, without FFmpeg.
+`--combat` writes only the combat sounds of Alderbrook, without FFmpeg.
 """
 
 import array
@@ -88,45 +88,47 @@ def note(midi):
     return 440 * 2 ** ((midi - 69) / 12)
 
 
+def noise(rng, low, high):
+    """White noise between two one-pole filters, given in hertz."""
+    soft = slow = 0
+
+    def sample(sweep=1.0):
+        nonlocal soft, slow
+        soft += (1 - math.exp(-TAU * high * sweep / RATE)) * (rng.uniform(-1, 1) - soft)
+        slow += (1 - math.exp(-TAU * low * sweep / RATE)) * (soft - slow)
+        return soft - slow
+
+    return sample
+
+
+def thud(age, start, end, decay):
+    # The pitch drops while the sound dies away, like a soft heavy body.
+    if age < 0:
+        return 0
+    phase = end * age + (start - end) * (1 - math.exp(-30 * age)) / 30
+    return min(1, age * 700) * math.exp(-decay * age) * math.sin(TAU * phase)
+
+
+def fade(t, length):
+    return min(1, (length - t) / 0.03)
+
+
 def write_combat():
     rng = random.Random(1206)
-
-    def noise(low, high):
-        """White noise between two one-pole filters, given in hertz."""
-        soft = slow = 0
-
-        def sample(sweep=1.0):
-            nonlocal soft, slow
-            soft += (1 - math.exp(-TAU * high * sweep / RATE)) * (rng.uniform(-1, 1) - soft)
-            slow += (1 - math.exp(-TAU * low * sweep / RATE)) * (soft - slow)
-            return soft - slow
-
-        return sample
-
-    def thud(age, start, end, decay):
-        # The pitch drops while the sound dies away, like a soft heavy body.
-        if age < 0:
-            return 0
-        phase = end * age + (start - end) * (1 - math.exp(-30 * age)) / 30
-        return min(1, age * 700) * math.exp(-decay * age) * math.sin(TAU * phase)
-
-    def fade(t, length):
-        return min(1, (length - t) / 0.03)
-
-    air = noise(500, 1900)
+    air = noise(rng, 500, 1900)
 
     def swing(t):
         # The loudest and brightest moment is when the weapon is fastest.
         rise = math.sin(math.pi * min(1, t / 0.3)) ** 2.4
         return 0.9 * rise * air(0.55 + 0.9 * rise)
 
-    skin = noise(180, 2600)
+    skin = noise(rng, 180, 2600)
 
     def hit(t):
         slap = min(1, t * 900) * math.exp(-48 * t) * skin()
         return fade(t, 0.26) * (0.66 * thud(t, 210, 72, 17) + 0.6 * slap)
 
-    chip = noise(900, 5200)
+    chip = noise(rng, 900, 5200)
 
     def block(t):
         ring = sum(
@@ -135,7 +137,7 @@ def write_combat():
         )
         return fade(t, 0.3) * min(1, t * 1200) * (ring + 0.6 * math.exp(-85 * t) * chip())
 
-    cloth = noise(250, 1500)
+    cloth = noise(rng, 250, 1500)
 
     def fall(t):
         rustle = 0.5 * math.sin(math.pi * min(1, t / 0.6)) * cloth()
@@ -151,8 +153,63 @@ def write_combat():
         write_wave(VILLAGE / f"{name}.wav", duration, signal)
 
 
+def write_shots():
+    rng = random.Random(1207)
+    snap = noise(rng, 700, 4200)
+
+    def bow(t):
+        # The string slaps, hums for a moment, and the arrow leaves with air.
+        hum = sum(
+            gain * math.exp(-decay * t) * sine(hz, t)
+            for hz, gain, decay in [(147, 0.42, 15), (296, 0.24, 21), (521, 0.1, 30)]
+        )
+        slap = 0.55 * math.exp(-70 * t) * snap()
+        return fade(t, 0.34) * min(1, t * 900) * (hum + slap)
+
+    splinter = noise(rng, 500, 3600)
+
+    def arrow_hit(t):
+        # A knock on wood, then the shaft quivers.
+        quiver = 0.16 * math.exp(-13 * t) * sine(188, t) * (0.6 + 0.4 * sine(31, t))
+        knock = 0.62 * thud(t, 340, 128, 26) + 0.6 * math.exp(-60 * t) * splinter()
+        return fade(t, 0.3) * (knock + quiver)
+
+    flame = noise(rng, 160, 1500)
+
+    def fire_throw(t):
+        rise = min(1, t / 0.09) * math.exp(-4.5 * max(0, t - 0.09))
+        flutter = 0.8 + 0.2 * sine(23, t)
+        return fade(t, 0.55) * 1.5 * rise * flutter * flame(0.7 + 0.9 * rise)
+
+    blast = noise(rng, 60, 1300)
+
+    def fire_burst(t):
+        roar = 1.7 * min(1, t * 300) * math.exp(-5.2 * t) * blast(0.35 + 1.5 * math.exp(-8 * t))
+        return 0.45 * fade(t, 0.9) * (0.62 * thud(t, 150, 41, 7) + roar)
+
+    def heal(t):
+        # Three soft bells, each a step higher.
+        value = 0
+        for index, hz in enumerate((523.25, 659.25, 783.99)):
+            age = t - 0.09 * index
+            if age > 0:
+                envelope = min(1, age * 60) * math.exp(-4.6 * age)
+                value += 0.2 * envelope * (sine(hz, age) + 0.3 * sine(2 * hz, age))
+        return fade(t, 1.0) * value
+
+    for name, duration, signal in [
+        ("bow", 0.34, bow),
+        ("arrow_hit", 0.3, arrow_hit),
+        ("fire_throw", 0.55, fire_throw),
+        ("fire_burst", 0.9, fire_burst),
+        ("heal", 1.0, heal),
+    ]:
+        write_wave(VILLAGE / f"{name}.wav", duration, signal)
+
+
 def main():
     write_combat()
+    write_shots()
     if "--combat" in sys.argv[1:]:
         return
     OUT.mkdir(parents=True, exist_ok=True)

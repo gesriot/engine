@@ -9,5 +9,8 @@
         "death": [
             (name: "fall", time: 0.92),
         ],
+        "cast": [
+            (name: "throw", time: 0.14),
+        ],
     },
 )
