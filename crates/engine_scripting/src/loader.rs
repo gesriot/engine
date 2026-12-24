@@ -58,6 +58,11 @@ impl ModuleLoader {
         self.sources.borrow_mut().poll_changes()
     }
 
+    #[cfg(test)]
+    pub(crate) fn reads(&self) -> usize {
+        self.sources.borrow().reads.get()
+    }
+
     pub(crate) fn read_sidecar(&self, path: &AssetPath) -> SourceRevision {
         self.sources.borrow().read(path)
     }

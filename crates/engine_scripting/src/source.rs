@@ -93,6 +93,8 @@ pub(crate) struct Sources {
     watching: bool,
     warned: bool,
     retry_at: Instant,
+    #[cfg(test)]
+    pub(crate) reads: std::cell::Cell<usize>,
 }
 
 impl Sources {
@@ -128,6 +130,8 @@ impl Sources {
             watching: false,
             warned,
             retry_at: Instant::now(),
+            #[cfg(test)]
+            reads: Default::default(),
         };
         this.refresh_watches(false);
         Ok(this)
@@ -174,6 +178,8 @@ impl Sources {
     }
 
     pub(crate) fn read(&self, path: &AssetPath) -> SourceRevision {
+        #[cfg(test)]
+        self.reads.set(self.reads.get() + 1);
         let bytes = read_source(&self.assets, path);
         let mut hash = DefaultHasher::new();
         bytes.is_ok().hash(&mut hash);

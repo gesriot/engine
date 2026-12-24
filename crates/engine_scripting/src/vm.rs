@@ -161,6 +161,8 @@ impl Hooks {
 #[derive(Default)]
 struct Module {
     last_seen: Option<u64>,
+    /// The `ScriptRuntime::files_version` it was last compared with.
+    files_version: u64,
     source_revision: Option<u64>,
     version: u64,
     hooks: Option<Result<Hooks, ScriptingError>>,
@@ -278,6 +280,9 @@ pub struct ScriptRuntime {
     instances: HashMap<Uuid, Instance>,
     active: Vec<Uuid>,
     begin_epoch: u64,
+    /// Grows when files may have changed. A script that appears meanwhile is
+    /// not a reason to read them all: a game shoots arrows in a fight.
+    files_version: u64,
     hierarchy_stack: Vec<Entity>,
     collisions: Vec<Collision>,
 }
@@ -328,6 +333,7 @@ impl ScriptRuntime {
             instances: HashMap::new(),
             active: Vec::new(),
             begin_epoch: 0,
+            files_version: 0,
             hierarchy_stack: Vec::new(),
             collisions: Vec::new(),
         })
@@ -469,7 +475,9 @@ impl ScriptRuntime {
     /// before starting the next phase.
     pub fn run_phase(&mut self, mut context: ScriptContext, phase: ScriptPhase) -> ScriptContext {
         context.ui_hook = matches!(phase, ScriptPhase::Ui);
-        let scripts_changed = matches!(phase, ScriptPhase::Begin) && self.reconcile(&context.scene);
+        if matches!(phase, ScriptPhase::Begin) {
+            self.reconcile(&context.scene);
+        }
         if matches!(phase, ScriptPhase::LateUpdate(_)) {
             context.begin_late_update();
         }
@@ -489,7 +497,7 @@ impl ScriptRuntime {
             "phases have exclusive, non-overlapping context ownership"
         );
         match phase {
-            ScriptPhase::Begin => self.start_and_reload(scripts_changed),
+            ScriptPhase::Begin => self.start_and_reload(),
             ScriptPhase::SceneEnter(spawn) => self.update_all(Hook::SceneEnter(spawn)),
             ScriptPhase::Interact(selected) => dispatch(
                 &self.lua,
@@ -526,8 +534,7 @@ impl ScriptRuntime {
         context
     }
 
-    fn reconcile(&mut self, scene: &Scene) -> bool {
-        let mut scripts_changed = false;
+    fn reconcile(&mut self, scene: &Scene) {
         self.active.clear();
         scene.visit_scripts(&mut self.hierarchy_stack, |uuid, script| {
             match self.instances.entry(uuid) {
@@ -541,7 +548,6 @@ impl ScriptRuntime {
                             &self.reject_props,
                             &self.write_self,
                         );
-                        scripts_changed = true;
                     } else if instance.props != script.props {
                         instance.props.clone_from(&script.props);
                         instance.props_dirty = true;
@@ -556,21 +562,18 @@ impl ScriptRuntime {
                         &self.reject_props,
                         &self.write_self,
                     ));
-                    scripts_changed = true;
                 }
             }
             self.active.push(uuid);
         });
         self.instances
             .retain(|_, instance| std::mem::take(&mut instance.seen));
-        scripts_changed
     }
 
-    fn start_and_reload(&mut self, scripts_changed: bool) {
-        let files_changed =
-            self.loader.poll_changes() || scripts_changed || !self.requested_reload.is_empty();
-        if files_changed {
+    fn start_and_reload(&mut self) {
+        if self.loader.poll_changes() || !self.requested_reload.is_empty() {
             self.loader.invalidate_changed();
+            self.files_version += 1;
         }
         let epoch = self.begin_epoch;
         self.begin_epoch = epoch.wrapping_add(1);
@@ -591,7 +594,9 @@ impl ScriptRuntime {
                 continue;
             }
             module.last_seen = Some(epoch);
-            if module.hooks.is_none() || files_changed {
+            // A script without instances catches up when it gets one again.
+            if module.hooks.is_none() || module.files_version != self.files_version {
+                module.files_version = self.files_version;
                 module.refresh(&self.lua, &self.loader, path);
             }
         }
@@ -1384,6 +1389,67 @@ mod tests {
                 .expect("a file below the fixture root has a parent"),
         )?;
         fs::write(path, bytes)
+    }
+
+    #[test]
+    fn a_new_instance_reads_no_files_and_still_gets_their_changes() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = "scripts/arrow.luau";
+        let arrow = |name: &str| {
+            format!(
+                "return {{ on_start = function(self) self.state.name = \"{name}\" .. self.props.size end }}"
+            )
+        };
+        write(root.path(), path, &arrow("old"))?;
+        write(
+            root.path(),
+            "scripts/arrow.props.ron",
+            r#"{"size": Number(1.0)}"#,
+        )?;
+        write(root.path(), "scripts/archer.luau", "return {}")?;
+        let mut scene = Scene::new();
+        attach_script(&mut scene, "scripts/archer.luau")?;
+        let mut runtime = ScriptRuntime::new(root.path())?;
+        let shoot = |runtime: &mut ScriptRuntime, mut scene: Scene| {
+            let uuid = attach_script(&mut scene, path)?;
+            let mut context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+            let name = state(runtime, uuid)?.raw_get::<String>("name")?;
+            let entity = context.scene.entity_by_uuid(uuid);
+            context
+                .scene
+                .despawn_recursive(entity.expect("the arrow is there"))?;
+            let context = runtime.run_phase(context, ScriptPhase::Begin);
+            anyhow::Ok((name, context.scene))
+        };
+        // The watcher may still tell about the files written above.
+        let timeout = Instant::now() + Duration::from_secs(3);
+        loop {
+            let reads = runtime.loader.reads();
+            let (name, next) = shoot(&mut runtime, scene)?;
+            assert_eq!(name, "old1");
+            scene = next;
+            if runtime.loader.reads() == reads {
+                break;
+            }
+            assert!(
+                Instant::now() < timeout,
+                "every arrow reads the files again"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Both files change while no arrow is there.
+        write(root.path(), path, &arrow("new"))?;
+        write(
+            root.path(),
+            "scripts/arrow.props.ron",
+            r#"{"size": Number(2.0)}"#,
+        )?;
+        runtime.request_reload(&path.parse()?);
+        let context = runtime.run_phase(ScriptContext::new(scene), ScriptPhase::Begin);
+        let (name, _) = shoot(&mut runtime, context.scene)?;
+        assert_eq!(name, "new2");
+        Ok(())
     }
 
     #[test]
