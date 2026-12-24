@@ -1,10 +1,10 @@
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 
 use engine_assets::{AssetPath, AssetServer, TerrainData};
 use engine_core::{ActionMap, InputState, Key};
 use engine_physics::{PhysicsWorld, RayHit};
 use engine_scene::{
-    Entity, PrefabAsset, RenderGlobalTransform, Scene, SceneError, TerrainSample, Transform, Uuid,
+    Entity, RenderGlobalTransform, Scene, SceneError, TerrainSample, Transform, Uuid,
 };
 use glam::{EulerRot, Vec2, Vec3};
 use mlua::{
@@ -36,7 +36,7 @@ pub struct ScriptContext {
     pub residents: crate::ResidentSystem,
     pub navigation: crate::Navigation,
     pub(crate) messages: Vec<crate::message::Message>,
-    pub(crate) prefab_root: Option<PathBuf>,
+    pub prefabs: crate::SpawnPrefabs,
     terrains: Vec<(Entity, Arc<TerrainData>)>,
     pub(crate) commands: CommandBuffer,
     warned_stale: HashSet<Option<Uuid>>,
@@ -61,7 +61,7 @@ impl ScriptContext {
             residents: crate::ResidentSystem::default(),
             navigation: crate::Navigation::default(),
             messages: Vec::new(),
-            prefab_root: None,
+            prefabs: crate::SpawnPrefabs::default(),
             terrains: Vec::new(),
             commands: CommandBuffer::default(),
             warned_stale: HashSet::new(),
@@ -136,8 +136,8 @@ impl ScriptContext {
     }
 
     pub fn enable_prefabs(&mut self, assets: &AssetServer) {
-        if self.prefab_root.is_none() {
-            self.prefab_root = Some(assets.root().to_path_buf());
+        if self.prefabs.root.is_none() {
+            self.prefabs.root = Some(assets.root().to_path_buf());
         }
     }
 
@@ -378,10 +378,7 @@ pub(crate) fn install_api(lua: &Lua) -> mlua::Result<()> {
                 return Err(mlua::Error::runtime("spawn_prefab position must be finite"));
             }
             with_context(lua, |ctx| {
-                let root = ctx.prefab_root.as_deref().ok_or_else(|| {
-                    mlua::Error::runtime("Scene.spawn_prefab requires a project simulation")
-                })?;
-                let prefab = PrefabAsset::load(&path, root).map_err(mlua::Error::external)?;
+                let prefab = ctx.prefabs.load(&path)?;
                 let mut transform = prefab.root_transform().map_err(mlua::Error::external)?;
                 transform.position = position;
                 Ok(EntityHandle(ctx.commands.reserve_prefab(

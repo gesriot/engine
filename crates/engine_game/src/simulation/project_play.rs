@@ -252,6 +252,7 @@ impl Simulation {
             if project.prefab_watcher.refresh(&mut context.scene, assets) > 0 {
                 project.revision = project.revision.wrapping_add(1);
             }
+            context.prefabs.refresh();
             let scene = &context.scene;
             let inventories = &context.game.inventories;
             let equipment = &context.game.equipment;
@@ -624,6 +625,7 @@ impl Simulation {
             .context
             .navigation
             .inherit(&mut self.context_mut().navigation);
+        prepared.context.prefabs = std::mem::take(&mut self.context_mut().prefabs);
         prepared.context.audio = std::mem::take(&mut self.context_mut().audio);
         prepared.context.presentation = std::mem::take(&mut self.context_mut().presentation);
         prepared.context.presentation.clear_ui();

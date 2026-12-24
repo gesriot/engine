@@ -19,6 +19,7 @@ mod localization_api;
 mod message;
 mod navigation;
 mod post_process_api;
+mod prefabs;
 mod presentation;
 mod props;
 mod resident;
@@ -40,6 +41,7 @@ pub use dialogue::DialogueRuntime;
 pub use game::{GameApi, GameCommand};
 pub use interaction::InteractionTarget;
 pub use navigation::Navigation;
+pub use prefabs::SpawnPrefabs;
 pub use presentation::{GamePresentation, GameUiMode};
 pub use props::{
     ScriptPropSchema, materialize_flattened_prefab_defaults, materialize_prefab_entity_defaults,

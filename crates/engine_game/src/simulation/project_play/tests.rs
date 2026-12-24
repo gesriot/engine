@@ -797,6 +797,59 @@ fn scripts_switch_components_off_and_a_slot_keeps_them_off() -> Result<()> {
 }
 
 #[test]
+fn a_spawned_prefab_is_read_once_and_its_edits_are_picked_up() -> Result<()> {
+    const PATH: &str = "prefabs/arrow.prefab.ron";
+    let mut f = Fixture::new()?;
+    fs::create_dir_all(f.assets.root().join("prefabs"))?;
+    let write = |f: &Fixture, name: &str| {
+        let mut prefab = Scene::new();
+        let root = prefab.spawn_with_uuid(Uuid::from_u128(7))?;
+        prefab.set_tag(root, Tag(name.into()))?;
+        f.write_scene(PATH, &prefab)
+    };
+    let mut scene = Scene::new();
+    let archer = scripted(
+        &f,
+        &mut scene,
+        "archer",
+        r#"return { on_update = function(self)
+            Scene.spawn_prefab("prefabs/arrow.prefab.ron", 0, 0, 0)
+        end }"#,
+    )?;
+    let count = |sim: &Simulation, name: &str| {
+        let scene = sim.scene();
+        let named = |&&root: &&Entity| scene.component::<Tag>(root).is_some_and(|t| t.0 == name);
+        scene.roots().iter().filter(named).count()
+    };
+    let mut sim = f.simulation(scene);
+    let mut input = InputState::default();
+    let mut shoot = |sim: &mut Simulation, f: &mut Fixture| -> Result<()> {
+        sim.tick_project_with_input(DT, &mut f.assets, &mut input)?;
+        assert!(!sim.is_script_faulted(archer));
+        Ok(())
+    };
+    // The game has the mouse: files are not looked at.
+    sim.set_watch_files(false);
+    write(&f, "Old")?;
+    shoot(&mut sim, &mut f)?;
+    write(&f, "New arrow")?;
+    shoot(&mut sim, &mut f)?;
+    fs::remove_file(f.assets.root().join(PATH))?;
+    shoot(&mut sim, &mut f)?;
+    assert_eq!((count(&sim, "Old"), count(&sim, "New arrow")), (3, 0));
+
+    sim.set_watch_files(true);
+    fs::write(f.assets.root().join(PATH), "not a prefab")?;
+    shoot(&mut sim, &mut f)?;
+    assert_eq!((count(&sim, "Old"), count(&sim, "New arrow")), (4, 0));
+    write(&f, "New arrow")?;
+    std::thread::sleep(Duration::from_millis(275));
+    shoot(&mut sim, &mut f)?;
+    assert_eq!((count(&sim, "Old"), count(&sim, "New arrow")), (0, 5));
+    Ok(())
+}
+
+#[test]
 fn lua_post_process_is_restored_with_the_scene_snapshot() -> Result<()> {
     use engine_scene::{Bloom, ColorGrading, Fog, PostProcess};
 

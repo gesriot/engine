@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use engine_assets::{AssetPath, AssetServer};
 use engine_physics::PhysicsWorld;
@@ -94,7 +94,7 @@ enum Pending {
         name: String,
     },
     SpawnPrefab {
-        prefab: PrefabAsset,
+        prefab: Arc<PrefabAsset>,
         instance: PrefabInstance,
         script: Option<Uuid>,
         world_item: Option<Box<WorldItem>>,
@@ -144,7 +144,7 @@ impl CommandBuffer {
         &mut self,
         scene: &Scene,
         path: AssetPath,
-        prefab: PrefabAsset,
+        prefab: Arc<PrefabAsset>,
         transform: Transform,
         script: Option<Uuid>,
     ) -> Uuid {
@@ -155,7 +155,7 @@ impl CommandBuffer {
         &mut self,
         scene: &Scene,
         path: AssetPath,
-        prefab: PrefabAsset,
+        prefab: Arc<PrefabAsset>,
         transform: Transform,
         script: Option<Uuid>,
         item: WorldItem,
@@ -167,7 +167,7 @@ impl CommandBuffer {
         &mut self,
         scene: &Scene,
         path: AssetPath,
-        prefab: PrefabAsset,
+        prefab: Arc<PrefabAsset>,
         transform: Transform,
         script: Option<Uuid>,
         world_item: Option<Box<WorldItem>>,

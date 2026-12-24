@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use engine_assets::AssetPath;
 use engine_gameplay::ItemDefinition;
 use engine_scene::{
-    Inventory, InventoryError, ItemPickup, ItemStack, PrefabAsset, Scene, SceneError,
-    ScriptPropValue, Uuid, valid_inventory_name,
+    Inventory, InventoryError, ItemPickup, ItemStack, Scene, SceneError, ScriptPropValue, Uuid,
+    valid_inventory_name,
 };
 use glam::Vec3;
 use mlua::{AnyUserData, Lua, Table, UserData, UserDataMethods, Value};
@@ -348,15 +348,11 @@ fn spawn(
             definition.stack,
         )));
     }
-    let root = ctx
-        .prefab_root
-        .as_deref()
-        .ok_or_else(|| mlua::Error::runtime("world items require a project simulation"))?;
     let path = definition
         .world
         .parse::<AssetPath>()
         .map_err(mlua::Error::external)?;
-    let prefab = PrefabAsset::load(&path, root).map_err(mlua::Error::external)?;
+    let prefab = ctx.prefabs.load(&path)?;
     let mut transform = prefab.root_transform().map_err(mlua::Error::external)?;
     transform.position = position;
     let world_item = WorldItem { stack, drop };
