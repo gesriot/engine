@@ -165,7 +165,10 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
     let project = Project::open(root())?;
     let store = SlotStore::new(slots.path().join("slots"), project.id().into());
     let mut run = Run::open(&project, store)?;
-    let settings = PlayerSettings::load_at(&project, slots.path().join("settings.ron"));
+    let file = slots.path().join("settings.ron");
+    let mut settings = PlayerSettings::load_at(&project, file.clone());
+    settings.set_axis_sensitivity("look_x", 0.0031)?;
+    std::fs::remove_file(&file)?;
     run.sim.presentation_mut().set_player_settings(settings);
     let warned = |run: &Run| {
         run.sim.presentation().model.panels().iter().any(|panel| {
@@ -178,6 +181,9 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
     run.sim.presentation_mut().focus_lost = true;
     run.tick()?;
     assert!(run.sim.presentation().paused && !warned(&run));
+    run.tick()?;
+    run.tick()?;
+    assert!(!file.exists(), "a menu without an edit saves nothing");
     run.click("pause", "bind_jump")?;
     assert!(run.sim.capture_player_binding(ButtonBinding::Key(Key::E)));
     run.tick()?;

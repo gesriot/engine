@@ -231,6 +231,9 @@ impl PlayerSettings {
     }
 
     pub fn set_axis(&mut self, action: &str, binding: AxisBinding) -> Result<(), SettingsError> {
+        if self.actions().axes().get(action) == Some(&binding) {
+            return Ok(());
+        }
         let mut file = self.file.clone();
         file.actions.axes.insert(action.into(), Axis::from(binding));
         self.save(file)
@@ -407,7 +410,7 @@ fn io_error(operation: &'static str, path: &Path, source: io::Error) -> Settings
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Result;
+    use anyhow::{Context, Result};
     use engine_core::{InputState, Key};
     use tempfile::tempdir;
 
@@ -444,10 +447,16 @@ mod tests {
         let project = demo_project()?;
         let config = tempdir()?;
         let path = config.path().join("settings.ron");
-        let settings = PlayerSettings::load_at(&project, path.clone());
+        let mut settings = PlayerSettings::load_at(&project, path.clone());
         assert_eq!(settings.binding_label("interact").as_deref(), Some("E"));
         assert_eq!(settings.language(), project.default_language());
         assert_eq!(settings.ui_scale(), 1.0);
+        // Setting what is already set does not write the file.
+        let sensitivity = settings
+            .axis_sensitivity("look_x")
+            .context("a mouse axis")?;
+        settings.set_axis_sensitivity("look_x", sensitivity)?;
+        settings.set_ui_scale(1.0)?;
         assert!(!path.exists());
         fs::write(&path, "not even RON")?;
         let settings = PlayerSettings::load_at(&project, path.clone());

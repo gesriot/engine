@@ -455,7 +455,9 @@ impl UserData for PanelHandle {
         methods.add_method("list", |lua, this, entries: Vec<String>| {
             this.add(lua, Widget::List(entries))
         });
-        type SliderArgs = (String, String, f32, f32, f32, Option<bool>);
+        // The value goes back as it came: rounded to f32 it would look like
+        // an edit of the player in every frame.
+        type SliderArgs = (String, String, f64, f32, f32, Option<bool>);
         methods.add_method(
             "slider",
             |lua, this, (id, label, value, min, max, commit_on_release): SliderArgs| {
@@ -466,7 +468,7 @@ impl UserData for PanelHandle {
                         label,
                         value: match event {
                             Some(UiEvent::Number(new)) => new,
-                            _ => value,
+                            _ => value as f32,
                         },
                         min,
                         max,
@@ -475,7 +477,7 @@ impl UserData for PanelHandle {
                     Some(&id),
                 )?;
                 Ok(match event {
-                    Some(UiEvent::Number(new)) => new,
+                    Some(UiEvent::Number(new)) => f64::from(new),
                     _ => value,
                 })
             },
