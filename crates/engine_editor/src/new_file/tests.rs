@@ -3,7 +3,8 @@ use std::{fs, time::Duration};
 use engine_core::{InputState, Key, logging::LogBuffer};
 use engine_project::Project;
 use engine_scene::{
-    CharacterController, ColliderComponent, ColliderShape, ScriptPropValue, Transform,
+    CharacterController, ColliderComponent, ColliderShape, Scene, SceneFile, ScriptPropValue,
+    SerializeContext, Tag, Transform,
 };
 use glam::Vec3;
 
@@ -261,5 +262,72 @@ fn a_new_schedule_starts_at_a_waypoint_of_the_scene() -> Result<()> {
         resident.context("a resident")?.schedule,
         "schedules/guard.schedule.ron"
     );
+    Ok(())
+}
+
+#[test]
+fn a_projectile_of_the_template_hits_what_a_new_script_aims_at() -> Result<()> {
+    let (mut fixture, shooter) = Fixture::new()?;
+    fixture.make(FileKind::Script, "stone", Template::Projectile, shooter)?;
+    assert_eq!(fixture.read(PROJECTILE.0)?, PROJECTILE.1);
+    assert_eq!(fixture.read("scripts/stone.props.ron")?, PROJECTILE_PROPS.1);
+
+    // The object with the script becomes a prefab; the shooter gets a script
+    // of a few lines, as the comment in the template shows.
+    let root = fixture.state.assets.root().to_owned();
+    let mut stone = Scene::new();
+    let entity = stone.spawn()?;
+    stone.set_script(entity, fixture.script(shooter)?)?;
+    let context = SerializeContext {
+        assets: &fixture.state.assets,
+    };
+    fs::create_dir_all(root.join("prefabs"))?;
+    SceneFile::from_scene(&stone, &context, &fixture.state.components)?
+        .write_atomic(&root.join("prefabs/stone.prefab.ron"))?;
+    let shoot = r#"return {
+        on_start = function(self)
+            local x, y, z = self.entity:get_world_position()
+            local shot = Scene.spawn_prefab("prefabs/stone.prefab.ron", x, y, z - 0.8)
+            shot:send("launch", { velocity = { 0, 0, -20 } })
+        end,
+    }"#;
+    fs::write(root.join("scripts/shooter.luau"), shoot)?;
+    let hit = r#"return {
+        on_message = function(self, name, data, sender)
+            assert(name == "hit" and data.entity == self.entity)
+            assert(data.shooter == Scene.find_by_name("Shooter"))
+            self.entity:set_position(0, data.point.y, data.point.z)
+        end,
+    }"#;
+    fs::write(root.join("scripts/target.luau"), hit)?;
+    let entity = fixture.state.resolve(shooter)?;
+    let scene = fixture.state.scene_mut();
+    scene.set_tag(entity, Tag("Shooter".into()))?;
+    scene.set_script(entity, ScriptComponent::new("scripts/shooter.luau"))?;
+    let target = scene.spawn()?;
+    let uuid = scene.uuid(target).context("the target")?;
+    scene.set_collider(target, ColliderComponent::default())?;
+    let far = Transform {
+        position: Vec3::new(0.0, 0.5, -6.0),
+        ..Transform::default()
+    };
+    scene.set_transform(target, far)?;
+    scene.set_script(target, ScriptComponent::new("scripts/target.luau"))?;
+    fixture.check()?;
+
+    fixture.state.play()?;
+    let mut input = InputState::<Key>::default();
+    for _ in 0..40 {
+        fixture
+            .state
+            .update_scene(Duration::from_micros(16_667), &mut input)?;
+    }
+    let target = fixture.state.resolve(uuid)?;
+    let pose = fixture.state.scene().component::<Transform>(target);
+    let point = pose.context("the target")?.position;
+    // At the near face of the target, a radius of the stone before it, and a
+    // little lower than the shot started.
+    assert!((point.z + 5.45).abs() < 0.01, "{point}");
+    assert!((0.4..0.95).contains(&point.y), "{point}");
     Ok(())
 }

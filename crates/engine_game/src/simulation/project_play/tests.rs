@@ -958,6 +958,9 @@ fn silent_game_saves_and_restores_requested_music() -> Result<()> {
     Ok(())
 }
 
+#[path = "tests/projectile.rs"]
+mod projectile;
+
 #[path = "dialogue_tests.rs"]
 mod dialogue;
 

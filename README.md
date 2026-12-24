@@ -102,8 +102,9 @@ Luau modules resolve from the project asset root: `local items = require("data/i
 
 **Create → Script** in Asset Browser makes a script in the open folder, and
 **New Script…** at a Script component also assigns it. Start from an empty
-script with all hooks, a third-person player or a third-person camera; the last
-two bring the files of `scripts/std` they need. Nothing is ever replaced.
+script with all hooks, a third-person player, a third-person camera or a
+projectile; the last three bring the files of `scripts/std` they need. Nothing
+is ever replaced.
 Double-click a script, a schedule or another text file to open it in the
 program your system uses for it. **Show in Folder** is in the context menu of
 every file and folder. The “…” button beside a path lists the assets that fit

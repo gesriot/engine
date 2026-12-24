@@ -1,0 +1,7 @@
+{
+    // Meters per second squared, downwards. 0 flies straight.
+    "gravity": Number(9.8),
+    "radius": Number(0.05),
+    // Seconds until it disappears without a hit.
+    "lifetime": Number(5.0),
+}

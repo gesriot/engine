@@ -25,6 +25,14 @@ const CAMERA_PROPS: (&str, &str) = (
     "scripts/std/third_person_camera.props.ron",
     include_str!("../../../assets/scripts/std/third_person_camera.props.ron"),
 );
+const PROJECTILE: (&str, &str) = (
+    "scripts/std/projectile.luau",
+    include_str!("../../../assets/scripts/std/projectile.luau"),
+);
+const PROJECTILE_PROPS: (&str, &str) = (
+    "scripts/std/projectile.props.ron",
+    include_str!("../../../assets/scripts/std/projectile.props.ron"),
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileKind {
@@ -60,16 +68,18 @@ enum Template {
     Empty,
     Player,
     Camera,
+    Projectile,
 }
 
 impl Template {
-    const ALL: [Self; 3] = [Self::Empty, Self::Player, Self::Camera];
+    const ALL: [Self; 4] = [Self::Empty, Self::Player, Self::Camera, Self::Projectile];
 
     fn label(self) -> &'static str {
         match self {
             Self::Empty => "Empty script",
             Self::Player => "Third-person player",
             Self::Camera => "Third-person camera",
+            Self::Projectile => "Projectile",
         }
     }
 
@@ -84,6 +94,10 @@ impl Template {
                 "Follows an object and turns with the mouse. For a root object with \
                  a Camera; choose the target in the script properties."
             }
+            Self::Projectile => {
+                "Flies and tells what it hit. For the root of a prefab without a \
+                 Collider; the script of a shooter spawns it and sends \"launch\"."
+            }
         }
     }
 
@@ -92,6 +106,7 @@ impl Template {
             Self::Empty => include_str!("new_file/empty.luau"),
             Self::Player => include_str!("new_file/player.luau"),
             Self::Camera => include_str!("new_file/camera.luau"),
+            Self::Projectile => include_str!("new_file/projectile.luau"),
         }
     }
 
@@ -100,6 +115,7 @@ impl Template {
             Self::Empty => None,
             Self::Player => Some(include_str!("new_file/player.props.ron")),
             Self::Camera => Some(CAMERA_PROPS.1),
+            Self::Projectile => Some(PROJECTILE_PROPS.1),
         }
     }
 
@@ -109,6 +125,7 @@ impl Template {
             Self::Empty => &[],
             Self::Player => &[BACK_TO_GROUND],
             Self::Camera => &[CAMERA, CAMERA_PROPS],
+            Self::Projectile => &[PROJECTILE, PROJECTILE_PROPS],
         }
     }
 }
