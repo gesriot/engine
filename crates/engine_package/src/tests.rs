@@ -419,6 +419,32 @@ fn a_game_in_use_is_named_and_stays_playable() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn the_mark_of_a_download_stays_out_of_the_game() -> Result<()> {
+    let mark = |path: &Path| -> PathBuf {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        stream.into()
+    };
+    let fixture = Fixture::new()?;
+    let scene = fixture.project.startup_scene_path();
+    for file in [fixture.runtime.as_path(), scene] {
+        fs::write(mark(file), "[ZoneTransfer]\r\nZoneId=3\r\n")?;
+        fs::read(mark(file)).context("this disk keeps no marks")?;
+    }
+
+    let output = fixture.package(false)?;
+    let program = fixture.launcher(&output);
+    let copied = exported_project(&program).context("the exported project")?;
+    let copied = copied.join(scene.strip_prefix(fixture.project.root())?);
+    for file in [&program, &copied] {
+        assert!(fs::exists(file)?, "{}", file.display());
+        assert!(fs::read(mark(file)).is_err(), "{}", file.display());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_bundle_is_sealed_without_finder_tags_and_the_mark_of_a_download() -> Result<()> {

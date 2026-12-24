@@ -138,15 +138,15 @@ pub fn write_engine_license(root: &Path) -> Result<()> {
     write(&root.join("ENGINE-LICENSE.txt"), ENGINE_LICENSE)
 }
 
-/// Copy the contents and the permissions of a file.
+/// Copy the contents and the permissions of a file, and nothing else.
+///
+/// `fs::copy` also brings the mark that the file was downloaded: a quarantine
+/// attribute on macOS, a second stream on Windows. A game would ask for trust
+/// because of the editor it was made with. On macOS it brings the Finder tags
+/// too, with which a bundle cannot be sealed.
 pub(crate) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
-    if cfg!(target_os = "macos") {
-        // `fs::copy` also brings the Finder tags, with which a bundle cannot
-        // be sealed, and the mark that the file was downloaded.
-        fs::write(to, fs::read(from)?)?;
-        return fs::set_permissions(to, fs::metadata(from)?.permissions());
-    }
-    fs::copy(from, to).map(|_| ())
+    fs::write(to, fs::read(from)?)?;
+    fs::set_permissions(to, fs::metadata(from)?.permissions())
 }
 
 pub(crate) fn write(path: &Path, text: &str) -> Result<()> {
