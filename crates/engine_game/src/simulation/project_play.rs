@@ -252,7 +252,7 @@ impl Simulation {
             if project.prefab_watcher.refresh(&mut context.scene, assets) > 0 {
                 project.revision = project.revision.wrapping_add(1);
             }
-            context.prefabs.refresh();
+            context.prefabs.refresh(assets);
             let scene = &context.scene;
             let inventories = &context.game.inventories;
             let equipment = &context.game.equipment;

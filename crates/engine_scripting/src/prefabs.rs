@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use engine_assets::AssetPath;
-use engine_scene::PrefabAsset;
+use engine_assets::{AssetPath, AssetServer};
+use engine_scene::{ComponentRegistry, DeserializeContext, PrefabAsset, SceneError};
 
 /// Prefabs spawned by scripts. Each is read from disk once: a game shoots
 /// arrows in the middle of a fight.
@@ -54,7 +54,7 @@ impl SpawnPrefabs {
 
     /// Pick up edited files, a few times a second. An invalid version is
     /// reported once and leaves the previous one in use.
-    pub fn refresh(&mut self) {
+    pub fn refresh(&mut self, assets: &mut AssetServer) {
         let now = Instant::now();
         let Some(root) = &self.root else { return };
         if self.next_check.is_some_and(|next| next > now) {
@@ -67,7 +67,7 @@ impl SpawnPrefabs {
                 continue;
             }
             loaded.stamp = found;
-            match PrefabAsset::load(path, root) {
+            match load_complete(path, root, assets) {
                 Ok(asset) => loaded.asset = Arc::new(asset),
                 Err(error) => {
                     tracing::warn!(%path, %error, "Prefab reload rejected; new copies use the previous version");
@@ -75,4 +75,18 @@ impl SpawnPrefabs {
             }
         }
     }
+}
+
+/// A prefab whose components can be read as well, not only its outline.
+fn load_complete(
+    path: &AssetPath,
+    root: &Path,
+    assets: &mut AssetServer,
+) -> Result<PrefabAsset, SceneError> {
+    let asset = PrefabAsset::load(path, root)?;
+    asset.clone().into_scene_file().into_scene(
+        &mut DeserializeContext::new(assets),
+        &ComponentRegistry::new(),
+    )?;
+    Ok(asset)
 }

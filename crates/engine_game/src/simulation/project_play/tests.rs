@@ -846,6 +846,15 @@ fn a_spawned_prefab_is_read_once_and_its_edits_are_picked_up() -> Result<()> {
     std::thread::sleep(Duration::from_millis(275));
     shoot(&mut sim, &mut f)?;
     assert_eq!((count(&sim, "Old"), count(&sim, "New arrow")), (0, 5));
+
+    // The outline of this file is right, but not the value of a component.
+    let source = fs::read_to_string(f.assets.root().join(PATH))?;
+    let broken = source.replace("\"New arrow\"", "12345");
+    assert_ne!(broken, source);
+    fs::write(f.assets.root().join(PATH), broken)?;
+    std::thread::sleep(Duration::from_millis(275));
+    shoot(&mut sim, &mut f)?;
+    assert_eq!(count(&sim, "New arrow"), 6);
     Ok(())
 }
 
