@@ -24,9 +24,21 @@ const DAY: u16 = 24 * 60;
 #[derive(Default)]
 pub(crate) struct Schedules {
     open: BTreeMap<String, Document>,
-    /// The file that was edited last, and the state of the scene's history
-    /// then: Undo takes back the latest edit, wherever it was made.
-    last_edit: Option<(String, u64)>,
+    shown: u64,
+}
+
+/// When an edit began: the state of the scene's history then, and a number
+/// that grows from edit to edit in all schedules. Undo takes back the latest
+/// edit, wherever it was made.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Moment {
+    scene_edits: u64,
+    number: u64,
+}
+
+struct Step {
+    at: Moment,
+    entries: Vec<ScheduleEntry>,
 }
 
 struct Document {
@@ -35,9 +47,9 @@ struct Document {
     saved: Vec<ScheduleEntry>,
     draft: Vec<ScheduleEntry>,
     /// The entries before the drag or the typing that is going on.
-    editing: Option<Vec<ScheduleEntry>>,
-    undo: Vec<Vec<ScheduleEntry>>,
-    redo: Vec<Vec<ScheduleEntry>>,
+    editing: Option<Step>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     error: Option<String>,
     checked: Instant,
 }
@@ -63,10 +75,14 @@ impl Document {
     }
 
     /// Finish one edit: the entries go back into the order of the day.
-    fn flush(&mut self) -> bool {
+    fn flush(&mut self) {
         self.draft.sort_by_key(|entry| entry.at);
-        let Some(before) = self.editing.take().filter(|before| *before != self.draft) else {
-            return false;
+        let Some(before) = self
+            .editing
+            .take()
+            .filter(|before| before.entries != self.draft)
+        else {
+            return;
         };
         if self.undo.len() == HISTORY {
             self.undo.remove(0);
@@ -74,7 +90,6 @@ impl Document {
         self.undo.push(before);
         self.redo.clear();
         self.error = None;
-        true
     }
 
     fn history(&mut self, redo: bool) -> bool {
@@ -84,10 +99,11 @@ impl Document {
         } else {
             (&mut self.undo, &mut self.redo)
         };
-        let Some(next) = from.pop() else {
+        let Some(Step { at, entries }) = from.pop() else {
             return false;
         };
-        to.push(std::mem::replace(&mut self.draft, next));
+        let entries = std::mem::replace(&mut self.draft, entries);
+        to.push(Step { at, entries });
         self.error = None;
         true
     }
@@ -135,27 +151,37 @@ impl Schedules {
         }
     }
 
-    fn latest_edit(&self, scene_edits: u64) -> Option<&str> {
-        self.last_edit
-            .as_ref()
-            .filter(|(_, edits)| *edits == scene_edits)
-            .map(|(path, _)| path.as_str())
+    /// The schedule whose edit is the next to undo or redo, unless the scene
+    /// was edited after it.
+    fn next_in_history(&self, redo: bool, scene_edits: u64) -> Option<&str> {
+        let next = |redo: bool| {
+            self.open.iter().filter_map(move |(path, document)| {
+                let steps = if redo { &document.redo } else { &document.undo };
+                let at = steps.last()?.at;
+                (at.scene_edits == scene_edits).then_some((at, path.as_str()))
+            })
+        };
+        let undo = next(false).max();
+        if !redo {
+            return undo.map(|(_, path)| path);
+        }
+        // An edit made after an Undo leaves nothing to redo.
+        next(true)
+            .min()
+            .filter(|(at, _)| undo.is_none_or(|(latest, _)| latest < *at))
+            .map(|(_, path)| path)
     }
 
     /// Whether the latest edit was made here and can be undone and redone.
     pub(crate) fn history_available(&self, scene_edits: u64) -> (bool, bool) {
-        self.latest_edit(scene_edits)
-            .and_then(|path| self.open.get(path))
-            .map_or((false, false), |document| {
-                (!document.undo.is_empty(), !document.redo.is_empty())
-            })
+        let available = |redo| self.next_in_history(redo, scene_edits).is_some();
+        (available(false), available(true))
     }
 
     /// Returns false when this belongs to the history of the scene.
     pub(crate) fn history(&mut self, redo: bool, scene_edits: u64) -> bool {
-        let latest = self.latest_edit(scene_edits).map(str::to_owned);
-        latest
-            .and_then(|path| self.open.get_mut(&path))
+        let next = self.next_in_history(redo, scene_edits).map(str::to_owned);
+        next.and_then(|path| self.open.get_mut(&path))
             .is_some_and(|document| document.history(redo))
     }
 
@@ -188,6 +214,11 @@ impl Schedules {
         path: &str,
         scene_edits: u64,
     ) {
+        self.shown += 1;
+        let at = Moment {
+            scene_edits,
+            number: self.shown,
+        };
         let document = match self.follow_file(root, path) {
             Ok(document) => document,
             Err(error) => {
@@ -196,17 +227,12 @@ impl Schedules {
             }
         };
         let mut discard = false;
-        let changed = ui
-            .push_id(path, |ui| {
-                discard = buttons(ui, document, root, path);
-                entries(ui, document, &waypoints(scene))
-            })
-            .inner;
+        ui.push_id(path, |ui| {
+            discard = buttons(ui, document, root, path);
+            entries(ui, document, &waypoints(scene), at);
+        });
         if discard {
             self.open.remove(path);
-            self.last_edit = None;
-        } else if changed {
-            self.last_edit = Some((path.to_owned(), scene_edits));
         }
     }
 }
@@ -253,8 +279,7 @@ fn buttons(ui: &mut Ui, document: &mut Document, root: &Path, path: &str) -> boo
     discard
 }
 
-/// Returns true when an edit is complete.
-fn entries(ui: &mut Ui, document: &mut Document, points: &BTreeSet<String>) -> bool {
+fn entries(ui: &mut Ui, document: &mut Document, points: &BTreeSet<String>, at: Moment) {
     let before = document.draft.clone();
     let mut edit = Edit::default();
     let mut remove = None;
@@ -347,9 +372,14 @@ fn entries(ui: &mut Ui, document: &mut Document, points: &BTreeSet<String>) -> b
         });
     }
     if before != document.draft && document.editing.is_none() {
-        document.editing = Some(before);
+        document.editing = Some(Step {
+            at,
+            entries: before,
+        });
     }
-    (edit.finished || !edit.active) && document.flush()
+    if edit.finished || !edit.active {
+        document.flush();
+    }
 }
 
 fn time(minute: u16) -> String {

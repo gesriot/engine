@@ -27,11 +27,26 @@ impl Fixture {
 
     /// One finished edit, as the rows of the Inspector make it.
     fn edit(&mut self, change: impl FnOnce(&mut Vec<ScheduleEntry>)) -> Result<()> {
-        let document = self.schedules.follow_file(self.temp.path(), PATH)?;
-        document.editing = Some(document.draft.clone());
+        self.edit_file(PATH, 1, change)
+    }
+
+    fn edit_file(
+        &mut self,
+        path: &str,
+        number: u64,
+        change: impl FnOnce(&mut Vec<ScheduleEntry>),
+    ) -> Result<()> {
+        let document = self.schedules.follow_file(self.temp.path(), path)?;
+        document.editing = Some(Step {
+            at: Moment {
+                scene_edits: 7,
+                number,
+            },
+            entries: document.draft.clone(),
+        });
         change(&mut document.draft);
-        assert!(document.flush());
-        self.schedules.last_edit = Some((PATH.into(), 7));
+        document.flush();
+        assert!(document.editing.is_none() && !document.undo.is_empty());
         Ok(())
     }
 
@@ -77,6 +92,54 @@ fn edits_are_sorted_undone_and_saved() -> Result<()> {
     fixture.schedules.save(fixture.temp.path());
     assert!(!fixture.schedules.is_dirty());
     assert_eq!(fixture.on_disk()?[1], entry(1300, "well"));
+    Ok(())
+}
+
+#[test]
+fn undo_goes_back_through_the_edits_of_several_schedules() -> Result<()> {
+    const OTHER: &str = "schedules/mill.schedule.ron";
+    let mut fixture = Fixture::new()?;
+    let root = fixture.temp.path().to_owned();
+    fs::copy(root.join(PATH), root.join(OTHER))?;
+    let remove = |entries: &mut Vec<ScheduleEntry>| {
+        entries.pop();
+    };
+    fixture.edit_file(PATH, 1, |entries| entries[0].at = 60)?;
+    fixture.edit_file(OTHER, 2, remove)?;
+    fixture.edit_file(PATH, 3, remove)?;
+    let state = |schedules: &Schedules| {
+        [PATH, OTHER].map(|path| {
+            let draft = &schedules.open[path].draft;
+            (draft[0].at, draft.len())
+        })
+    };
+    let steps = [
+        [(480, 2), (480, 2)],
+        [(60, 2), (480, 2)],
+        [(60, 2), (480, 1)],
+        [(60, 1), (480, 1)],
+    ];
+    let schedules = &mut fixture.schedules;
+    for step in steps[..3].iter().rev() {
+        assert!(schedules.history(false, 7));
+        assert_eq!(state(schedules), *step);
+    }
+    assert_eq!(schedules.history_available(7), (false, true));
+    for step in &steps[1..] {
+        assert!(schedules.history(true, 7));
+        assert_eq!(state(schedules), *step);
+    }
+    assert_eq!(schedules.history_available(7), (true, false));
+
+    // The buttons of one schedule leave the others alone.
+    let document = schedules.open.get_mut(OTHER).context("the other file")?;
+    assert!(document.history(false));
+    assert!(schedules.history(false, 7) && schedules.history(false, 7));
+    assert_eq!(state(schedules), steps[0]);
+
+    // Nothing is redone over a newer edit.
+    fixture.edit_file(OTHER, 4, remove)?;
+    assert_eq!(fixture.schedules.history_available(7), (true, false));
     Ok(())
 }
 
