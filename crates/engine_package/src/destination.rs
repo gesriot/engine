@@ -2,6 +2,7 @@
 //! end. Only a folder with the marker of the same package is ever replaced.
 
 use std::{
+    ffi::OsStr,
     fs::{self, Metadata},
     io,
     path::{Path, PathBuf},
@@ -35,35 +36,41 @@ impl Destination {
         marker: String,
         force: bool,
     ) -> Result<Self> {
-        Self::resolve(out, projects, name, marker_file, marker, force)?.ready()
+        Self::resolve(out, projects, OsStr::new(name), marker_file, marker, force)?.ready()
     }
 
     fn resolve_game(project: &Project, out: &Path, force: bool) -> Result<Self> {
         let id = project.id();
-        Self::resolve(
-            out,
-            &[project],
-            &format!("{id}-{TARGET}"),
-            EXPORT_MARKER,
-            format!("engine-export-v1\nproject={id}\ntarget={TARGET}\n"),
-            force,
-        )
+        let marker = format!("engine-export-v1\nproject={id}\ntarget={TARGET}\n");
+        let resolve =
+            |out, name| Self::resolve(out, &[project], name, EXPORT_MARKER, marker.clone(), force);
+        // An earlier export may have been renamed or copied. Choosing it means
+        // that same folder and not a place for another one inside.
+        let chosen = canonical_output_path(out)?;
+        if let (Some(parent), Some(name)) = (chosen.parent(), chosen.file_name())
+            && has_marker(&chosen, EXPORT_MARKER, &marker)?
+        {
+            return resolve(parent, name);
+        }
+        resolve(&chosen, OsStr::new(&format!("{id}-{TARGET}")))
     }
 
     fn resolve(
         out: &Path,
         projects: &[&Project],
-        name: &str,
+        name: &OsStr,
         marker_file: &'static str,
         marker: String,
         force: bool,
     ) -> Result<Self> {
         let out = canonical_output_path(out)?;
+        let path = out.join(name);
         for project in projects {
             check_outside_project(project, &out)?;
+            check_not_replaced(project, &path)?;
         }
         Ok(Self {
-            path: out.join(name),
+            path,
             out,
             marker,
             marker_file,
@@ -115,11 +122,7 @@ impl Destination {
         if !info.is_dir() || is_link(&info) {
             return Err(foreign("it is a file or a link, not a folder"));
         }
-        let marker = path.join(self.marker_file);
-        let ours = metadata(&marker)?.is_some_and(|info| {
-            info.is_file() && !is_link(&info) && info.len() == self.marker.len() as u64
-        }) && fs::read(&marker).is_ok_and(|bytes| bytes == self.marker.as_bytes());
-        if !ours {
+        if !has_marker(path, self.marker_file, &self.marker)? {
             return Err(foreign("it has no marker of this package"));
         }
         Ok(true)
@@ -158,6 +161,13 @@ impl Destination {
     }
 }
 
+fn has_marker(folder: &Path, file: &str, marker: &str) -> Result<bool> {
+    let path = folder.join(file);
+    Ok(metadata(&path)?
+        .is_some_and(|info| info.is_file() && !is_link(&info) && info.len() == marker.len() as u64)
+        && fs::read(&path).is_ok_and(|bytes| bytes == marker.as_bytes()))
+}
+
 /// Windows does not move a folder while a program in it runs or its files are open.
 fn set_aside_error(path: &Path, source: io::Error) -> PackageError {
     const SHARING_VIOLATION: i32 = 32;
@@ -173,8 +183,9 @@ fn set_aside_error(path: &Path, source: io::Error) -> PackageError {
     at("set aside", path)(source)
 }
 
-/// Whether `out` holds an earlier export of the project. An error says why the
-/// game cannot go there. Nothing on the disk changes.
+/// The folder that an export to `out` makes, and whether it replaces an earlier
+/// export there. An error says why the game cannot go there. Nothing on the
+/// disk changes.
 pub fn previous_export(project: &Project, out: &Path) -> Result<(PathBuf, bool)> {
     let destination = Destination::resolve_game(project, out, true)?;
     let exists = destination.check_existing(&destination.path)?;
@@ -225,6 +236,22 @@ fn check_outside_project(project: &Project, out: &Path) -> Result<()> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(at("resolve", &source)(error)),
         }
+    }
+    Ok(())
+}
+
+/// The project in an earlier export can be opened and edited like any other.
+/// An export over it would leave nothing of what never goes to players.
+fn check_not_replaced(project: &Project, package: &Path) -> Result<()> {
+    let root = fs::canonicalize(project.root()).map_err(at("resolve", project.root()))?;
+    if root.starts_with(package) {
+        return Err(PackageError::Source {
+            path: root,
+            reason: format!(
+                "it is inside {}, which this export would replace. Choose another folder",
+                dunce::simplified(package).display()
+            ),
+        });
     }
     Ok(())
 }

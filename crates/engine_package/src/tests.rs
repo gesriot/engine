@@ -13,6 +13,11 @@ struct Fixture {
     out: PathBuf,
 }
 
+fn write_file(path: &Path, text: &str) -> Result<()> {
+    fs::create_dir_all(path.parent().context("fixture file has a parent")?)?;
+    Ok(fs::write(path, text)?)
+}
+
 impl Fixture {
     fn new() -> Result<Self> {
         let temp = tempfile::tempdir()?;
@@ -69,18 +74,23 @@ fn copies_project_schema_only_and_skips_user_state_and_temporary_files() -> Resu
         ".git/config",
         "target/private.bin",
         "README.md",
-        "assets/saves/slot-quick.ron",
         "assets/A.SETTINGS.tmp",
-        "assets/settings.ron",
         "assets/scenes/main.recovered.ron",
         "assets/scenes/.tmp-abandoned",
-        "assets/scenes/slot-stale.ron",
         "locales/en/edit.ftl~",
         "fonts/font.ttf.swp",
     ] {
-        let path = project.join(file);
-        fs::create_dir_all(path.parent().context("fixture file has a parent")?)?;
-        fs::write(path, b"not for export")?;
+        write_file(&project.join(file), "not for export")?;
+    }
+    // Inside the assets the same names are the author's.
+    let content = [
+        "assets/scripts/target/aim.luau",
+        "assets/scripts/saves/shrine.luau",
+        "assets/prefabs/slot-helmet.prefab.ron",
+        "assets/ui/settings.ron",
+    ];
+    for file in content {
+        write_file(&project.join(file), file)?;
     }
     fs::write(project.join("CREDITS.md"), "project credits")?;
     let terrain_files = [
@@ -108,6 +118,9 @@ fn copies_project_schema_only_and_skips_user_state_and_temporary_files() -> Resu
     for relative in terrain_files {
         assert_eq!(fs::read(copied.join(relative))?, relative.as_bytes());
     }
+    for relative in content {
+        assert_eq!(fs::read_to_string(copied.join(relative))?, relative);
+    }
     for relative in [
         "project.ron",
         "facts.ron",
@@ -125,12 +138,9 @@ fn copies_project_schema_only_and_skips_user_state_and_temporary_files() -> Resu
         ".git",
         "target",
         "README.md",
-        "assets/saves",
         "assets/A.SETTINGS.tmp",
-        "assets/settings.ron",
         "assets/scenes/main.recovered.ron",
         "assets/scenes/.tmp-abandoned",
-        "assets/scenes/slot-stale.ron",
         "locales/en/edit.ftl~",
         "fonts/font.ttf.swp",
     ] {
@@ -173,6 +183,24 @@ fn copies_manifest_asset_root_and_theme_fonts_without_new_source_tree() -> Resul
     );
     assert!(exported.join("typography/body.ttf").is_file());
     assert!(!exported.join("typography/not-referenced.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn a_project_that_is_its_own_asset_folder_leaves_only_its_own_litter() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let root = fixture.project.root();
+    let manifest = fs::read_to_string(root.join("project.ron"))?;
+    let whole = manifest.replace("asset_root: \"assets\"", "asset_root: \".\"");
+    assert_ne!(manifest, whole);
+    fs::write(root.join("project.ron"), whole)?;
+    write_file(&root.join("target/private.bin"), "a build")?;
+    write_file(&root.join("scripts/target/aim.luau"), "return {}")?;
+    let project = Project::open(root)?;
+    let copy = fixture.out.join("copy");
+    copy_project(&project, &copy, &mut || true)?;
+    assert!(copy.join("scripts/target/aim.luau").is_file());
+    assert!(!copy.join("target").exists());
     Ok(())
 }
 
@@ -226,6 +254,63 @@ fn force_only_replaces_a_marked_export_after_staging_succeeds() -> Result<()> {
         "updated binary"
     );
     assert_eq!(fs::read_to_string(neighbor)?, "keep");
+    Ok(())
+}
+
+#[test]
+fn a_renamed_export_is_replaced_where_it_is() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let first = fixture.package(false)?;
+    let renamed = first.with_file_name("Деревня 40");
+    fs::rename(&first, &renamed)?;
+    fs::write(&fixture.runtime, "updated binary")?;
+    assert_eq!(
+        previous_export(&fixture.project, &renamed)?,
+        (renamed.clone(), true)
+    );
+    let replace = |force| -> crate::Result<PathBuf> {
+        let destination = Destination::for_game(&fixture.project, &renamed, force)?;
+        let program = &fixture.runtime;
+        export_game(
+            &fixture.project,
+            &destination,
+            program,
+            "a1b2c3",
+            "2026-12-13",
+            &mut || true,
+        )?;
+        Ok(destination.path().to_owned())
+    };
+    assert!(matches!(replace(false), Err(PackageError::Exists(_))));
+    assert_eq!(replace(true)?, renamed);
+    assert_eq!(
+        fs::read_to_string(fixture.launcher(&renamed))?,
+        "updated binary"
+    );
+    let left: Vec<_> = fs::read_dir(&fixture.out)?.collect::<Result<_, _>>()?;
+    assert_eq!(left.len(), 1);
+    assert!(!first.exists() && !renamed.join(format!("village-{TARGET}")).exists());
+    Ok(())
+}
+
+#[test]
+fn an_export_is_not_replaced_while_its_own_project_is_the_source() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let package = fixture.package(false)?;
+    let root = exported_project(&fixture.launcher(&package)).context("the project inside")?;
+    let notes = root.join("design-notes.txt");
+    fs::write(&notes, "by hand")?;
+    let inside = Project::open(&root)?;
+    for out in [&fixture.out, &package] {
+        assert!(matches!(
+            previous_export(&inside, out),
+            Err(PackageError::Source { .. })
+        ));
+        assert!(Destination::for_game(&inside, out, true).is_err());
+    }
+    let elsewhere = fixture.out.join("elsewhere");
+    assert!(Destination::for_game(&inside, &elsewhere, false).is_ok());
+    assert_eq!(fs::read_to_string(&notes)?, "by hand");
     Ok(())
 }
 

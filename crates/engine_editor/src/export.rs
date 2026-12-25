@@ -204,21 +204,28 @@ impl ExportDialog {
                 return Ok(None);
             };
             let project = Project::open(project.root()).context("opening the project")?;
-            let (out, previous) = place(&project, &chosen)?;
-            if let Err(error) = remember_folder(config_dir, project.root(), &out) {
+            let (path, exists) = engine_package::previous_export(&project, &chosen)?;
+            // Another export goes beside an earlier one and not into it.
+            let beside = chosen
+                .parent()
+                .filter(|_| fs::canonicalize(&chosen).is_ok_and(|chosen| chosen == path));
+            let folder = beside.unwrap_or(&chosen);
+            if let Err(error) = remember_folder(config_dir, project.root(), folder) {
                 tracing::warn!(error = %format_args!("{error:#}"), "Could not remember the export folder");
             }
             let request = Request {
                 project: project.root().to_owned(),
-                out,
+                out: chosen,
                 runtime,
                 commit: engine_package::package_commit(editor)
                     .unwrap_or_else(|| "unknown (the editor is not in a package)".into()),
-                replace: previous.is_some(),
+                replace: exists,
             };
-            match previous {
-                Some(previous) => Ok(Some(Step::Replace { request, previous })),
-                None => begin(request).map(Some),
+            if exists {
+                let previous = path;
+                Ok(Some(Step::Replace { request, previous }))
+            } else {
+                begin(request).map(Some)
             }
         })();
         self.step = step.unwrap_or_else(|error: anyhow::Error| Some(failed(&error)));
@@ -399,19 +406,6 @@ fn runtime(editor: &Path) -> Result<PathBuf> {
         dunce::simplified(&runtime).display()
     );
     Ok(runtime)
-}
-
-/// The folder for the export and an earlier export in it. Choosing that
-/// earlier export itself means the same place, not a folder inside it.
-fn place(project: &Project, chosen: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
-    if let Some(parent) = chosen.parent()
-        && let Ok((previous, true)) = engine_package::previous_export(project, parent)
-        && fs::canonicalize(chosen).is_ok_and(|chosen| chosen == previous)
-    {
-        return Ok((parent.to_owned(), Some(previous)));
-    }
-    let (path, exists) = engine_package::previous_export(project, chosen)?;
-    Ok((chosen.to_owned(), exists.then_some(path)))
 }
 
 type Folders = BTreeMap<PathBuf, PathBuf>;

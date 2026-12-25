@@ -15,6 +15,10 @@ const PROJECT_FILES: &[&str] = &[
 ];
 pub(crate) const PROJECT_DIRS: &[&str] = &["locales", "fonts"];
 
+/// Left behind when an author has them beside project.ron. Deeper these are
+/// ordinary names: scripts/target/aim.luau, prefabs/slot-helmet.prefab.ron.
+const NOT_CONTENT: &[&str] = &["target", "saves", "settings.ron"];
+
 /// Copy the declared content of a project, without saves, settings, version
 /// control and temporary files.
 pub fn copy_project(
@@ -31,19 +35,19 @@ pub fn copy_project(
     if relative.as_os_str().is_empty() {
         // With asset_root = ".", the project explicitly declares its whole
         // directory as the asset tree, subject to the same exclusion policy.
-        copy_source_tree(&source, into, keep_going)?;
+        copy_source_tree(&source, into, NOT_CONTENT, keep_going)?;
     } else {
-        if has_excluded_part(relative) {
+        if never_packaged(relative) {
             return Err(refused(
                 &assets,
                 "the asset root is in a folder that is never packaged",
             ));
         }
-        copy_source_tree(&assets, &into.join(relative), keep_going)?;
+        copy_source_tree(&assets, &into.join(relative), &[], keep_going)?;
         for name in PROJECT_FILES.iter().chain(PROJECT_DIRS) {
             let entry = source.join(name);
             if metadata(&entry)?.is_some() {
-                copy_source_tree(&entry, &into.join(name), keep_going)?;
+                copy_source_tree(&entry, &into.join(name), &[], keep_going)?;
             }
         }
     }
@@ -63,7 +67,7 @@ pub fn copy_project(
     if !theme.fonts.is_empty() {
         for (relative, bytes) in fonts {
             let relative = Path::new(&relative);
-            if has_excluded_part(relative) {
+            if never_packaged(relative) {
                 return Err(refused(
                     relative,
                     "the theme font is in a path that is never packaged",
@@ -91,7 +95,13 @@ fn refused(path: &Path, reason: &str) -> PackageError {
     }
 }
 
-fn copy_source_tree(from: &Path, to: &Path, keep_going: &mut dyn FnMut() -> bool) -> Result<()> {
+/// `leave` names what stays behind directly in `from`, but not deeper.
+fn copy_source_tree(
+    from: &Path,
+    to: &Path,
+    leave: &[&str],
+    keep_going: &mut dyn FnMut() -> bool,
+) -> Result<()> {
     let info = fs::symlink_metadata(from).map_err(at("read", from))?;
     if is_link(&info) {
         return Err(refused(from, "links are not packaged"));
@@ -101,8 +111,8 @@ fn copy_source_tree(from: &Path, to: &Path, keep_going: &mut dyn FnMut() -> bool
         for entry in fs::read_dir(from).map_err(at("read", from))? {
             let entry = entry.map_err(at("read", from))?;
             let name = entry.file_name();
-            if !excluded(&name) {
-                copy_source_tree(&entry.path(), &to.join(name), keep_going)?;
+            if !excluded(&name) && !is_one_of(&name, leave) {
+                copy_source_tree(&entry.path(), &to.join(name), &[], keep_going)?;
             }
         }
     } else if info.is_file() {
@@ -116,9 +126,18 @@ fn copy_source_tree(from: &Path, to: &Path, keep_going: &mut dyn FnMut() -> bool
     Ok(())
 }
 
-fn has_excluded_part(path: &Path) -> bool {
-    path.components()
-        .any(|component| excluded(component.as_os_str()))
+/// `path` starts in the folder of the project.
+fn never_packaged(path: &Path) -> bool {
+    let mut parts = path.components().map(|component| component.as_os_str());
+    parts
+        .clone()
+        .next()
+        .is_some_and(|first| is_one_of(first, NOT_CONTENT))
+        || parts.any(excluded)
+}
+
+fn is_one_of(name: &OsStr, names: &[&str]) -> bool {
+    names.iter().any(|other| name.eq_ignore_ascii_case(other))
 }
 
 fn excluded(name: &OsStr) -> bool {
@@ -126,16 +145,8 @@ fn excluded(name: &OsStr) -> bool {
         let name = name.to_ascii_lowercase();
         matches!(
             name.as_str(),
-            ".git"
-                | ".gitignore"
-                | ".gitattributes"
-                | "target"
-                | "saves"
-                | "settings.ron"
-                | ".ds_store"
-                | "thumbs.db"
-        ) || (name.starts_with("slot-") && name.ends_with(".ron"))
-            || name.starts_with(".tmp")
+            ".git" | ".gitignore" | ".gitattributes" | ".ds_store" | "thumbs.db"
+        ) || name.starts_with(".tmp")
             || name.starts_with(".engine-export")
             || name.starts_with(".engine-dist")
             || name.ends_with(".tmp")

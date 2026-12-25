@@ -153,10 +153,7 @@ fn problems_errors_and_a_second_thought_keep_the_earlier_game() -> Result<()> {
     let Some(Step::Replace { request, previous }) = dialog.step.take() else {
         panic!("an earlier export is there");
     };
-    assert_eq!(
-        (fs::canonicalize(&request.out)?, previous),
-        (fs::canonicalize(&out)?, game)
-    );
+    assert_eq!(previous, game);
     assert!(files(&out)? == before);
 
     // A problem in the project.
@@ -180,13 +177,7 @@ fn problems_errors_and_a_second_thought_keep_the_earlier_game() -> Result<()> {
     assert!(files(&out)? == before);
 
     // Someone else's folder of the same name.
-    let marker = request.out.join(
-        PathBuf::from(before.keys().next().context("exported files")?)
-            .components()
-            .next()
-            .context("game folder")?,
-    );
-    let marker = marker.join(engine_project::EXPORT_MARKER);
+    let marker = previous.join(engine_project::EXPORT_MARKER);
     let ours = fs::read(&marker)?;
     fs::write(&marker, "another project")?;
     fixture.start(&mut dialog, &out);
@@ -274,5 +265,49 @@ fn a_missing_runtime_is_named_before_any_question() -> Result<()> {
     });
     let shown = dunce::simplified(&runtime).display().to_string();
     assert!(failure(&dialog).contains(&shown), "{}", failure(&dialog));
+    Ok(())
+}
+
+#[test]
+fn the_folder_of_a_renamed_export_is_replaced_and_not_filled() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let out = fixture.out()?;
+    let mut dialog = ExportDialog::default();
+    fixture.start(&mut dialog, &out);
+    wait(&mut dialog);
+    let Some(Step::Ready { program, .. }) = &dialog.step else {
+        panic!("{}", failure(&dialog));
+    };
+    let package = program.parent().context("game folder")?.to_owned();
+    let renamed = package.with_file_name("Моя игра 2");
+    fs::rename(&package, &renamed)?;
+
+    let mut dialog = ExportDialog::default();
+    fixture.start(&mut dialog, &renamed);
+    let Some(Step::Replace { request, previous }) = dialog.step.take() else {
+        panic!("the export was not recognized");
+    };
+    assert_eq!(previous, renamed);
+    dialog.step = Some(begin(request)?);
+    wait(&mut dialog);
+    let Some(Step::Ready { program, .. }) = &dialog.step else {
+        panic!("{}", failure(&dialog));
+    };
+    assert_eq!(program.parent(), Some(renamed.as_path()));
+    assert!(!package.exists());
+    // The next export starts beside it.
+    let last = last_folder(&fixture.config, fixture.project.root());
+    assert_eq!(last.as_deref(), renamed.parent());
+
+    // The project inside is never replaced by an export of itself.
+    let manifest = files(&renamed)?
+        .into_keys()
+        .find(|file| file.ends_with("project.ron"))
+        .context("the project inside")?;
+    let inside = renamed.join(manifest.parent().context("its folder")?);
+    fixture.project = Project::open(&inside)?;
+    let mut dialog = ExportDialog::default();
+    fixture.start(&mut dialog, &renamed);
+    assert!(failure(&dialog).contains("which this export would replace"));
     Ok(())
 }
