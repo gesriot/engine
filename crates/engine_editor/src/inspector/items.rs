@@ -309,8 +309,10 @@ impl ItemDocument {
                 if text == known || *text == now || text.trim().is_empty() && now.is_empty() {
                     continue;
                 }
+                // A new item has not been compared with the files yet.
+                let new = self.saved.is_none() && known.is_empty();
                 ensure!(
-                    known.is_empty() || *known == now,
+                    new || *known == now,
                     "the {language} text of {key} changed on the disk; reopen the item before saving"
                 );
                 catalog.set(key, text)?;
@@ -1167,6 +1169,50 @@ mod tests {
         doc.follow_keys(files)?;
         assert_eq!(doc.draft.texts["en"].name, "Welcome!");
         assert_eq!(doc.draft.texts["en"].description, "Old.\nHeavy.");
+        Ok(())
+    }
+
+    #[test]
+    fn texts_written_by_others_survive_the_first_text_of_an_item() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let project = Project::create(directory.path().join("gate"), "Gate", Some("gate"))?;
+        project_fixture(project.assets_root())?;
+        let files = ItemProject {
+            assets: project.assets_root(),
+            equipment_slots: &[],
+            project: Some(&project),
+        };
+        let texts = |name: &str| Texts {
+            name: name.into(),
+            description: String::new(),
+        };
+        // One file on Windows and macOS, whatever the case of its name.
+        let english = project.root().join("locales/en/Items.ftl");
+        fs::write(&english, "other-title = Keep me\n")?;
+        let mut inspector = ItemsInspector::default();
+        inspector.open(files, None);
+        let doc = inspector.document.as_mut().context("a new item")?;
+        doc.draft.id = "coin".into();
+        doc.draft.definition.world = "prefabs/coin.prefab.ron".into();
+        doc.draft.texts.insert("en".into(), texts("Coin"));
+        assert!(inspector.save(files));
+        assert_eq!(
+            fs::read_to_string(&english)?,
+            "other-title = Keep me\nitem-coin-name = Coin\n"
+        );
+
+        // A translator adds a text that the open item does not have yet.
+        let russian = project.root().join("locales/ru/items.ftl");
+        let theirs = "item-coin-name = Монета\n";
+        fs::write(&russian, theirs)?;
+        let doc = inspector.document.as_mut().context("the item")?;
+        doc.draft.texts.insert("ru".into(), texts("Копейка"));
+        assert!(!inspector.save(files));
+        assert!(matches!(
+            &inspector.status,
+            Some(Err(error)) if error.contains("changed on the disk")
+        ));
+        assert_eq!(fs::read_to_string(&russian)?, theirs);
         Ok(())
     }
 

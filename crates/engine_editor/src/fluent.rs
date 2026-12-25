@@ -26,7 +26,7 @@ pub(crate) struct Catalog {
 impl Catalog {
     pub(crate) fn read(root: &Path, language: &str) -> Result<Self> {
         let folder = PathBuf::from("locales").join(language);
-        let items = contained_file(root, &folder.join(ITEMS), false)?;
+        let mut items = contained_file(root, &folder.join(ITEMS), false)?;
         let folder = items.parent().context("a language folder")?;
         let mut files = BTreeMap::new();
         let entries = match fs::read_dir(folder) {
@@ -44,6 +44,14 @@ impl Catalog {
             if fluent && path.is_file() {
                 let source = fs::read_to_string(&path)
                     .with_context(|| format!("reading {}", path.display()))?;
+                // Windows and macOS open Items.ftl under this name as well.
+                if path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(ITEMS))
+                    && !files.contains_key(&items)
+                {
+                    items.clone_from(&path);
+                }
                 files.insert(path, source);
             }
         }
