@@ -283,6 +283,14 @@ impl NewFile {
 /// A file of the project that is already there is never replaced.
 fn create_script(root: &Path, path: &str, template: Template) -> Result<()> {
     ensure!(!root.join(path).try_exists()?, "{path} already exists");
+    // Compared without case: that is one file on Windows and macOS.
+    ensure!(
+        !template
+            .standard()
+            .iter()
+            .any(|(file, _)| file.eq_ignore_ascii_case(path)),
+        "{path} is the standard script this template uses; choose another name"
+    );
     for (file, contents) in template.standard() {
         create_file(root, Path::new(file), contents.as_bytes())?;
     }

@@ -142,6 +142,22 @@ fn a_new_script_is_one_undo_step_and_never_replaces_a_file() -> Result<()> {
 }
 
 #[test]
+fn a_script_does_not_take_the_name_of_the_module_that_it_uses() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    for (path, template) in [
+        ("scripts/std/projectile.luau", Template::Projectile),
+        ("scripts/std/Back_to_ground.luau", Template::Player),
+    ] {
+        let error = create_script(temp.path(), path, template)
+            .err()
+            .context("a refusal")?;
+        assert!(error.to_string().contains("choose another name"), "{error}");
+    }
+    assert_eq!(fs::read_dir(temp.path())?.count(), 0);
+    create_script(temp.path(), "scripts/std/projectile.luau", Template::Empty)
+}
+
+#[test]
 fn the_player_and_the_camera_of_the_templates_pass_the_check_and_move() -> Result<()> {
     let (mut fixture, player) = Fixture::new()?;
     let camera = fixture
