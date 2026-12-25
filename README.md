@@ -155,7 +155,7 @@ cargo run --locked -p engine_assets --example write_skinned_townsfolk
 
 Open `scenes/save_demo.ron` in the editor and enter Play, or run
 `cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
-Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens or closes the pause menu: choose Continue, Save, Load, English or Russian, UI scale and mixer volumes, rebind Jump or Interact, enter a character name, or quit. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+Esc** (or Shift+F1) to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
+Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens or closes the pause menu: choose Continue, Save, Load, English or Russian, UI scale and mixer volumes, rebind Jump or Interact, enter a character name, or quit. In a small window, an enlarged UI is drawn smaller so that it still fits. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+Esc** (or Shift+F1) to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
 
@@ -544,8 +544,8 @@ The editor of a portable build does the same without Rust: **File → Export
 Game…** saves your work if you agree, runs the checks of `--check` and copies
 the project beside the runtime of the package. Problems appear in **Problems**;
 double-click one to go to the file or the object. An earlier export of the same
-project is replaced only after a question, and it keeps working if anything
-goes wrong. The game is for the system that the editor runs on.
+project is replaced only after a question, even if you renamed its folder, and
+it keeps working if anything goes wrong. The game is for the system that the editor runs on.
 
 Export on the platform you want to ship, using its native Rust toolchain.
 Open `village.exe` on Windows or `village.app` on macOS 14.2+ in
