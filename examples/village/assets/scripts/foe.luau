@@ -77,7 +77,7 @@ end
 
 -- The way may be long, but not for a guard.
 local function near(self, left)
-    return left ~= nil and left <= 2.5 * self.props.sight
+    return left ~= nil and left <= 2.25 * self.props.sight
 end
 
 local function reachable(self, player)

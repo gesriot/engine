@@ -37,13 +37,13 @@ end
 local actions = {
     "jump", "interact", "attack", "block", "fire", "heal", "menu", "journal", "inventory", "advance_hour",
 }
-local function warn_shared_keys(panel)
-    local uses = {}
-    for _, action in ipairs(actions) do
-        for _, binding in ipairs(Settings.bindings(action)) do
-            uses[binding] = (uses[binding] or 0) + 1
-            if uses[binding] == 2 then
+-- Said below the row of the action, where the player has just clicked.
+local function warn_shared_keys(panel, action)
+    for _, binding in ipairs(Settings.bindings(action)) do
+        for _, other in ipairs(actions) do
+            if other ~= action and table.find(Settings.bindings(other), binding) then
                 panel:text(Loc.t("village-shared-key", { key = binding_name(binding) }))
+                break
             end
         end
     end
@@ -167,6 +167,26 @@ local function music(self)
     end
 end
 
+-- The rows stay where they are while one of them waits for a key: the panel
+-- keeps its place, and the new key appears where the player looks.
+local function bindings(panel)
+    local waiting = Settings.rebinding()
+    for _, action in ipairs({ "jump", "interact", "attack", "block", "fire", "heal" }) do
+        if waiting == action then
+            panel:text(Loc.t("village-rebind-prompt"))
+        else
+            local label = Loc.t("village-rebind-" .. action, { key = key(action) })
+            if waiting ~= nil then
+                -- A name of its own: this click may be the binding itself.
+                panel:button("waiting_" .. action, label)
+            elseif button(panel, "bind_" .. action, label) then
+                Settings.rebind(action)
+            end
+            warn_shared_keys(panel, action)
+        end
+    end
+end
+
 local function menu(ui)
     local panel = ui:panel("pause", "center", 400)
     panel:text(Loc.t("village-paused"))
@@ -205,29 +225,7 @@ local function menu(ui)
     sound_settings(panel)
     mouse_settings(panel)
 
-    if Settings.rebinding() ~= nil then
-        panel:text(Loc.t("village-rebind-prompt"))
-    else
-        if button(panel, "bind_jump", Loc.t("village-rebind-jump", { key = key("jump") })) then
-            Settings.rebind("jump")
-        end
-        if button(panel, "bind_interact", Loc.t("village-rebind-interact", { key = key("interact") })) then
-            Settings.rebind("interact")
-        end
-        if button(panel, "bind_attack", Loc.t("village-rebind-attack", { key = key("attack") })) then
-            Settings.rebind("attack")
-        end
-        if button(panel, "bind_block", Loc.t("village-rebind-block", { key = key("block") })) then
-            Settings.rebind("block")
-        end
-        if button(panel, "bind_fire", Loc.t("village-rebind-fire", { key = key("fire") })) then
-            Settings.rebind("fire")
-        end
-        if button(panel, "bind_heal", Loc.t("village-rebind-heal", { key = key("heal") })) then
-            Settings.rebind("heal")
-        end
-        warn_shared_keys(panel)
-    end
+    bindings(panel)
     if button(panel, "reset", Loc.t("village-reset")) then
         Settings.reset()
     end

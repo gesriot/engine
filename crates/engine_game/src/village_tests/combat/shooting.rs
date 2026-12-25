@@ -323,7 +323,14 @@ fn village_fire_stops_at_a_wall_and_needs_mana() -> Result<()> {
     run.stand(bandit.x, bandit.z + 7.0)?;
     let mana = |run: &Run| run.mana();
     for left in [75.0, 50.0, 25.0, 0.0] {
-        run.throw_fire_at(|_| Ok(bandit))?;
+        if left == 50.0 {
+            // Pressed and let go between two frames.
+            run.input.press(Key::Q);
+            run.input.release(Key::Q);
+            run.until(1.0, "the throw", |run| Ok(run.mana()? < 75.0))?;
+        } else {
+            run.throw_fire_at(|_| Ok(bandit))?;
+        }
         let next = mana(&run)?;
         assert!(next >= left, "{next}");
         run.until(2.0, "the flash", |run| {
@@ -398,6 +405,34 @@ fn village_shots_leave_from_the_hands_of_a_walking_player() -> Result<()> {
 }
 
 #[test]
+fn village_arrow_flies_between_the_rails_of_the_fence_and_sticks_in_them() -> Result<()> {
+    const FENCE: f32 = 11.4;
+    let slots = tempfile::tempdir()?;
+    let (mut run, _) = open(&slots)?;
+    run.take_the_bow()?;
+    // From the bridge, with the bandit out of the way.
+    let bandit = run.entity(BANDIT)?;
+    run.sim.scene_mut().despawn_recursive(bandit)?;
+    run.stand(9.0, -7.0)?;
+    let mut landed = Vec::new();
+    for height in [0.43, 0.59] {
+        run.shoot_at(1.0, |_| Ok(Vec3::new(FENCE, height, -7.35)))?;
+        run.until(3.0, "the landing", |run| {
+            Ok(run.named("Arrow").len() > landed.len())
+        })?;
+        for _ in 0..60 {
+            run.tick()?;
+        }
+        let arrow = *run.named("Arrow").last().context("the arrow")?;
+        landed.push(run.scene().world_position_now(arrow).context("its place")?);
+    }
+    assert!(landed[0].x > FENCE + 0.3 && landed[0].y < 0.2, "{landed:?}");
+    assert!((landed[1].x - FENCE).abs() < 0.08, "{landed:?}");
+    assert!((0.53..0.65).contains(&landed[1].y), "{landed:?}");
+    run.check_player()
+}
+
+#[test]
 fn village_bow_shoots_only_what_the_player_lets_go() -> Result<()> {
     let slots = tempfile::tempdir()?;
     let (mut run, store) = open(&slots)?;
@@ -434,6 +469,13 @@ fn village_bow_shoots_only_what_the_player_lets_go() -> Result<()> {
     run.input.release_mouse(MouseButton::Left);
     run.tick()?;
     run.input.release_mouse(MouseButton::Right);
+    nothing(&mut run)?;
+    // A click so quick that it begins and ends between two frames.
+    drawn(&mut run)?;
+    run.input.press_mouse(MouseButton::Right);
+    run.input.release_mouse(MouseButton::Right);
+    run.tick()?;
+    run.input.release_mouse(MouseButton::Left);
     nothing(&mut run)?;
     // Let go in the menu, in the inventory, and in another window.
     drawn(&mut run)?;

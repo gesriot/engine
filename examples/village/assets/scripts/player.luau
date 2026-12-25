@@ -26,7 +26,8 @@ end
 -- it "loose", or "stop". A window that opens takes the button away without a
 -- release, and then nothing is shot.
 local function trigger(self, action)
-    if not free() or Input.action_pressed("block") then
+    -- A quick press of the block may be over before this frame.
+    if not free() or Input.action_pressed("block") or Input.action_just_pressed("block") then
         -- The same press must not raise the guard at once.
         self.cancelled = true
         return "stop"
@@ -81,7 +82,8 @@ local function fight(self)
         end
     elseif free() and Input.action_just_pressed("fire") then
         if magic.affords(magic.fire) then
-            magic.cast(self, magic.fire, 0)
+            -- A quick tap is already over: the fire goes at once.
+            magic.cast(self, magic.fire, if Input.action_pressed("fire") then 0 else 1)
         end
     elseif free() and Input.action_just_pressed("heal") then
         if health() < combat.player_health and magic.affords(magic.heal) then

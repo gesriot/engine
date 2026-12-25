@@ -184,10 +184,34 @@ fn village_pauses_when_the_player_leaves_and_names_a_key_with_two_actions() -> R
     run.tick()?;
     run.tick()?;
     assert!(!file.exists(), "a menu without an edit saves nothing");
+    // The rows keep their places, and the news is said where the player clicked.
+    let rows = |run: &Run| -> Vec<String> {
+        let panels = run.sim.presentation().model.panels();
+        let widgets = panels.iter().flat_map(|panel| panel.widgets());
+        let row = |widget: &Widget| match widget {
+            Widget::Button { id, .. } => id.clone(),
+            Widget::Text(text) => text.clone(),
+            _ => String::new(),
+        };
+        widgets.map(row).collect()
+    };
+    let before = rows(&run);
+    let jump = before.iter().position(|row| row == "bind_jump");
+    let jump = jump.context("the row of the jump")?;
     run.click("pause", "bind_jump")?;
+    run.tick()?;
+    let waiting = rows(&run);
+    assert!(waiting[jump].starts_with("Press a key"), "{waiting:?}");
+    assert_eq!(waiting[jump + 1], "waiting_interact");
+    assert_eq!(waiting.len(), before.len());
     assert!(run.sim.capture_player_binding(ButtonBinding::Key(Key::E)));
     run.tick()?;
     assert!(warned(&run), "E is the key of two actions");
+    let shared = "Several actions share E.";
+    assert_eq!(
+        rows(&run)[jump..jump + 4],
+        ["bind_jump", shared, "bind_interact", shared]
+    );
     run.click("pause", "reset")?;
     assert!(!warned(&run));
     run.click("pause", "continue")?;

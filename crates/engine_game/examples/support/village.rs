@@ -754,24 +754,19 @@ impl<'a> Builder<'a> {
     }
 
     /// A low fence with a gate opposite the bridge, and a haystack between the
-    /// gate and the bandit. He sees over the fence but has to go around.
+    /// gate and the bandit. He sees over the fence but has to go around; an
+    /// arrow may also fly between the rails.
     fn meadow(&mut self) -> Result<()> {
         for (z, length) in [(-4.4_f32, 10.2_f32), (3.9, 2.8)] {
             let fence = self.entity("Meadow fence", Vec3::new(11.4, 0.36, z))?;
-            self.solid(
-                fence,
-                ColliderShape::Cuboid {
-                    half_extents: Vec3::new(0.05, 0.36, 0.5 * length),
-                },
-            )?;
             let mut parts = Vec::new();
             for y in [-0.09, 0.23] {
-                parts.push(self.trim("Fence rail", [0.0, y, 0.0], [0.045, 0.11, length], Oak)?);
+                parts.push(self.block("Fence rail", [0.0, y, 0.0], [0.045, 0.11, length], Oak)?);
             }
             let spans = (length / 1.4).round() as usize;
             for post in 0..=spans {
                 let z = length * (post as f32 / spans as f32 - 0.5);
-                parts.push(self.trim("Fence post", [0.0, 0.07, z], [0.1, 0.86, 0.1], Oak)?);
+                parts.push(self.block("Fence post", [0.0, 0.07, z], [0.1, 0.86, 0.1], Oak)?);
             }
             for part in parts {
                 self.scene.set_parent(part, Some(fence))?;
