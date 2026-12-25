@@ -51,7 +51,7 @@ pub fn validate_scenes_and_scripts(project: &Project) -> Vec<ProjectProblem> {
         // lists entities, and that much is readable even in a broken file.
         let looks_like_scene = is_prefab
             || file == project.startup_scene_path()
-            || fs::read(&file).is_ok_and(|bytes| bytes.windows(9).any(|text| text == b"entities:"));
+            || fs::read(&file).is_ok_and(|bytes| lists_entities(&bytes));
         if !looks_like_scene {
             continue;
         }
@@ -84,6 +84,16 @@ pub fn validate_scenes_and_scripts(project: &Project) -> Vec<ProjectProblem> {
         }
     }
     problems
+}
+
+fn lists_entities(source: &[u8]) -> bool {
+    const FIELD: &[u8] = b"entities";
+    source.windows(FIELD.len()).enumerate().any(|(at, text)| {
+        text == FIELD
+            && source[at + FIELD.len()..]
+                .trim_ascii_start()
+                .starts_with(b":")
+    })
 }
 
 /// Files that the objects of a readable scene name but the project lacks. The
@@ -269,6 +279,15 @@ mod tests {
                 (scene.as_path(), Some(7), tower),
             ]
         );
+        // The same file with a space more, as an author may write it.
+        let source = fs::read_to_string(&scene)?;
+        for (name, colon) in [("spaced", "entities :"), ("other", "entity:")] {
+            let source = source.replace("entities:", colon);
+            fs::write(scene.with_file_name(format!("{name}.ron")), source)?;
+        }
+        let problems = validate_scenes_and_scripts(&project);
+        let about = |name: &str| problems.iter().filter(|p| p.file.ends_with(name)).count();
+        assert_eq!((about("spaced.ron"), about("other.ron")), (4, 0));
         Ok(())
     }
 }
