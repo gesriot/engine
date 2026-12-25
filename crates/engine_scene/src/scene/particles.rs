@@ -153,6 +153,10 @@ impl ParticleSystem {
             age,
             lifetime: lifetime * (0.75 + 0.25 * self.random()),
         };
+        if particle.age >= particle.lifetime {
+            // Born and burnt out between two frames.
+            return true;
+        }
         particle.fall(gravity, age);
         self.sources[index].alive += 1;
         self.particles.push(particle);
@@ -298,6 +302,26 @@ mod tests {
         assert_eq!(scene.particles().len(), 30);
         step(&mut scene, 21, DT);
         assert_eq!(scene.particles().len(), 0, "a burst does not repeat");
+        Ok(())
+    }
+
+    #[test]
+    fn a_life_shorter_than_a_frame_never_goes_past_its_end() -> Result<(), SceneError> {
+        for fps in [240, 60, 30] {
+            let (mut scene, _) = emitting(ParticleEmitter {
+                rate: 600.0,
+                lifetime: 0.01,
+                start_size: 1.0,
+                end_size: 0.0,
+                ..Default::default()
+            })?;
+            step(&mut scene, 3, 1.0 / fps as f32);
+            assert!(scene.particles().len() > 0, "{fps}");
+            for particle in scene.particles() {
+                assert!((0.0..=1.0).contains(&particle.size), "{}", particle.size);
+                assert!((0.0..=1.0).contains(&particle.color.w));
+            }
+        }
         Ok(())
     }
 
