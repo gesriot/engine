@@ -5,10 +5,10 @@ No content from a private game is used.
 
 | Art or audio | Source | License |
 |---|---|---|
-| Village and mill geometry (with the meadow fence and the haystack), palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/engine_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Village and mill geometry (with the meadow fence and the haystack), palette, names, quest and translations | Original work for this example. Geometry and placements: `crates/limb_game/examples/support/village.rs`; palette: `tools/generate_village_palette.py`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/terrains/` and `assets/models/terrain_layers.glb` | Original procedural height and weight maps, tiled albedo/normal/ORM textures, and decorative brook geometry. Source: `tools/generate_village_terrain.py`; no third-party textures. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| Item prefab geometry and `assets/items/*.png` | Original work for this example. Prefabs come from `crates/engine_game/examples/support/village.rs`; PNGs use the editor's Generate Icon renderer. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations (idle, walk, strike, block, flinch, fall, draw, shoot and cast) and cloth palettes, derived from the engine's public example pack with dedicated traveler and bandit palettes and mesh binding. The moments in `skinned_townsfolk.markers.ron` were set by hand. Source: `crates/engine_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Item prefab geometry and `assets/items/*.png` | Original work for this example. Prefabs come from `crates/limb_game/examples/support/village.rs`; PNGs use the editor's Generate Icon renderer. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `assets/models/skinned_townsfolk.glb` | Original procedural mesh, rig, animations (idle, walk, strike, block, flinch, fall, draw, shoot and cast) and cloth palettes, derived from the engine's public example pack with dedicated traveler and bandit palettes and mesh binding. The moments in `skinned_townsfolk.markers.ron` were set by hand. Source: `crates/limb_assets/tests/support/skinned_townsfolk.rs`. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/audio/` | Original synthesized door, pickup and UI sounds, well loop, swing, hit, block and fall sounds, bowstring, arrow, fire and healing sounds, and two scores. Source: `tools/generate_save_demo_audio.py`; no third-party samples or recordings. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `assets/ui/crosshair.png` | Original drawing for this example. | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `fonts/` | Subsets of [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) and [Noto Sans Math](https://github.com/notofonts/math). See [font notes](fonts/README.md) and [license](fonts/OFL.txt). | SIL Open Font License 1.1 |
@@ -17,7 +17,7 @@ No content from a private game is used.
 ## Play and regenerate
 
 ```sh
-cargo run --release --locked -p engine_runtime -- --project examples/village
+cargo run --release --locked -p limb_runtime -- --project examples/village
 ```
 
 Look and walk with the mouse and WASD, interact with E, open the journal with
@@ -47,8 +47,8 @@ To regenerate checked-in geometry, from the repository root:
 ```sh
 python3 tools/generate_village_palette.py
 python3 tools/generate_village_terrain.py
-cargo run --locked -p engine_assets --example write_skinned_townsfolk
-cargo run --locked -p engine_game --example write_village
+cargo run --locked -p limb_assets --example write_skinned_townsfolk
+cargo run --locked -p limb_game --example write_village
 ```
 
 **Generate Icon** in the item Inspector regenerates each checked-in icon:

@@ -1,0 +1,13 @@
+[package]
+name = "limb_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+glam.workspace = true
+serde.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

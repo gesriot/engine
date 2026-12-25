@@ -1,0 +1,12 @@
+[package]
+name = "limb_ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_assets.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "limb_scene"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_core.workspace = true
+limb_assets.workspace = true
+hecs.workspace = true
+uuid = { workspace = true, features = ["v5"] }
+serde.workspace = true
+ron.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+tracing-subscriber.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "hierarchy"
+harness = false

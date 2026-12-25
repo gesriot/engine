@@ -1,23 +1,23 @@
 [workspace]
 members = [
-    "crates/engine_core",
-    "crates/engine_audio",
-    "crates/engine_assets",
-    "crates/engine_scene",
-    "crates/engine_render",
-    "crates/engine_physics",
-    "crates/engine_navigation",
-    "crates/engine_scripting",
-    "crates/engine_game",
-    "crates/engine_gameplay",
-    "crates/engine_project",
-    "crates/engine_localization",
-    "crates/engine_ui",
-    "crates/engine_ui_egui",
-    "crates/engine_launch",
-    "crates/engine_package",
-    "crates/engine_editor",
-    "crates/engine_runtime",
+    "crates/limb_core",
+    "crates/limb_audio",
+    "crates/limb_assets",
+    "crates/limb_scene",
+    "crates/limb_render",
+    "crates/limb_physics",
+    "crates/limb_navigation",
+    "crates/limb_scripting",
+    "crates/limb_game",
+    "crates/limb_gameplay",
+    "crates/limb_project",
+    "crates/limb_localization",
+    "crates/limb_ui",
+    "crates/limb_ui_egui",
+    "crates/limb_launch",
+    "crates/limb_package",
+    "crates/limb_editor",
+    "crates/limb_runtime",
     "xtask",
 ]
 resolver = "3"
@@ -29,22 +29,22 @@ rust-version = "1.100"
 license = "MIT"
 
 [workspace.dependencies]
-engine_core = { path = "crates/engine_core" }
-engine_audio = { path = "crates/engine_audio" }
-engine_assets = { path = "crates/engine_assets" }
-engine_scene = { path = "crates/engine_scene" }
-engine_render = { path = "crates/engine_render" }
-engine_physics = { path = "crates/engine_physics" }
-engine_navigation = { path = "crates/engine_navigation" }
-engine_game = { path = "crates/engine_game" }
-engine_gameplay = { path = "crates/engine_gameplay" }
-engine_project = { path = "crates/engine_project" }
-engine_launch = { path = "crates/engine_launch" }
-engine_package = { path = "crates/engine_package" }
-engine_localization = { path = "crates/engine_localization" }
-engine_ui = { path = "crates/engine_ui" }
-engine_ui_egui = { path = "crates/engine_ui_egui" }
-engine_scripting = { path = "crates/engine_scripting" }
+limb_core = { path = "crates/limb_core" }
+limb_audio = { path = "crates/limb_audio" }
+limb_assets = { path = "crates/limb_assets" }
+limb_scene = { path = "crates/limb_scene" }
+limb_render = { path = "crates/limb_render" }
+limb_physics = { path = "crates/limb_physics" }
+limb_navigation = { path = "crates/limb_navigation" }
+limb_game = { path = "crates/limb_game" }
+limb_gameplay = { path = "crates/limb_gameplay" }
+limb_project = { path = "crates/limb_project" }
+limb_launch = { path = "crates/limb_launch" }
+limb_package = { path = "crates/limb_package" }
+limb_localization = { path = "crates/limb_localization" }
+limb_ui = { path = "crates/limb_ui" }
+limb_ui_egui = { path = "crates/limb_ui_egui" }
+limb_scripting = { path = "crates/limb_scripting" }
 
 anyhow = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
@@ -99,7 +99,7 @@ codegen-units = 1
 # debug code is too slow.
 [profile.dev.package.rerecast]
 opt-level = 3
-[profile.dev.package.engine_navigation]
+[profile.dev.package.limb_navigation]
 opt-level = 3
 [profile.dev.package.rapier3d]
 opt-level = 3

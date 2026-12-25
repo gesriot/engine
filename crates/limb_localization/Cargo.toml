@@ -1,0 +1,23 @@
+[package]
+name = "limb_localization"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_assets.workspace = true
+limb_ui.workspace = true
+fluent-bundle.workspace = true
+fluent-syntax.workspace = true
+ron.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ttf-parser.workspace = true
+unic-langid.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+limb_core.workspace = true

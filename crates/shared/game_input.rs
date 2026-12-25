@@ -1,6 +1,6 @@
 //! Translate winit's physical keyboard positions into engine game controls.
 
-use engine_core::{InputState, Key, MouseButton};
+use limb_core::{InputState, Key, MouseButton};
 use winit::{
     event,
     keyboard::KeyCode,
@@ -213,7 +213,7 @@ mod tests {
             assert!(!input.is_down(Key::W) && !input.just_pressed(Key::W));
             assert!(!input.just_released(Key::W));
             assert_eq!(input.mouse_delta(), glam::Vec2::ZERO);
-            let actions = engine_core::ActionMap::default();
+            let actions = limb_core::ActionMap::default();
             assert_eq!(actions.axis(&input, "move_y"), Some(0.0));
         }
     }

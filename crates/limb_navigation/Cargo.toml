@@ -1,0 +1,18 @@
+[package]
+name = "limb_navigation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_assets.workspace = true
+limb_physics.workspace = true
+limb_scene.workspace = true
+glam.workspace = true
+rerecast.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true

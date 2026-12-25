@@ -1,0 +1,24 @@
+[package]
+name = "limb_audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+cpal.workspace = true
+dunce.workspace = true
+limb_assets.workspace = true
+limb_core.workspace = true
+glam.workspace = true
+kira.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# WASAPI's output thread only requests audio scheduling priority with this feature.
+[target.'cfg(windows)'.dependencies]
+cpal = { workspace = true, features = ["realtime"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+tempfile.workspace = true

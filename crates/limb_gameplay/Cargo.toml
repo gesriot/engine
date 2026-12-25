@@ -1,0 +1,21 @@
+[package]
+name = "limb_gameplay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_assets.workspace = true
+limb_core.workspace = true
+limb_scene.workspace = true
+glam.workspace = true
+ron.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+tracing-subscriber.workspace = true

@@ -8,8 +8,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use engine_package::{Destination, PackageError, RUNTIME, TARGET, export_game, utc_date};
-use engine_project::Project;
+use limb_package::{Destination, PackageError, RUNTIME, TARGET, export_game, utc_date};
+use limb_project::Project;
 
 use crate::ExportOptions;
 
@@ -87,7 +87,7 @@ fn locate_checkout(cwd: &Path, executable: &Path) -> Option<PathBuf> {
             path.join("Cargo.toml").is_file()
                 && path.join("project.ron").is_file()
                 && path.join("xtask/Cargo.toml").is_file()
-                && path.join("crates/engine_project/Cargo.toml").is_file()
+                && path.join("crates/limb_project/Cargo.toml").is_file()
         })
         .map(Path::to_path_buf)
 }

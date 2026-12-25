@@ -1,9 +1,9 @@
 use std::f32::consts::PI;
 
 use anyhow::{Context, Result, ensure};
-use engine_render::ViewportCamera;
-use engine_scene::{CameraComponent, PostProcess, RenderGlobalTransform, Scene, Uuid};
 use glam::{Mat4, Vec3};
+use limb_render::ViewportCamera;
+use limb_scene::{CameraComponent, PostProcess, RenderGlobalTransform, Scene, Uuid};
 
 pub(crate) fn camera_with_preference(
     scene: &Scene,
@@ -92,8 +92,8 @@ fn from_component(
 
 #[cfg(test)]
 mod tests {
-    use engine_scene::Transform;
     use glam::{Quat, Vec4};
+    use limb_scene::Transform;
 
     use super::*;
 
@@ -148,7 +148,7 @@ mod tests {
         scene.set_camera(first, CameraComponent::default())?;
         scene.set_camera(second, CameraComponent::default())?;
         let effects = PostProcess {
-            fog: Some(engine_scene::Fog::default()),
+            fog: Some(limb_scene::Fog::default()),
             ..Default::default()
         };
         scene.set_post_process(first, effects)?;

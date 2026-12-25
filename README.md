@@ -12,7 +12,7 @@ cargo run --locked -p xtask -- dist --out dist --zip
 
 Перенеси **всю** папку `engine-<commit>-<target>` или распакуй архив на
 другом компьютере. Клон, Rust и интернет для запуска не нужны. На Windows
-открой `engine_editor.exe` или `engine_runtime.exe`; на macOS 14.2+
+открой `limb_editor.exe` или `limb_runtime.exe`; на macOS 14.2+
 открой `EngineEditor.app` или `EngineRuntime.app`. Не отделяй их от
 `projects/`: там лежат Engine Demo и Alderbrook. На macOS перенеси
 папку на диск и открывай приложение из неё, а не из предпросмотра архива.
@@ -23,11 +23,11 @@ cargo run --locked -p xtask -- dist --out dist --zip
 переключает проекты. В Linux нативный выбор папки использует `zenity`
 или `kdialog`; без них на стартовом экране можно ввести путь. Можно передать `--project PATH` или перетащить папку
 проекта либо `project.ron` на Windows-программу. В терминале
-`engine_runtime --check` проверяет оба проекта пакета без окна даже из
+`limb_runtime --check` проверяет оба проекта пакета без окна даже из
 другой рабочей директории. В интерактивном cmd можно дождаться
-кода выхода через `start /wait "" engine_runtime.exe --check`.
+кода выхода через `start /wait "" limb_runtime.exe --check`.
 На macOS для CLI запусти
-`EngineRuntime.app/Contents/MacOS/engine_runtime --check`.
+`EngineRuntime.app/Contents/MacOS/limb_runtime --check`.
 
 Готовую игру делает сам пакет: **File → Export Game…** в редакторе проверяет
 проект и собирает папку для игрока. Rust и клон для этого не нужны.
@@ -52,7 +52,7 @@ Open Anyway** для конкретного приложения, если кн�
 Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics session. On Linux, use X11 or Wayland with a working Vulkan or OpenGL driver. Building the audio backend requires ALSA development headers and pkg-config (for example, `libasound2-dev pkg-config` on Debian); running headless tests does not require an audio device.
 
 ```sh
-cargo run --locked -p engine_editor
+cargo run --locked -p limb_editor
 ```
 
 A development launch from the checkout’s `target/` opens the engine demo project. To start an empty scene with the reference grid, choose **File → New Scene**. Drag the dock dividers to resize the panels, then add a primitive from the **Create** menu to see it in Viewport.
@@ -89,9 +89,9 @@ The project folder contains `project.ron`, its asset root and `locales/`. The ru
 Save slots go in the data directory's `saves/` subdirectory; settings use a separate `settings.ron` file.
 
 ```sh
-cargo run --locked -p engine_editor -- --new-project my-village --name MyVillage
-cargo run --locked -p engine_editor -- --project my-village
-cargo run --locked -p engine_runtime -- --project my-village
+cargo run --locked -p limb_editor -- --new-project my-village --name MyVillage
+cargo run --locked -p limb_editor -- --project my-village
+cargo run --locked -p limb_runtime -- --project my-village
 ```
 
 Creation does not overwrite any files. An existing folder with unrelated files such as a `.git` folder and README is allowed. Use `--id forest-village` to set the project ID explicitly. Tests cover paths with spaces and Cyrillic to support players whose Windows profile or install folder contains those characters, such as `C:\Users\Иван\` or `C:\Игры\`.
@@ -137,24 +137,24 @@ Scripts ask `Input.action_pressed(name)`, `Input.action_just_pressed(name)` and 
 
 ### Standalone demo
 
-From the repository root, run `cargo run -p engine_runtime` to open the mini-game. Use WASD to move, Space to jump and mouse motion to orbit the third-person camera. The standard game camera applies its script property `sensitivity` to the project’s look axes (default multiplier 0.125; 0.00025 radians per count with the bundled bindings). Tune that property on the chase camera or adjust the look bindings; this does not change editor navigation. The courtyard has ramps, steps and a narrow passage to try. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p engine_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
+From the repository root, run `cargo run -p limb_runtime` to open the mini-game. Use WASD to move, Space to jump and mouse motion to orbit the third-person camera. The standard game camera applies its script property `sensitivity` to the project’s look axes (default multiplier 0.125; 0.00025 radians per count with the bundled bindings). Tune that property on the chase camera or adjust the look bindings; this does not change editor navigation. The courtyard has ramps, steps and a narrow passage to try. Pass a project-relative scene path such as `assets/scenes/main.ron` to override the project start scene. The legacy `--assets <dir>` flag still overrides the asset root without `--project`; with that flag, an explicit scene path resolves from the working directory as before. For a short noninteractive run, use `cargo run -p limb_runtime -- --frames 120`: it prints FPS and CPU timings after 120 frames.
 
-To regenerate the demo assets from source, run `cargo run --locked -p engine_assets --example write_demo_level`, then `cargo run --locked -p engine_game --example write_main_demo`.
+To regenerate the demo assets from source, run `cargo run --locked -p limb_assets --example write_demo_level`, then `cargo run --locked -p limb_game --example write_main_demo`.
 
-Open `scenes/hdr_test.ron` in Asset Browser, or run `cargo run --locked -p engine_runtime -- assets/scenes/hdr_test.ron`, to compare the synthetic HDR sky with four spheres. No external download is needed. To regenerate this set, run:
+Open `scenes/hdr_test.ron` in Asset Browser, or run `cargo run --locked -p limb_runtime -- assets/scenes/hdr_test.ron`, to compare the synthetic HDR sky with four spheres. No external download is needed. To regenerate this set, run:
 
 ```sh
-cargo run --locked -p engine_assets --example write_orientation_hdr
-cargo run --locked -p engine_assets --example write_material_spheres
-cargo run --locked -p engine_game --example write_hdr_test
-cargo run --locked -p engine_assets --example write_dialogue_capsule
-cargo run --locked -p engine_assets --example write_skinned_townsfolk
+cargo run --locked -p limb_assets --example write_orientation_hdr
+cargo run --locked -p limb_assets --example write_material_spheres
+cargo run --locked -p limb_game --example write_hdr_test
+cargo run --locked -p limb_assets --example write_dialogue_capsule
+cargo run --locked -p limb_assets --example write_skinned_townsfolk
 ```
 
 ### Save and scene-transition demo
 
 Open `scenes/save_demo.ron` in the editor and enter Play, or run
-`cargo run --locked -p engine_runtime -- assets/scenes/save_demo.ron`.
+`cargo run --locked -p limb_runtime -- assets/scenes/save_demo.ron`.
 Aim the camera at a door or the item within reach and follow the localized HUD prompt (E is the default Interact binding). Escape opens or closes the pause menu: choose Continue, Save, Load, English or Russian, UI scale and mixer volumes, rebind Jump or Interact, enter a character name, or quit. In a small window, an enlarged UI is drawn smaller so that it still fits. F5/F9 still quick-save/load during play. In the editor, click the viewport to give the game control and use **Shift+Esc** (or Shift+F1) to return to the editor. The **Game State** tab shows the current interaction target, active/visited scenes, facts and script state.
 Play and runtime use the same project slots; the startup log points to the
 user-data directory, with slots under `saves/`.
@@ -303,7 +303,7 @@ autoplay clip from the beginning. In a new `save_demo` game the two townsfolk
 have distinct idle phases and the guard's prop follows the right hand.
 
 ```sh
-cargo run --release --locked -p engine_runtime --example skinned_crowd -- --count 50
+cargo run --release --locked -p limb_runtime --example skinned_crowd -- --count 50
 ```
 
 See [BENCHMARKS.md](BENCHMARKS.md#v2-8-скелетная-анимация) for the 1080p benchmark procedure.
@@ -463,7 +463,7 @@ A script can handle `on_arrive(self, point, activity)`; manual arrival has no
 activity. Schedules reload in Play and the runtime; an invalid edit keeps the
 last working one. Residents turn with a fixed angular speed limit while walking
 or speaking. Game State shows the clock and residents in Play;
-`engine_runtime --check` names points off the map and goals of a schedule with
+`limb_runtime --check` names points off the map and goals of a schedule with
 no way between them. Links between waypoints from older versions are read and
 ignored. Slot v3 saves the clock and resident intent; routes are rebuilt. v2
 slots use the project's starting time.
@@ -499,9 +499,9 @@ Open `assets/scenes/prefab_demo.ron`, enter Play, focus the viewport and
 press **P** to spawn a new instance. The existing spinners use different
 per-instance `speed` values declared in `assets/scripts/prefab_spin.props.ron`.
 Regenerate the two prefab templates and the demo scene with
-`cargo run --locked -p engine_game --example write_prefab_demo`.
+`cargo run --locked -p limb_game --example write_prefab_demo`.
 
-For the V1 rendering stress workload, run `cargo run --release -p engine_runtime -- --stress 50000 --frames 600`. See [BENCHMARKS.md](BENCHMARKS.md) for the CPU workload, measurement details, and results.
+For the V1 rendering stress workload, run `cargo run --release -p limb_runtime -- --stress 50000 --frames 600`. See [BENCHMARKS.md](BENCHMARKS.md) for the CPU workload, measurement details, and results.
 
 ### Checks
 
@@ -515,16 +515,16 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 The ignored GPU tests render offscreen without a window and save PNGs under `target/render-tests/`:
 
 ```sh
-cargo test --locked -p engine_render -- --ignored --nocapture --test-threads=1
+cargo test --locked -p limb_render -- --ignored --nocapture --test-threads=1
 ```
 
-Use `cargo run --locked -p engine_runtime -- --project DIR --check` in CI to
+Use `cargo run --locked -p limb_runtime -- --project DIR --check` in CI to
 validate the manifest, locales, fonts, fact catalog, and dialogue assets without opening a window.
 Omit `--project DIR` to check the repository demo.
 
 The workspace pins one compatible egui/wgpu/winit stack. The editor and
 runtime share the game UI host; dock, node graph, and gizmo adapters stay
-editor-only. The `engine_ui` model does not depend on the windowing or
+editor-only. The `limb_ui` model does not depend on the windowing or
 rendering stack.
 
 ## Alderbrook village and standalone export
@@ -535,8 +535,8 @@ engine demo's `assets/`. The asset sources and generation commands are in
 [village credits](examples/village/CREDITS.md).
 
 ```sh
-cargo run --locked -p engine_runtime -- --project examples/village --check
-cargo run --release --locked -p engine_runtime -- --project examples/village --stats
+cargo run --locked -p limb_runtime -- --project examples/village --check
+cargo run --release --locked -p limb_runtime -- --project examples/village --stats
 cargo run --locked -p xtask -- export --project examples/village --out dist
 ```
 
@@ -604,7 +604,7 @@ Luau can query the first terrain at a world X/Z point with
 `Terrain.layer_at(x, z)`. The normal is returned as `nx, ny, nz`;
 the layer index is one-based. All three return `nil` outside the
 terrain. Overlapping terrains resolve by ascending entity UUID. Raycasts and walking use its matching
-heightfield collider. Run `engine_runtime --check` to validate the maps
+heightfield collider. Run `limb_runtime --check` to validate the maps
 and layer materials.
 
 Alderbrook uses a 513×513 terrain with a flat village center, hills and
@@ -622,7 +622,7 @@ changed in its place, and nothing around it moves. An item ID is the filename
 in `assets/items/<id>.item.ron`. **Make from “…”** turns the selected object
 into the world prefab.
 **Generate Icon** renders a transparent 128×128 PNG independently of the
-current viewport. Use `engine_runtime --check` to verify assets, item
+current viewport. Use `limb_runtime --check` to verify assets, item
 links, translations and stack limits.
 
 Add the **Inventory** component to a chest or another entity. Named game
@@ -645,7 +645,7 @@ The dialogue expression `item("id")` reads the player count, and
 information. Drag a stack, or click to pick it up and click the other
 grid to put it down. **Shift+click** sends it to the open neighboring
 inventory. The same `from`, `to`, `index` and `count` event reaches your
-Luau move logic. For input diagnostics start with `RUST_LOG=engine_ui=debug`
+Luau move logic. For input diagnostics start with `RUST_LOG=limb_ui=debug`
 and look for `Item pointer pressed` and `Item transfer` in the runtime log.
 Alderbrook uses **I** for the player pack and **E** on the mill supply
 chest to open a second grid. The tooltip weight is computed in Luau;

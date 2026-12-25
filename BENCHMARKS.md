@@ -22,8 +22,8 @@
 Оставила **Rayon по умолчанию**: на целевых 50 000 кандидатов этот путь занял на 45% меньше времени (7,212 против 13,096 мс). На 100 000 преимущество центральной оценки около 6%, но интервалы пересекаются: 12,762–17,012 мс у Rayon и 12,668–19,668 мс у одного потока. На облачном CPU разброс заметен. В обоих режимах совпали числа видимых объектов (33 422 и 66 969 соответственно) и батчей (24).
 
 ```sh
-cargo bench --locked -p engine_scene --bench hierarchy -- --warm-up-time 2 --measurement-time 5 --sample-size 30
-RAYON_NUM_THREADS=9 cargo bench --locked -p engine_render --bench cull_batch -- --warm-up-time 2 --measurement-time 5 --sample-size 30
+cargo bench --locked -p limb_scene --bench hierarchy -- --warm-up-time 2 --measurement-time 5 --sample-size 30
+RAYON_NUM_THREADS=9 cargo bench --locked -p limb_render --bench cull_batch -- --warm-up-time 2 --measurement-time 5 --sample-size 30
 ```
 
 ## Аллокации
@@ -39,8 +39,8 @@ RAYON_NUM_THREADS=9 cargo bench --locked -p engine_render --bench cull_batch -- 
 Контроль с обычного потока, не зарегистрированного в Rayon, дал две аллокации по 1 520 байт (кадры 29 и 92 из 128 после 96 кадров прогрева). В `rayon-core` путь `Registry::in_worker_cold` отправляет задание через `Registry::inject`. В `crossbeam-deque 0.8.8` `Injector::push` выделяет новый `Block<JobRef>` при переходе через блок из 63 слотов. Редактор и рантайм до старта winit вызывают `initialize_culling_workers()`: `use_current_thread()` делает реальный поток рендера рабочим потоком №0, и этот вход не проходит через внешний injector. Замер и тест Rayon вызывают тот же инициализатор. Если регистрация невозможна, приложения предупреждают и начинают с однопоточного режима.
 
 ```sh
-cargo test --locked -p engine_scene --test propagate_allocations
-cargo test --locked -p engine_render --test alloc_cull_serial --test alloc_cull_rayon
+cargo test --locked -p limb_scene --test propagate_allocations
+cargo test --locked -p limb_render --test alloc_cull_serial --test alloc_cull_rayon
 ```
 
 ## Standalone: исходные замеры этапа 11
@@ -63,8 +63,8 @@ cargo test --locked -p engine_render --test alloc_cull_serial --test alloc_cull_
 Воспроизведение на машине с оконной поверхностью Vulkan; в облаке эту поверхность предоставляет Xvfb:
 
 ```sh
-RAYON_NUM_THREADS=9 LP_NUM_THREADS=4 cargo run --locked --release -p engine_runtime -- --stress 50000 --frames 60
-RAYON_NUM_THREADS=9 LP_NUM_THREADS=4 cargo run --locked --release -p engine_runtime -- --stress 100000 --frames 60
+RAYON_NUM_THREADS=9 LP_NUM_THREADS=4 cargo run --locked --release -p limb_runtime -- --stress 50000 --frames 60
+RAYON_NUM_THREADS=9 LP_NUM_THREADS=4 cargo run --locked --release -p limb_runtime -- --stress 100000 --frames 60
 ```
 
 ## Метрики V1
@@ -97,9 +97,9 @@ Criterion сравнивает прежнюю подготовку на кажд
 Тест с counting allocator показал 0 выделений в прогретой сборке общего буфера и списков. Не включали вычисление ObjectData в рабочие чанки culling и не меняли API загрузки на `write_buffer_with`: цифры относятся только к реально оставленным изменениям.
 
 ```sh
-cargo run --locked --release -p engine_render --example cache_lookup
-cargo bench --locked -p engine_render --bench object_packing -- --warm-up-time 2 --measurement-time 4 --sample-size 25
-cargo test --locked -p engine_render --test alloc_object_packing
+cargo run --locked --release -p limb_render --example cache_lookup
+cargo bench --locked -p limb_render --bench object_packing -- --warm-up-time 2 --measurement-time 4 --sample-size 25
+cargo test --locked -p limb_render --test alloc_object_packing
 ```
 
 ### Облачный Linux
@@ -178,10 +178,10 @@ GPU llvmpipe, **непоказательные аппаратные цифры**
 
 ### Проверки отдельных изменений
 
-- **Общие AABB:** 50 000 кандидатов, камера, четыре теневых объёма и объединение границ сцены, с одинаковыми результатами в обеих версиях. Три вычисления → одно: Criterion в одном потоке **11,260 → 8,967 мс** (−20,4%; интервалы 10,564–12,215 → 8,508–9,451), Rayon **5,143 → 4,879 мс** (−5,1% по оценкам, интервалы перекрываются: 4,661–5,687 → 3,977–5,930). На Rayon отдельный выигрыш меньше разброса. Counting allocator: по 128 прогретых проходов в каждом режиме, 0 аллокаций. Команда: `RAYON_NUM_THREADS=9 cargo bench --locked -p engine_render --bench cull_batch -- world_bounds --sample-size 30 --measurement-time 8 --warm-up-time 3`.
+- **Общие AABB:** 50 000 кандидатов, камера, четыре теневых объёма и объединение границ сцены, с одинаковыми результатами в обеих версиях. Три вычисления → одно: Criterion в одном потоке **11,260 → 8,967 мс** (−20,4%; интервалы 10,564–12,215 → 8,508–9,451), Rayon **5,143 → 4,879 мс** (−5,1% по оценкам, интервалы перекрываются: 4,661–5,687 → 3,977–5,930). На Rayon отдельный выигрыш меньше разброса. Counting allocator: по 128 прогретых проходов в каждом режиме, 0 аллокаций. Команда: `RAYON_NUM_THREADS=9 cargo bench --locked -p limb_render --bench cull_batch -- world_bounds --sample-size 30 --measurement-time 8 --warm-up-time 3`.
   Отдельная парная проверка Rayon на той же реализации компенсировала дрейф между длинными сериями Criterion: 101 чередующаяся пара по 16 кадров, **3,757 → 2,706 мс** по медианам, −25,4% медианного парного времени, кэш быстрее в 87 из 101 пары.
-- **Стабильная группировка по индексам пар:** Criterion, один список из 50 000 непрозрачных или маскированных записей с двумя составными ключами. Сортировка сравнением → подсчёт и стабильная раскладка непосредственно в буфер индексов: **0,960 → 0,173 мс** при чередовании ключей, **0,643 → 0,235 мс** при сериях по 64 записи. Совпали диапазоны и наборы инстансов; новый путь сохраняет порядок внутри пары, включая ключи, сведённые к общей заглушке. Прозрачные объекты сохраняют сортировку по глубине. Counting allocator: 16 прогретых кадров по 50 000 записей, 0 аллокаций. Команда: `cargo bench --locked -p engine_render --bench object_packing -- stable_draw_grouping_50k --warm-up-time 1 --measurement-time 2 --sample-size 25`.
-- **96 вместо 128 байт:** 50 000 строк с аффинной модельной и нормальной матрицами, 101 чередующийся парный прогон после прогрева. На одном ядре медианы упаковки 0,772 → 0,791 мс, копирования 0,507 → 0,375 мс, полного пути **1,353 → 1,208 мс**; медианное парное отношение 0,908. Только загрузка строк теперь передаёт 4,8 вместо 6,4 МБ, списки индексов не изменились. GPU-раскладка проверяется по обоим шейдерам через Naga. Воспроизведение: `cargo run --locked --release -p engine_render --example object_stride`.
+- **Стабильная группировка по индексам пар:** Criterion, один список из 50 000 непрозрачных или маскированных записей с двумя составными ключами. Сортировка сравнением → подсчёт и стабильная раскладка непосредственно в буфер индексов: **0,960 → 0,173 мс** при чередовании ключей, **0,643 → 0,235 мс** при сериях по 64 записи. Совпали диапазоны и наборы инстансов; новый путь сохраняет порядок внутри пары, включая ключи, сведённые к общей заглушке. Прозрачные объекты сохраняют сортировку по глубине. Counting allocator: 16 прогретых кадров по 50 000 записей, 0 аллокаций. Команда: `cargo bench --locked -p limb_render --bench object_packing -- stable_draw_grouping_50k --warm-up-time 1 --measurement-time 2 --sample-size 25`.
+- **96 вместо 128 байт:** 50 000 строк с аффинной модельной и нормальной матрицами, 101 чередующийся парный прогон после прогрева. На одном ядре медианы упаковки 0,772 → 0,791 мс, копирования 0,507 → 0,375 мс, полного пути **1,353 → 1,208 мс**; медианное парное отношение 0,908. Только загрузка строк теперь передаёт 4,8 вместо 6,4 МБ, списки индексов не изменились. GPU-раскладка проверяется по обоим шейдерам через Naga. Воспроизведение: `cargo run --locked --release -p limb_render --example object_stride`.
 - **`write_buffer_with` не оставлен.** Проверен прямой перенос уже собранного диапазона в staging на llvmpipe, 61 чередующаяся пара. На 6,4 МБ медианы `write_buffer` / `write_buffer_with`: 0,5660 / 0,5905 мс, медианное парное отношение 1,0100. На 4,8 МБ: 0,3684 / 0,3659 мс, парное отношение 1,0042. Выигрыша нет. Это не теоретический вариант прямой упаковки без промежуточного буфера.
 - Параллельную упаковку не включали: в текущем общем массиве слот определяется при первом видимом проходе, поэтому для заполнения рабочими потоками нужен дополнительный проход. Его выигрыш не замерялся.
 
@@ -224,9 +224,9 @@ Acquire, среднее / p99: **0,031 / 0,129 мс**. GPU llvmpipe, **непо�
 - Иерархия, упаковка ObjectData, загрузка буферов и проходы GPU не менялись. Основной выигрыш изолированных замеров получен на двух целевых участках; отдельную оптимизацию остального не вводили.
 
 ```sh
-RAYON_NUM_THREADS=9 cargo run --locked --release -p engine_render --example candidate_collection
-cargo test --locked -p engine_scene --test render_source_allocations
-cargo test --locked -p engine_render --test alloc_cull_serial --test alloc_cull_rayon
+RAYON_NUM_THREADS=9 cargo run --locked --release -p limb_render --example candidate_collection
+cargo test --locked -p limb_scene --test render_source_allocations
+cargo test --locked -p limb_render --test alloc_cull_serial --test alloc_cull_rayon
 ```
 
 ### Стресс 50 000: сопоставимый замер
@@ -284,7 +284,7 @@ GPU llvmpipe, **цифры неприменимы к аппаратным GPU**,
 Медианное парное отношение для упаковки и записи: 0,859 / 0,883 / 0,931 (примерно 7–14% быстрее). Прямой путь оставлен: он быстрее на llvmpipe и нейтрален на M4 (см. контрольные замеры ниже).
 
 ```sh
-cargo run --locked --release -p engine_render --example staging_upload
+cargo run --locked --release -p limb_render --example staging_upload
 ```
 
 ### Стресс 50 000: 11d → 11e
@@ -398,8 +398,8 @@ GPU-кадр, среднее / p99: 429,329 / 529,176 → 424,572 / 504,521 мс
 **Дополнительная серия под фоновой нагрузкой, не для оценки порога V1.** Другие приложения нагружали GPU; контрольные 1 000 инстансов давали 64 FPS вместо 97–118. На 50 000 инстансов сумма четырёх CPU-стадий: 11d — 4,64–4,73 мс, 11e без staging — 4,28–4,37 мс, 11e — 4,11–4,24 мс.
 
 ```sh
-cargo run --locked --release -p engine_runtime -- --stress 50000 --frames 600
-cargo run --locked --release -p engine_render --example staging_upload
+cargo run --locked --release -p limb_runtime -- --stress 50000 --frames 600
+cargo run --locked --release -p limb_render --example staging_upload
 ```
 
 ## Windows / дискретная GPU
@@ -509,15 +509,15 @@ GeForce GTX 960M, Vulkan, драйвер 472.47: GPU-тесты **30/30**. Пр�
 На этом стенде прямой staging быстрее на 9–13%.
 
 ```sh
-cargo run --locked --release -p engine_runtime -- --stress 50000 --frames 600
-cargo run --locked --release -p engine_runtime -- --stress 50000 --frames 3000
-cargo run --locked --release -p engine_render --example staging_upload
+cargo run --locked --release -p limb_runtime -- --stress 50000 --frames 600
+cargo run --locked --release -p limb_runtime -- --stress 50000 --frames 3000
+cargo run --locked --release -p limb_render --example staging_upload
 ```
 
 ## V2-8: скелетная анимация
 
 ```sh
-cargo run --release --locked -p engine_runtime --example skinned_crowd -- --count 50 --frames 600
+cargo run --release --locked -p limb_runtime --example skinned_crowd -- --count 50 --frames 600
 ```
 
 Пример запускает нативный рантайм рендера в окне с запрошенной поверхностью
@@ -545,7 +545,7 @@ FPS делить суммарное число кадров на суммарн�
 ### V2-10: деревня Alderbrook
 
 ```sh
-cargo run --release --locked -p engine_runtime -- --project examples/village --stats --frames 600 --size 1920x1080 --present immediate
+cargo run --release --locked -p limb_runtime -- --project examples/village --stats --frames 600 --size 1920x1080 --present immediate
 ```
 
 С закрытым редактором запросить `--size 1920x1080`: это физические пиксели
@@ -628,7 +628,7 @@ GPU timestamps, значение `unavailable`. `gpu_samples` — прочита
 физику, постобработку и игровой UI, а не изолированной сетки.
 
 ```sh
-cargo run --release --locked -p engine_runtime -- --project examples/village --stats --frames 600 --size 1920x1080 --present immediate
+cargo run --release --locked -p limb_runtime -- --project examples/village --stats --frames 600 --size 1920x1080 --present immediate
 ```
 
 Запускать Alderbrook новой игрой, не загружать слот и не двигать камеру
@@ -710,7 +710,7 @@ GPU-таймеров, и 1% low падает до 44,4. Поэтому 1% low с
 GTX 960M, 4 ядра, релизная сборка. Время карты и поиска без окна:
 
 ```sh
-cargo run --release --locked -p engine_game --example navigation_cost
+cargo run --release --locked -p limb_game --example navigation_cost
 ```
 
 | Что измерено | Предел | Результат |
@@ -767,7 +767,7 @@ V3-4. Игрок всё время бежит по кругу на лугу, р�
 полторы секунды: медиана 16,7 мс, самый длинный кадр 27,1 мс (`274eb33`). Пока карту
 строили все ядра сразу, бывали кадры по 84 мс; теперь одно ядро свободно.
 
-`engine_runtime.exe` вырос с 29,50 до 29,82 МБ, `engine_editor.exe` с 34,08 до 34,33 МБ.
+`limb_runtime.exe` вырос с 29,50 до 29,82 МБ, `limb_editor.exe` с 34,08 до 34,33 МБ.
 
 ### V3-6: экспорт из редактора
 
@@ -809,7 +809,7 @@ GTX 960M, 4 ядра, обычный жёсткий диск, сборка `a9e3
 | `0f6d93f` | Player | 60,0 | 20,7 | 3,53 и 11,49 | 6,97 |
 
 Подсказки у персонажа, которые каждый кадр ищут землю под капсулой, на кадре не
-видны. `engine_runtime.exe` вырос с 29,84 до 29,87 МБ, `engine_editor.exe` с 34,37
+видны. `limb_runtime.exe` вырос с 29,84 до 29,87 МБ, `limb_editor.exe` с 34,37
 до 35,44 МБ.
 
 ### V3-7: стрельба, огонь и частицы
@@ -862,5 +862,5 @@ Alderbrook. Сборка `532d467` против `9a8f719`, по два прог�
 
 Кадр длиннее в среднем на 0,05 мс при пределе 1 мс.
 
-ZIP пакета вырос с 29,71 до 29,98 МБ, `engine_runtime.exe` с 29,87 до 30,01 МБ,
-`engine_editor.exe` с 35,46 до 35,62 МБ.
+ZIP пакета вырос с 29,71 до 29,98 МБ, `limb_runtime.exe` с 29,87 до 30,01 МБ,
+`limb_editor.exe` с 35,46 до 35,62 МБ.

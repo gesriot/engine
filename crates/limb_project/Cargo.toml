@@ -1,0 +1,22 @@
+[package]
+name = "limb_project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+directories.workspace = true
+dunce.workspace = true
+limb_assets.workspace = true
+limb_core.workspace = true
+ron.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+unic-langid.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+limb_scene.workspace = true

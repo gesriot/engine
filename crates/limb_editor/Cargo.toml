@@ -1,0 +1,45 @@
+[package]
+name = "limb_editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dunce.workspace = true
+limb_localization.workspace = true
+limb_ui.workspace = true
+limb_ui_egui.workspace = true
+limb_core.workspace = true
+limb_assets.workspace = true
+limb_scene.workspace = true
+limb_game.workspace = true
+limb_gameplay.workspace = true
+limb_navigation.workspace = true
+limb_physics.workspace = true
+limb_project.workspace = true
+limb_launch.workspace = true
+limb_package.workspace = true
+limb_scripting.workspace = true
+ron.workspace = true
+serde.workspace = true
+limb_render.workspace = true
+anyhow.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+egui_dock.workspace = true
+egui-snarl.workspace = true
+fluent-syntax.workspace = true
+transform-gizmo-egui.workspace = true
+glam.workspace = true
+pollster.workspace = true
+image.workspace = true
+tracing.workspace = true
+tempfile.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+limb_audio.workspace = true
+tracing-subscriber.workspace = true

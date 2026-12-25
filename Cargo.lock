@@ -971,355 +971,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine_assets"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64",
- "engine_core",
- "glam 0.32.1",
- "gltf",
- "image",
- "mikktspace",
- "png",
- "ron",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "engine_audio"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cpal",
- "dunce",
- "engine_assets",
- "engine_core",
- "glam 0.32.1",
- "kira",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "engine_core"
-version = "0.1.0"
-dependencies = [
- "glam 0.32.1",
- "serde",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "engine_editor"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dunce",
- "egui",
- "egui-snarl",
- "egui-wgpu",
- "egui-winit",
- "egui_dock",
- "engine_assets",
- "engine_audio",
- "engine_core",
- "engine_game",
- "engine_gameplay",
- "engine_launch",
- "engine_localization",
- "engine_navigation",
- "engine_package",
- "engine_physics",
- "engine_project",
- "engine_render",
- "engine_scene",
- "engine_scripting",
- "engine_ui",
- "engine_ui_egui",
- "fluent-syntax",
- "glam 0.32.1",
- "image",
- "pollster",
- "ron",
- "serde",
- "tempfile",
- "tracing",
- "tracing-subscriber",
- "transform-gizmo-egui",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "engine_game"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "engine_assets",
- "engine_audio",
- "engine_core",
- "engine_gameplay",
- "engine_localization",
- "engine_navigation",
- "engine_physics",
- "engine_project",
- "engine_scene",
- "engine_scripting",
- "engine_ui",
- "glam 0.32.1",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "engine_gameplay"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "engine_assets",
- "engine_core",
- "engine_scene",
- "glam 0.32.1",
- "ron",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "engine_launch"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dunce",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "engine_project",
- "engine_render",
- "libc",
- "pollster",
- "rfd",
- "tempfile",
- "thiserror 2.0.21",
- "wgpu",
- "windows-sys 0.101.0",
- "winit",
-]
-
-[[package]]
-name = "engine_localization"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "engine_assets",
- "engine_core",
- "engine_ui",
- "fluent-bundle",
- "fluent-syntax",
- "ron",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
- "ttf-parser",
- "unic-langid",
-]
-
-[[package]]
-name = "engine_navigation"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "engine_assets",
- "engine_physics",
- "engine_scene",
- "glam 0.32.1",
- "rerecast",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "engine_package"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dunce",
- "engine_localization",
- "engine_project",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "engine_physics"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "engine_assets",
- "engine_core",
- "engine_scene",
- "glam 0.32.1",
- "rapier3d",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "engine_project"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "directories",
- "dunce",
- "engine_assets",
- "engine_core",
- "engine_scene",
- "ron",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "unic-langid",
-]
-
-[[package]]
-name = "engine_render"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "criterion",
- "engine_assets",
- "engine_core",
- "engine_scene",
- "glam 0.32.1",
- "half",
- "image",
- "libc",
- "naga",
- "pollster",
- "rayon",
- "thiserror 2.0.21",
- "tracing",
- "wgpu",
-]
-
-[[package]]
-name = "engine_runtime"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "engine_assets",
- "engine_core",
- "engine_game",
- "engine_launch",
- "engine_localization",
- "engine_package",
- "engine_project",
- "engine_render",
- "engine_scene",
- "engine_scripting",
- "engine_ui",
- "engine_ui_egui",
- "glam 0.32.1",
- "image",
- "pollster",
- "tempfile",
- "tracing",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "engine_scene"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "criterion",
- "engine_assets",
- "engine_core",
- "glam 0.32.1",
- "hecs",
- "ron",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "engine_scripting"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "engine_assets",
- "engine_core",
- "engine_gameplay",
- "engine_localization",
- "engine_navigation",
- "engine_physics",
- "engine_project",
- "engine_scene",
- "engine_ui",
- "glam 0.32.1",
- "libc",
- "mlua",
- "notify",
- "ron",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "engine_ui"
-version = "0.1.0"
-dependencies = [
- "engine_assets",
- "serde",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "engine_ui_egui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "egui",
- "engine_assets",
- "engine_ui",
- "image",
- "tempfile",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "enum_dispatch"
 version = "0.3.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2374,6 +2025,355 @@ dependencies = [
  "libc",
  "plain",
  "redox_syscall 0.9.5",
+]
+
+[[package]]
+name = "limb_assets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "glam 0.32.1",
+ "gltf",
+ "image",
+ "limb_core",
+ "mikktspace",
+ "png",
+ "ron",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "limb_audio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "dunce",
+ "glam 0.32.1",
+ "kira",
+ "limb_assets",
+ "limb_core",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "limb_core"
+version = "0.1.0"
+dependencies = [
+ "glam 0.32.1",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "limb_editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dunce",
+ "egui",
+ "egui-snarl",
+ "egui-wgpu",
+ "egui-winit",
+ "egui_dock",
+ "fluent-syntax",
+ "glam 0.32.1",
+ "image",
+ "limb_assets",
+ "limb_audio",
+ "limb_core",
+ "limb_game",
+ "limb_gameplay",
+ "limb_launch",
+ "limb_localization",
+ "limb_navigation",
+ "limb_package",
+ "limb_physics",
+ "limb_project",
+ "limb_render",
+ "limb_scene",
+ "limb_scripting",
+ "limb_ui",
+ "limb_ui_egui",
+ "pollster",
+ "ron",
+ "serde",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "transform-gizmo-egui",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "limb_game"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.32.1",
+ "limb_assets",
+ "limb_audio",
+ "limb_core",
+ "limb_gameplay",
+ "limb_localization",
+ "limb_navigation",
+ "limb_physics",
+ "limb_project",
+ "limb_scene",
+ "limb_scripting",
+ "limb_ui",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "limb_gameplay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.32.1",
+ "limb_assets",
+ "limb_core",
+ "limb_scene",
+ "ron",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "limb_launch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dunce",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "libc",
+ "limb_project",
+ "limb_render",
+ "pollster",
+ "rfd",
+ "tempfile",
+ "thiserror 2.0.21",
+ "wgpu",
+ "windows-sys 0.101.0",
+ "winit",
+]
+
+[[package]]
+name = "limb_localization"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fluent-bundle",
+ "fluent-syntax",
+ "limb_assets",
+ "limb_core",
+ "limb_ui",
+ "ron",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "ttf-parser",
+ "unic-langid",
+]
+
+[[package]]
+name = "limb_navigation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.32.1",
+ "limb_assets",
+ "limb_physics",
+ "limb_scene",
+ "rerecast",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "limb_package"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dunce",
+ "limb_localization",
+ "limb_project",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "limb_physics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.32.1",
+ "limb_assets",
+ "limb_core",
+ "limb_scene",
+ "rapier3d",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "limb_project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "directories",
+ "dunce",
+ "limb_assets",
+ "limb_core",
+ "limb_scene",
+ "ron",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "unic-langid",
+]
+
+[[package]]
+name = "limb_render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "criterion",
+ "glam 0.32.1",
+ "half",
+ "image",
+ "libc",
+ "limb_assets",
+ "limb_core",
+ "limb_scene",
+ "naga",
+ "pollster",
+ "rayon",
+ "thiserror 2.0.21",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "limb_runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "glam 0.32.1",
+ "image",
+ "limb_assets",
+ "limb_core",
+ "limb_game",
+ "limb_launch",
+ "limb_localization",
+ "limb_package",
+ "limb_project",
+ "limb_render",
+ "limb_scene",
+ "limb_scripting",
+ "limb_ui",
+ "limb_ui_egui",
+ "pollster",
+ "tempfile",
+ "tracing",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "limb_scene"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "criterion",
+ "glam 0.32.1",
+ "hecs",
+ "limb_assets",
+ "limb_core",
+ "ron",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "limb_scripting"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.32.1",
+ "libc",
+ "limb_assets",
+ "limb_core",
+ "limb_gameplay",
+ "limb_localization",
+ "limb_navigation",
+ "limb_physics",
+ "limb_project",
+ "limb_scene",
+ "limb_ui",
+ "mlua",
+ "notify",
+ "ron",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "limb_ui"
+version = "0.1.0"
+dependencies = [
+ "limb_assets",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "limb_ui_egui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "image",
+ "limb_assets",
+ "limb_ui",
+ "tempfile",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5521,8 +5521,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dunce",
- "engine_package",
- "engine_project",
+ "limb_package",
+ "limb_project",
  "serde_json",
  "tempfile",
  "zip",

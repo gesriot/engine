@@ -1,0 +1,28 @@
+[package]
+name = "limb_game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_audio.workspace = true
+limb_localization.workspace = true
+limb_ui.workspace = true
+limb_assets.workspace = true
+limb_core.workspace = true
+limb_gameplay.workspace = true
+limb_navigation.workspace = true
+limb_project.workspace = true
+glam.workspace = true
+limb_scene.workspace = true
+limb_physics.workspace = true
+limb_scripting.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+limb_scripting = { workspace = true, features = ["test-clock"] }
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true

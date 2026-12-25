@@ -1,4 +1,4 @@
-The ACES fit coefficients in crates/engine_render/src/shaders/tonemap.wgsl are from Stephen Hill’s implementation in BakingLab (https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl).
+The ACES fit coefficients in crates/limb_render/src/shaders/tonemap.wgsl are from Stephen Hill’s implementation in BakingLab (https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl).
 
 MIT License
 

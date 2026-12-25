@@ -3,9 +3,9 @@
 
 use std::path::Path;
 
-use engine_render::GpuContext;
-use engine_scripting::{GamePresentation, GameUiMode};
-use engine_ui_egui::UiHost;
+use limb_render::GpuContext;
+use limb_scripting::{GamePresentation, GameUiMode};
+use limb_ui_egui::UiHost;
 use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::Window};
 
 pub(crate) struct GameUi {
@@ -40,7 +40,7 @@ impl GameUi {
         }
     }
 
-    pub(crate) fn configure(&mut self, theme: &engine_ui::UiTheme, fonts: &[(String, Vec<u8>)]) {
+    pub(crate) fn configure(&mut self, theme: &limb_ui::UiTheme, fonts: &[(String, Vec<u8>)]) {
         self.host.configure(theme, fonts);
     }
 
@@ -77,10 +77,10 @@ impl GameUi {
             (origin_pixels / ppp).to_pos2(),
             egui::vec2(size[0] as f32, size[1] as f32) / ppp,
         );
-        engine_ui_egui::localize_input(&mut raw, viewport);
-        let scale = engine_ui_egui::fitting_scale(viewport.size(), game.ui_scale());
+        limb_ui_egui::localize_input(&mut raw, viewport);
+        let scale = limb_ui_egui::fitting_scale(viewport.size(), game.ui_scale());
         let accepts_input = raw.focused && (game.mode == GameUiMode::Menu || self.keyboard);
-        let engine_ui_egui::UiOutput {
+        let limb_ui_egui::UiOutput {
             mut output,
             events,
             capture,
@@ -198,18 +198,18 @@ pub(crate) struct Overlay<'a> {
     pub(crate) input: bool,
 }
 
-pub(crate) fn log_report(report: &engine_localization::ProjectUiReport) {
+pub(crate) fn log_report(report: &limb_localization::ProjectUiReport) {
     for issue in report.diagnostics() {
         match issue.severity {
-            engine_localization::Severity::Warning => tracing::warn!("{issue}"),
-            engine_localization::Severity::Error => tracing::error!("{issue}"),
+            limb_localization::Severity::Warning => tracing::warn!("{issue}"),
+            limb_localization::Severity::Error => tracing::error!("{issue}"),
         }
     }
 }
 
 /// Rebind intercepts a fresh physical press before egui or either gameplay API.
-pub(crate) fn pressed_binding(event: &WindowEvent) -> Option<engine_core::ButtonBinding> {
-    use engine_core::ButtonBinding;
+pub(crate) fn pressed_binding(event: &WindowEvent) -> Option<limb_core::ButtonBinding> {
+    use limb_core::ButtonBinding;
     use winit::{event::ElementState, keyboard::PhysicalKey};
     match event {
         WindowEvent::KeyboardInput {

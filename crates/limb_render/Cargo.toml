@@ -1,0 +1,36 @@
+[package]
+name = "limb_render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+limb_assets.workspace = true
+limb_core.workspace = true
+rayon.workspace = true
+limb_scene.workspace = true
+thiserror.workspace = true
+glam.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+half.workspace = true
+image.workspace = true
+naga.workspace = true
+pollster.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "=0.2.191"
+
+[[bench]]
+name = "cull_batch"
+harness = false
+
+[[bench]]
+name = "object_packing"
+harness = false

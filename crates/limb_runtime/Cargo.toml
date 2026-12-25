@@ -1,0 +1,33 @@
+[package]
+name = "limb_runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+limb_localization.workspace = true
+limb_ui.workspace = true
+limb_ui_egui.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+anyhow.workspace = true
+limb_assets.workspace = true
+limb_core.workspace = true
+limb_game.workspace = true
+limb_project.workspace = true
+limb_launch.workspace = true
+limb_render.workspace = true
+limb_scene.workspace = true
+limb_scripting.workspace = true
+glam.workspace = true
+pollster.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[dev-dependencies]
+limb_package.workspace = true
+image = { workspace = true, features = ["png"] }
+tempfile.workspace = true

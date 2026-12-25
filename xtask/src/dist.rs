@@ -8,11 +8,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use engine_package::{
+use limb_package::{
     Destination, EDITOR, Program, RUNTIME, TARGET, build_info, check_copy, copy_project, is_link,
     metadata, utc_date, write_engine_license,
 };
-use engine_project::Project;
+use limb_project::Project;
 use tempfile::NamedTempFile;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -46,7 +46,7 @@ pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
     }
     let binaries = build_release(
         &checkout,
-        &["--package", "engine_editor", "--package", "engine_runtime"],
+        &["--package", "limb_editor", "--package", "limb_runtime"],
         PROGRAMS.map(|(name, _)| name),
     )?;
     let untracked = untracked_files(&checkout)?;
@@ -205,9 +205,9 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         "Engine portable distribution / Переносимая сборка движка\n\n\
         ENGLISH\n\
         Extract or copy the entire folder to a location you can write to.\n\
-        Double-click engine_editor.exe or EngineEditor.app to edit a project,\n\
-        or engine_runtime.exe or EngineRuntime.app to run it. Choose Engine Demo\n\
-        or Alderbrook. On Linux use engine_editor or engine_runtime.\n\
+        Double-click limb_editor.exe or EngineEditor.app to edit a project,\n\
+        or limb_runtime.exe or EngineRuntime.app to run it. Choose Engine Demo\n\
+        or Alderbrook. On Linux use limb_editor or limb_runtime.\n\
         The programs work without the source checkout, Rust, Cargo, or internet.\n\
         File > Export Game... in the editor makes a folder with your game to give away.\n\
         The editor writes project files into projects/<id>/. Gameplay save slots\n\
@@ -225,9 +225,9 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         ZIP bytes:    {archive_en:>20}\n\n\
         РУССКИЙ\n\
         Распакуйте или скопируйте всю папку туда, где разрешена запись.\n\
-        Дважды щёлкните engine_editor.exe или EngineEditor.app для редактирования,\n\
-        engine_runtime.exe или EngineRuntime.app для игры. Выберите Engine Demo\n\
-        или Alderbrook. В Linux запускайте engine_editor или engine_runtime.\n\
+        Дважды щёлкните limb_editor.exe или EngineEditor.app для редактирования,\n\
+        limb_runtime.exe или EngineRuntime.app для игры. Выберите Engine Demo\n\
+        или Alderbrook. В Linux запускайте limb_editor или limb_runtime.\n\
         Клон исходников, Rust, Cargo и интернет не нужны.\n\
         File > Export Game... в редакторе собирает папку с вашей игрой для игрока.\n\
         Редактор сохраняет файлы проекта в projects/<id>/. Игровые слоты и\n\

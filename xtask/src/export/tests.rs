@@ -7,12 +7,12 @@ fn build_checkout_comes_from_cwd_or_the_running_executable() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("source");
     fs::create_dir_all(root.join("xtask"))?;
-    fs::create_dir_all(root.join("crates/engine_project"))?;
+    fs::create_dir_all(root.join("crates/limb_project"))?;
     for name in [
         "Cargo.toml",
         "project.ron",
         "xtask/Cargo.toml",
-        "crates/engine_project/Cargo.toml",
+        "crates/limb_project/Cargo.toml",
     ] {
         fs::write(root.join(name), "placeholder")?;
     }
