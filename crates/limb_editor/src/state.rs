@@ -347,7 +347,7 @@ impl EditorState {
         let project_name = self
             .simulation()
             .and_then(|sim| sim.presentation().game_title())
-            .unwrap_or_else(|| self.project.as_ref().map_or("Engine Editor", Project::name));
+            .unwrap_or_else(|| self.project.as_ref().map_or("Limb Editor", Project::name));
         match &self.scene_path {
             Some(path) => format!("{prefix}{path} | {project_name}"),
             None => format!("{prefix}Untitled | {project_name}"),
@@ -2130,7 +2130,7 @@ mod tests {
         assert!(state.scene().roots().is_empty());
         assert_eq!(state.scene_path(), None);
         assert_eq!(state.selected, None);
-        assert_eq!(state.title(), "Untitled | Engine Editor");
+        assert_eq!(state.title(), "Untitled | Limb Editor");
         assert_eq!(state.asset_cache_revision(), 2);
         assert!(!state.undo.can_undo() && !state.undo.can_redo());
         assert!(state.assets.material(custom).is_none());

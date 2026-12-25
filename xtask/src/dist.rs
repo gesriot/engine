@@ -21,8 +21,8 @@ use crate::{
     export::{build_release, checkout, engine_commit, suggest_force},
 };
 
-const MARKER: &str = ".engine-dist";
-const PROJECTS: [&str; 2] = ["engine-demo", "village"];
+const MARKER: &str = ".limb-dist";
+const PROJECTS: [&str; 2] = ["limb-demo", "village"];
 const PROGRAMS: [(&str, &str); 2] = [EDITOR, RUNTIME];
 
 pub(crate) fn dist(options: DistOptions) -> Result<(PathBuf, Option<PathBuf>)> {
@@ -72,8 +72,8 @@ fn destination(
         short.bytes().all(|byte| byte.is_ascii_hexdigit()),
         "invalid engine commit"
     );
-    let name = format!("engine-{short}-{TARGET}");
-    let marker = format!("engine-dist-v1\ncommit={short}\ntarget={TARGET}\n");
+    let name = format!("limb-{short}-{TARGET}");
+    let marker = format!("limb-dist-v1\ncommit={short}\ntarget={TARGET}\n");
     Destination::for_package(
         &options.out,
         &[&projects[0], &projects[1]],
@@ -124,7 +124,7 @@ fn package(
     force: bool,
     build_info: &str,
 ) -> Result<()> {
-    let staged = destination.stage(".engine-dist-")?;
+    let staged = destination.stage(".limb-dist-")?;
     let root = staged.path().join("package");
     for (program, source) in PROGRAMS.into_iter().zip(binaries) {
         let shown_name = program.1;
@@ -202,11 +202,11 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         archive_bytes.map_or_else(|| "not requested".into(), |bytes| bytes.to_string());
     let archive_ru = archive_bytes.map_or_else(|| "не запрошен".into(), |bytes| bytes.to_string());
     format!(
-        "Engine portable distribution / Переносимая сборка движка\n\n\
+        "Limb Engine portable distribution / Переносимая сборка движка Limb\n\n\
         ENGLISH\n\
         Extract or copy the entire folder to a location you can write to.\n\
-        Double-click limb_editor.exe or EngineEditor.app to edit a project,\n\
-        or limb_runtime.exe or EngineRuntime.app to run it. Choose Engine Demo\n\
+        Double-click limb_editor.exe or LimbEditor.app to edit a project,\n\
+        or limb_runtime.exe or LimbRuntime.app to run it. Choose Limb Demo\n\
         or Alderbrook. On Linux use limb_editor or limb_runtime.\n\
         The programs work without the source checkout, Rust, Cargo, or internet.\n\
         File > Export Game... in the editor makes a folder with your game to give away.\n\
@@ -214,7 +214,7 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         and player settings stay in the project's system data/settings folders.\n\
         The runtime writes runtime.log in the project's system data folder.\n\
         The editor writes editor.log and records recent projects in the engine's\n\
-        system settings folder under Gesriot/Engine. Logs rotate to *.prev.log on the next launch.\n\
+        system settings folder under Gesriot/Limb. Logs rotate to *.prev.log on the next launch.\n\
         System locations: %APPDATA% on Windows, ~/Library/Application Support\n\
         on macOS, XDG data/config folders on Linux. Slots are under saves/.\n\
         The executables are unsigned. Only if you trust this build, use\n\
@@ -225,15 +225,15 @@ fn readme(folder_bytes: u64, archive_bytes: Option<u64>) -> String {
         ZIP bytes:    {archive_en:>20}\n\n\
         РУССКИЙ\n\
         Распакуйте или скопируйте всю папку туда, где разрешена запись.\n\
-        Дважды щёлкните limb_editor.exe или EngineEditor.app для редактирования,\n\
-        limb_runtime.exe или EngineRuntime.app для игры. Выберите Engine Demo\n\
+        Дважды щёлкните limb_editor.exe или LimbEditor.app для редактирования,\n\
+        limb_runtime.exe или LimbRuntime.app для игры. Выберите Limb Demo\n\
         или Alderbrook. В Linux запускайте limb_editor или limb_runtime.\n\
         Клон исходников, Rust, Cargo и интернет не нужны.\n\
         File > Export Game... в редакторе собирает папку с вашей игрой для игрока.\n\
         Редактор сохраняет файлы проекта в projects/<id>/. Игровые слоты и\n\
         настройки игрока остаются в системных каталогах проекта.\n\
         Рантайм пишет runtime.log в системный каталог данных проекта, редактор\n\
-        пишет editor.log и список недавних проектов в настройки Gesriot/Engine.\n\
+        пишет editor.log и список недавних проектов в настройки Gesriot/Limb.\n\
         При новом запуске предыдущий журнал переименовывается в *.prev.log.\n\
         Системные каталоги: %APPDATA% в Windows, ~/Library/Application Support\n\
         в macOS и каталоги XDG data/config в Linux. Слоты лежат в saves/.\n\

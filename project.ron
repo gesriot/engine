@@ -1,7 +1,7 @@
 (
     version: 1,
-    id: "engine-demo",
-    name: "Engine Demo",
+    id: "limb-demo",
+    name: "Limb Demo",
     start_scene: "assets/scenes/main.ron",
     asset_root: "assets",
     languages: ["en", "ru"],

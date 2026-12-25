@@ -534,12 +534,12 @@ fn mesh_bounds(assets: &AssetServer, scene: &Scene) -> Result<(Vec3, Vec3)> {
 }
 
 #[test]
-#[ignore = "requires a native graphics adapter and ENGINE_GLTF_SAMPLES_DIR with Khronos assets"]
+#[ignore = "requires a native graphics adapter and LIMB_GLTF_SAMPLES_DIR with Khronos assets"]
 fn khronos_damaged_helmet_and_sponza() -> Result<()> {
     let name = "khronos_damaged_helmet_and_sponza";
-    let Some(root) = std::env::var_os("ENGINE_GLTF_SAMPLES_DIR").map(PathBuf::from) else {
+    let Some(root) = std::env::var_os("LIMB_GLTF_SAMPLES_DIR").map(PathBuf::from) else {
         eprintln!(
-            "SKIP {name}: ENGINE_GLTF_SAMPLES_DIR is unset (Khronos glTF-Sample-Assets not bundled)"
+            "SKIP {name}: LIMB_GLTF_SAMPLES_DIR is unset (Khronos glTF-Sample-Assets not bundled)"
         );
         return Ok(());
     };

@@ -134,7 +134,7 @@ enum WindowFailure {
     Other(anyhow::Error),
 }
 
-const GPU_LOSS_ENV: &str = "ENGINE_EDITOR_SIMULATE_GPU_LOSS_SECS";
+const GPU_LOSS_ENV: &str = "LIMB_EDITOR_SIMULATE_GPU_LOSS_SECS";
 
 struct GpuLossSimulation {
     started: Instant,
@@ -306,7 +306,7 @@ impl EditorWindow {
         tracing::error!(error = %format_args!("{error:#}"), "Project operation failed");
         limb_launch::show_error(
             Some(self.window.as_ref()),
-            "Engine Editor",
+            "Limb Editor",
             &format!("{error:#}"),
         );
     }
@@ -1563,14 +1563,14 @@ fn main() -> ExitCode {
     match run(&mut log_path, console) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(error = %format_args!("{error:#}"), "Engine Editor stopped");
+            tracing::error!(error = %format_args!("{error:#}"), "Limb Editor stopped");
             eprintln!("limb_editor: {error:#}");
             if !console {
                 let log = log_path.map_or_else(
                     || "Editor log unavailable".to_owned(),
                     |path| format!("Editor log: {}", path.display()),
                 );
-                limb_launch::show_error(None, "Engine Editor", &format!("{error:#}\n\n{log}"));
+                limb_launch::show_error(None, "Limb Editor", &format!("{error:#}\n\n{log}"));
             }
             ExitCode::FAILURE
         }

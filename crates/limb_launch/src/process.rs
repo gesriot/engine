@@ -125,15 +125,11 @@ mod tests {
 
     #[test]
     fn a_downloaded_app_is_found_in_the_folder_it_was_unpacked_to() {
-        let source = Path::new("/Users/me/Мой движок/EngineEditor.app");
+        let source = Path::new("/Users/me/Мой движок/LimbEditor.app");
         let shown = Path::new("/private/var/folders/x/T/AppTranslocation/91EF-43");
         let inside = "Contents/MacOS/limb_editor";
         assert_eq!(
-            translocated_from(
-                &shown.join("d/EngineEditor.app").join(inside),
-                source,
-                shown
-            ),
+            translocated_from(&shown.join("d/LimbEditor.app").join(inside), source, shown),
             Some(source.join(inside))
         );
         // An ordinary disk, and a program that only lies on the same mount.

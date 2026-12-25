@@ -16,7 +16,7 @@ const RECENT_PROJECTS: &str = "recent-projects.ron";
 const RECENT_LIMIT: usize = 12;
 
 /// Lies beside an exported game, written after everything else.
-pub const EXPORT_MARKER: &str = ".engine-export";
+pub const EXPORT_MARKER: &str = ".limb-export";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecentProject {
@@ -102,7 +102,7 @@ fn has_manifest(path: &Path) -> bool {
 /// The folder that holds a program, or its bundle on macOS.
 pub fn distribution_dir(executable: &Path) -> Option<&Path> {
     let executable_dir = executable.parent()?;
-    // <distribution>/EngineRuntime.app/Contents/MacOS/limb_runtime
+    // <distribution>/LimbRuntime.app/Contents/MacOS/limb_runtime
     // Check the path shape, not the host OS, so the logic can be tested on any host.
     if executable_dir.ends_with("MacOS")
         && let Some(contents) = executable_dir.parent()
@@ -127,7 +127,7 @@ pub(crate) fn development_checkout(executable: &Path) -> Option<&Path> {
 /// Engine-wide settings and editor logs, separate from any game's user data.
 pub fn engine_config_dir() -> Result<PathBuf, ProjectError> {
     let base = BaseDirs::new().ok_or(ProjectError::EngineConfigDirectory)?;
-    Ok(base.config_dir().join("Gesriot").join("Engine"))
+    Ok(base.config_dir().join("Gesriot").join("Limb"))
 }
 
 pub fn load_recent_projects() -> Result<Vec<RecentProject>, ProjectError> {
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn recents_round_trip_in_engine_directory_and_skip_stale_paths() -> Result<()> {
         let workspace = tempfile::tempdir()?;
-        let config = workspace.path().join("engine-config");
+        let config = workspace.path().join("limb-config");
         assert!(load_recent_projects_in(&config)?.is_empty());
         assert!(!config.exists());
         let first = Project::create(workspace.path().join("first"), "First", None)?;

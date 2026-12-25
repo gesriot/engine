@@ -47,7 +47,7 @@ impl Backend for NativeBackend {
         let running = Arc::new(AtomicBool::new(true));
         let worker_running = Arc::clone(&running);
         let worker = thread::Builder::new()
-            .name("engine-audio-device".into())
+            .name("limb-audio-device".into())
             .spawn(move || service_devices(Arc::new(Mutex::new(renderer)), worker_running))?;
         self.worker = Some((worker.thread().clone(), running));
         Ok(())
@@ -214,9 +214,9 @@ fn requested_buffer(wasapi: bool, rate: u32, queue_ms: u32) -> BufferSize {
     }
 }
 
-/// `ENGINE_AUDIO_QUEUE_MS` compares queue depths on one machine without a rebuild.
+/// `LIMB_AUDIO_QUEUE_MS` compares queue depths on one machine without a rebuild.
 fn queue_ms() -> u32 {
-    std::env::var("ENGINE_AUDIO_QUEUE_MS")
+    std::env::var("LIMB_AUDIO_QUEUE_MS")
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|ms| (10..=500).contains(ms))

@@ -19,7 +19,7 @@ pub use layout::{EDITOR, Program, RUNTIME, package_commit, runtime_beside};
 pub use project_files::copy_project;
 
 /// The platform this program was built for. Games are made for the same one.
-pub const TARGET: &str = env!("ENGINE_TARGET");
+pub const TARGET: &str = env!("LIMB_TARGET");
 
 const ENGINE_LICENSE: &str = include_str!("../../../LICENSE");
 
@@ -94,7 +94,7 @@ pub fn export_game(
     date: &str,
     keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<()> {
-    let staged = destination.stage(".engine-export-")?;
+    let staged = destination.stage(".limb-export-")?;
     let root = staged.path().join("package");
     let game = layout::game(TARGET, project.id());
     game.program.create(&root, runtime, project.name())?;

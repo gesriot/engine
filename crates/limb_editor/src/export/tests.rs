@@ -23,7 +23,7 @@ impl Fixture {
         fs::write(package.join("limb_runtime.exe"), "the runtime")?;
         fs::write(
             package.join("BUILD.txt"),
-            format!("Engine commit: {COMMIT}\nTarget: any\n"),
+            format!("Limb commit: {COMMIT}\nTarget: any\n"),
         )?;
         Ok(Self {
             project,
@@ -124,7 +124,7 @@ fn the_editor_makes_the_same_files_as_the_command_line() -> Result<()> {
     let build = PathBuf::from("BUILD.txt");
     let text = String::from_utf8(from_editor[&build].clone())?;
     assert!(
-        text.starts_with(&format!("Engine commit: {COMMIT}\n")),
+        text.starts_with(&format!("Limb commit: {COMMIT}\n")),
         "{text}"
     );
     from_xtask.insert(build.clone(), from_editor[&build].clone());

@@ -44,7 +44,7 @@ fn next_to_executable_then_project_folder_then_sorted_projects() -> Result<()> {
     let executable = root.join("limb_editor.exe");
     let project_dir = root.join("project");
     let village = root.join("projects/village");
-    let demo = root.join("projects/engine-demo");
+    let demo = root.join("projects/limb-demo");
     let recent_root = root.join("elsewhere");
     for project in [root, &project_dir, &village, &demo, &recent_root] {
         manifest(project)?;
@@ -88,8 +88,8 @@ fn mac_app_discovers_adjacent_and_packaged_projects_outside_bundle() -> Result<(
     let packed = root.join("projects/village");
     manifest(&direct)?;
     manifest(&packed)?;
-    manifest(&root.join("EngineRuntime.app/Contents/MacOS"))?;
-    let executable = root.join("EngineRuntime.app/Contents/MacOS/limb_runtime");
+    manifest(&root.join("LimbRuntime.app/Contents/MacOS"))?;
+    let executable = root.join("LimbRuntime.app/Contents/MacOS/limb_runtime");
     assert_eq!(
         resolve_project(None, &executable, &[]),
         ProjectResolution::Adjacent(direct.clone()),
@@ -144,13 +144,13 @@ fn only_an_exported_layout_makes_the_runtime_a_game() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("игры one");
     let runtime = root.join("limb_runtime.exe");
-    let bundled = root.join("EngineRuntime.app/Contents/MacOS/limb_runtime");
+    let bundled = root.join("LimbRuntime.app/Contents/MacOS/limb_runtime");
     // A plain project, a package and a checkout beside the runtime.
     manifest(&root)?;
     manifest(&root.join("project"))?;
     manifest(&root.join("projects/village"))?;
-    fs::create_dir_all(root.join("EngineRuntime.app/Contents/MacOS"))?;
-    fs::write(root.join(".engine-dist"), "")?;
+    fs::create_dir_all(root.join("LimbRuntime.app/Contents/MacOS"))?;
+    fs::write(root.join(".limb-dist"), "")?;
     assert_eq!(exported_project(&runtime), None);
     assert_eq!(exported_project(&bundled), None);
 
@@ -158,7 +158,7 @@ fn only_an_exported_layout_makes_the_runtime_a_game() -> Result<()> {
     assert_eq!(exported_project(&runtime), Some(root.join("project")));
     // On macOS the project travels inside the bundle, with or without the marker.
     assert_eq!(exported_project(&bundled), None);
-    let resources = root.join("EngineRuntime.app/Contents/Resources/project");
+    let resources = root.join("LimbRuntime.app/Contents/Resources/project");
     manifest(&resources)?;
     assert_eq!(exported_project(&bundled), Some(resources.clone()));
     fs::remove_file(root.join(EXPORT_MARKER))?;

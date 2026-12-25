@@ -377,8 +377,8 @@ fn symlink_escapes_and_scaffold_conflicts_leave_existing_data_alone() -> Result<
 #[test]
 fn default_demo_is_a_valid_repository_project() -> Result<()> {
     let demo = Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
-    assert_eq!(demo.name(), "Engine Demo");
-    assert_eq!(demo.id(), "engine-demo");
+    assert_eq!(demo.name(), "Limb Demo");
+    assert_eq!(demo.id(), "limb-demo");
     assert_eq!(demo.startup_scene().to_string(), "scenes/main.ron");
     assert!(
         demo.resolve_scene("assets/scenes/physics_demo.ron")?

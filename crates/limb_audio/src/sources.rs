@@ -68,7 +68,7 @@ impl Sources {
         let (requests_tx, requests_rx) = mpsc::sync_channel(REQUEST_CAPACITY);
         let (loaded_tx, loaded_rx) = mpsc::sync_channel(REQUEST_CAPACITY);
         thread::Builder::new()
-            .name("engine-audio-assets".into())
+            .name("limb-audio-assets".into())
             .spawn(move || watch_assets(&root, requests_rx, loaded_tx))?;
         Ok(Self {
             requests: requests_tx,

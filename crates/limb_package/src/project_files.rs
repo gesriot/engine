@@ -147,8 +147,8 @@ fn excluded(name: &OsStr) -> bool {
             name.as_str(),
             ".git" | ".gitignore" | ".gitattributes" | ".ds_store" | "thumbs.db"
         ) || name.starts_with(".tmp")
-            || name.starts_with(".engine-export")
-            || name.starts_with(".engine-dist")
+            || name.starts_with(".limb-export")
+            || name.starts_with(".limb-dist")
             || name.ends_with(".tmp")
             || name.ends_with(".swp")
             || name.ends_with(".recovered.ron")

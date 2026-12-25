@@ -4,7 +4,7 @@ use tracing_subscriber::prelude::*;
 
 use super::*;
 
-const EN: &str = r"game-title = Engine demo
+const EN: &str = r"game-title = Limb demo
 token-count =
     { $count ->
         [one] { $count } token
@@ -54,7 +54,7 @@ fn russian_plural_rules_and_parameters_without_isolates() -> anyhow::Result<()> 
 fn language_switch_localizes_title_and_undeclared_keeps_current() -> anyhow::Result<()> {
     let (root, languages) = fixture(EN, RU)?;
     let (mut localization, _) = Localization::load(root.path(), &languages, &languages[0]);
-    assert_eq!(localization.title("Name"), "Engine demo");
+    assert_eq!(localization.title("Name"), "Limb demo");
     localization.set_language("ru")?;
     assert_eq!(localization.title("Name"), "Демо движка");
     assert!(localization.set_language("fr").is_err());
@@ -132,7 +132,7 @@ fn invalid_reload_warns_at_file_line_once_then_valid_edit_replaces_bundle() -> a
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert_eq!(messages[0].level, Level::WARN);
     assert!(messages[0].message.contains("main.ftl:2:"), "{messages:?}");
-    assert_eq!(localization.title("Name"), "Engine demo");
+    assert_eq!(localization.title("Name"), "Limb demo");
     fs::write(en, "game-title = Changed\n")?;
     assert!(localization.reload());
     assert_eq!(localization.title("Name"), "Changed");
@@ -179,6 +179,6 @@ fn demo_theme_and_locales_pass_headless_validation() -> anyhow::Result<()> {
     assert!(faces[1].glyph_index('⟧').is_some());
     let (mut localization, report) = Localization::load(&root, &languages, &languages[0]);
     assert!(report.is_ok(), "{report:?}");
-    assert_eq!(localization.title("Name"), "Engine demo");
+    assert_eq!(localization.title("Name"), "Limb demo");
     Ok(())
 }

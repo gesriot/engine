@@ -17,11 +17,7 @@ impl Fixture {
     fn new() -> Result<Self> {
         let temp = tempfile::tempdir()?;
         let projects = [
-            Project::create(
-                temp.path().join("checkout"),
-                "Engine Demo",
-                Some(PROJECTS[0]),
-            )?,
+            Project::create(temp.path().join("checkout"), "Limb Demo", Some(PROJECTS[0]))?,
             Project::create(
                 temp.path().join("checkout/examples/village"),
                 "Alderbrook",
@@ -97,7 +93,7 @@ impl Fixture {
 fn packs_two_self_contained_projects_sizes_and_licenses() -> Result<()> {
     let fixture = Fixture::new()?;
     let (path, archive_path) = fixture.package(false, true)?;
-    assert!(path.ends_with(format!("engine-5f74de1-{TARGET}")));
+    assert!(path.ends_with(format!("limb-5f74de1-{TARGET}")));
     let archive_path = archive_path.context("fixture requested a ZIP")?;
     assert_eq!(archive_path.parent(), path.parent());
     let mut zip = ZipArchive::new(File::open(&archive_path)?)?;
@@ -220,7 +216,7 @@ fn portable_runtime_checks_both_projects_from_a_foreign_working_directory() -> R
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\n{stderr}");
     let transcript = format!("{stdout}\n{stderr}");
-    for name in ["Engine Demo", "Alderbrook"] {
+    for name in ["Limb Demo", "Alderbrook"] {
         assert!(
             transcript.contains(&format!("Project check passed: {name}")),
             "missing successful check for {name}: {transcript}"

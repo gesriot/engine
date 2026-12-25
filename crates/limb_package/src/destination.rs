@@ -41,7 +41,7 @@ impl Destination {
 
     fn resolve_game(project: &Project, out: &Path, force: bool) -> Result<Self> {
         let id = project.id();
-        let marker = format!("engine-export-v1\nproject={id}\ntarget={TARGET}\n");
+        let marker = format!("limb-export-v1\nproject={id}\ntarget={TARGET}\n");
         let resolve =
             |out, name| Self::resolve(out, &[project], name, EXPORT_MARKER, marker.clone(), force);
         // An earlier export may have been renamed or copied. Choosing it means

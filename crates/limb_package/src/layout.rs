@@ -11,10 +11,10 @@ use limb_project::distribution_dir;
 
 use crate::{Result, at, copy_file, write};
 
-pub(crate) const COMMIT_LINE: &str = "Engine commit: ";
+pub(crate) const COMMIT_LINE: &str = "Limb commit: ";
 
-pub const EDITOR: (&str, &str) = ("limb_editor", "EngineEditor");
-pub const RUNTIME: (&str, &str) = ("limb_runtime", "EngineRuntime");
+pub const EDITOR: (&str, &str) = ("limb_editor", "LimbEditor");
+pub const RUNTIME: (&str, &str) = ("limb_runtime", "LimbRuntime");
 
 /// One program of a package, relative to its root.
 pub struct Program {
@@ -32,7 +32,7 @@ impl Program {
             target,
             name,
             app,
-            format!("engine.dist.{}", name.trim_start_matches("engine_")),
+            format!("limb.dist.{}", name.trim_start_matches("limb_")),
         )
     }
 
@@ -142,7 +142,7 @@ pub(crate) struct Game {
 
 /// `limb_project::exported_project` recognizes this layout at startup.
 pub(crate) fn game(target: &str, id: &str) -> Game {
-    let program = Program::new(target, id, id, format!("engine.export.{id}"));
+    let program = Program::new(target, id, id, format!("limb.export.{id}"));
     let project = match &program.bundle {
         Some(bundle) => bundle.join("Contents/Resources/project"),
         None => "project".into(),

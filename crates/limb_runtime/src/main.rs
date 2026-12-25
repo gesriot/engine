@@ -192,11 +192,7 @@ impl GameWindow {
             gpu_sample_capacity,
             live_mode,
         } = launch;
-        let title = if stress {
-            "Engine Stress"
-        } else {
-            project_name
-        };
+        let title = if stress { "Limb Stress" } else { project_name };
         let size = window_size(stress, benchmark);
         let window = Arc::new(
             event_loop
@@ -969,7 +965,7 @@ impl Startup {
                 || "Log file could not be created.".into(),
                 |path| format!("Log: {}", path.display()),
             );
-            limb_launch::show_error(None, "Engine Runtime", &format!("{error:#}\n\n{path}"));
+            limb_launch::show_error(None, "Limb Runtime", &format!("{error:#}\n\n{path}"));
         }
     }
 }

@@ -103,8 +103,8 @@ impl Content<'_> {
         let mut action = None;
         egui::CentralPanel::default().show(ui, |ui| {
             let title = match self.mode {
-                StartupMode::Editor => "Engine Editor",
-                StartupMode::Runtime => "Engine Runtime",
+                StartupMode::Editor => "Limb Editor",
+                StartupMode::Runtime => "Limb Runtime",
             };
             ui.heading(title);
             ui.label("Choose a project");

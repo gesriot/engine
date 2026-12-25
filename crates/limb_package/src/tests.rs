@@ -111,7 +111,7 @@ fn copies_project_schema_only_and_skips_user_state_and_temporary_files() -> Resu
     );
     assert_eq!(
         fs::read_to_string(output.join("BUILD.txt"))?,
-        format!("Engine commit: a1b2c3\nTarget: {TARGET}\nExport date (UTC): 2026-12-13\n")
+        format!("Limb commit: a1b2c3\nTarget: {TARGET}\nExport date (UTC): 2026-12-13\n")
     );
     let copied = exported_project(&launcher).context("the runtime recognizes the export")?;
     assert_eq!(Project::open(&copied)?.id(), "village");
@@ -367,7 +367,7 @@ fn build_metadata_uses_utc_date_and_declares_minimum_macos() {
     assert!(plist.contains("<key>LSMinimumSystemVersion</key>\n  <string>14.2</string>"));
     assert!(plist.contains("<key>CFBundleExecutable</key>\n  <string>village</string>"));
     assert!(
-        plist.contains("<key>CFBundleIdentifier</key>\n  <string>engine.export.village</string>")
+        plist.contains("<key>CFBundleIdentifier</key>\n  <string>limb.export.village</string>")
     );
     for key in ["CFBundleName", "CFBundleDisplayName"] {
         assert!(plist.contains(&format!(
@@ -385,9 +385,9 @@ fn programs_lie_where_each_system_expects_them() {
     for (target, editor, runtime, opens) in [
         (
             MAC,
-            "EngineEditor.app/Contents/MacOS/limb_editor",
-            "EngineRuntime.app/Contents/MacOS/limb_runtime",
-            "EngineRuntime.app",
+            "LimbEditor.app/Contents/MacOS/limb_editor",
+            "LimbRuntime.app/Contents/MacOS/limb_runtime",
+            "LimbRuntime.app",
         ),
         (
             WINDOWS,
@@ -407,8 +407,8 @@ fn programs_lie_where_each_system_expects_them() {
             "{target}"
         );
     }
-    let bundle = Program::of_engine(MAC, EDITOR).info("EngineEditor");
-    assert!(bundle.contains("<string>engine.dist.editor</string>"));
+    let bundle = Program::of_engine(MAC, EDITOR).info("LimbEditor");
+    assert!(bundle.contains("<string>limb.dist.editor</string>"));
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn a_game_is_recognized_in_its_layout_on_each_system() -> Result<()> {
 fn the_engine_revision_comes_from_the_package_of_the_editor() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
-    let editors = ["limb_editor", "EngineEditor.app/Contents/MacOS/limb_editor"];
+    let editors = ["limb_editor", "LimbEditor.app/Contents/MacOS/limb_editor"];
     for editor in editors {
         assert_eq!(package_commit(&root.join(editor)), None);
     }

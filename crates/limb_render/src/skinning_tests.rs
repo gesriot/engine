@@ -30,7 +30,7 @@ struct Arm {
 }
 
 fn arm_assets() -> Result<(AssetServer, Arm)> {
-    let dir = env::temp_dir().join(format!("engine-render-arm-{}", Uuid::new_v4()));
+    let dir = env::temp_dir().join(format!("limb-render-arm-{}", Uuid::new_v4()));
     fs::create_dir(&dir)?;
     let result = (|| {
         fs::write(dir.join("arm.glb"), skinned_arm::skinned_arm_glb())?;

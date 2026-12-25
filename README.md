@@ -1,6 +1,6 @@
-# engine
+# Limb Engine
 
-A 3D game engine project in Rust. See the [development plan](Plan.md).
+Limb is a 3D game engine in Rust. See the [development plan](Plan.md).
 
 ## Переносимая сборка / Portable build
 
@@ -10,11 +10,11 @@ A 3D game engine project in Rust. See the [development plan](Plan.md).
 cargo run --locked -p xtask -- dist --out dist --zip
 ```
 
-Перенеси **всю** папку `engine-<commit>-<target>` или распакуй архив на
+Перенеси **всю** папку `limb-<commit>-<target>` или распакуй архив на
 другом компьютере. Клон, Rust и интернет для запуска не нужны. На Windows
 открой `limb_editor.exe` или `limb_runtime.exe`; на macOS 14.2+
-открой `EngineEditor.app` или `EngineRuntime.app`. Не отделяй их от
-`projects/`: там лежат Engine Demo и Alderbrook. На macOS перенеси
+открой `LimbEditor.app` или `LimbRuntime.app`. Не отделяй их от
+`projects/`: там лежат Limb Demo и Alderbrook. На macOS перенеси
 папку на диск и открывай приложение из неё, а не из предпросмотра архива.
 
 Без аргументов редактор показывает проекты пакета и недавние проекты.
@@ -27,7 +27,7 @@ cargo run --locked -p xtask -- dist --out dist --zip
 другой рабочей директории. В интерактивном cmd можно дождаться
 кода выхода через `start /wait "" limb_runtime.exe --check`.
 На macOS для CLI запусти
-`EngineRuntime.app/Contents/MacOS/limb_runtime --check`.
+`LimbRuntime.app/Contents/MacOS/limb_runtime --check`.
 
 Готовую игру делает сам пакет: **File → Export Game…** в редакторе проверяет
 проект и собирает папку для игрока. Rust и клон для этого не нужны.
@@ -35,7 +35,7 @@ cargo run --locked -p xtask -- dist --out dist --zip
 Сохранённые в редакторе сцены и ассеты остаются в `projects/…`. Игровые
 слоты и настройки используют [системные каталоги проекта](#open-or-create-a-project),
 как и экспорт игры. `runtime.log` лежит в каталоге данных проекта,
-`editor.log` и недавние проекты в общем каталоге настроек `Gesriot/Engine`
+`editor.log` и недавние проекты в общем каталоге настроек `Gesriot/Limb`
 (Windows: `%APPDATA%`, macOS: `~/Library/Application Support/`, Linux:
 `$XDG_CONFIG_HOME` или `~/.config/`). Предыдущие логи имеют суффикс `.prev.log`.
 
@@ -55,7 +55,7 @@ Use Rust 1.100 or later (verified with Rust 1.100.1) and a desktop graphics sess
 cargo run --locked -p limb_editor
 ```
 
-A development launch from the checkout’s `target/` opens the engine demo project. To start an empty scene with the reference grid, choose **File → New Scene**. Drag the dock dividers to resize the panels, then add a primitive from the **Create** menu to see it in Viewport.
+A development launch from the checkout’s `target/` opens the Limb Demo project. To start an empty scene with the reference grid, choose **File → New Scene**. Drag the dock dividers to resize the panels, then add a primitive from the **Create** menu to see it in Viewport.
 
 - Hold the right mouse button over **Viewport** to enter flight mode. Move the mouse to look around, use **W/A/S/D** to move relative to the view and **Q/E** to move down/up. Release the button to leave flight mode.
 - Hover over **Viewport** and scroll with the mouse wheel or trackpad to move along the viewing direction without entering flight mode.
