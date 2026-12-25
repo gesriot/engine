@@ -4,4 +4,4 @@ mod images;
 mod input;
 
 pub use host::{UiCapture, UiHost, UiOutput};
-pub use input::localize_input;
+pub use input::{fitting_scale, localize_input};

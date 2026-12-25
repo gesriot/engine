@@ -78,14 +78,13 @@ impl GameUi {
             egui::vec2(size[0] as f32, size[1] as f32) / ppp,
         );
         engine_ui_egui::localize_input(&mut raw, viewport);
+        let scale = engine_ui_egui::fitting_scale(viewport.size(), game.ui_scale());
         let accepts_input = raw.focused && (game.mode == GameUiMode::Menu || self.keyboard);
         let engine_ui_egui::UiOutput {
             mut output,
             events,
             capture,
-        } = self
-            .host
-            .run(raw, &game.model, game.ui_scale(), accepts_input);
+        } = self.host.run(raw, &game.model, scale, accepts_input);
         game.events = events;
         self.keyboard = accepts_input && capture.keyboard;
         if game.mode == GameUiMode::Game {
